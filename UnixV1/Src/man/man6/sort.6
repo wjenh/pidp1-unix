@@ -1,0 +1,32 @@
+.pa 1
+.he '11/3/71''SORT (VI)'
+.ti 0
+NAME		sort -- sort a file
+.sp
+.ti 0
+SYNOPSIS	sort input output
+.sp
+.ti 0
+DESCRIPTION	sort
+will sort the input file and write the
+sorted file on the output file.
+Capital letters sort as small ones,
+and a "(" beginning a line is not compared.
+At most 1000 lines are sorted.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	--
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		A byte past 0177 sorts above every ASCII character,
+where V1's sorted it below.
+If the output cannot be made, nothing is read.
+.sp
+.in 0
+OWNER		dmr, ken

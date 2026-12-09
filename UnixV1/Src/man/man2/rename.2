@@ -1,0 +1,38 @@
+.pa 1
+.he '12/6/26''SYS RENAME (II)'
+.ti 0
+NAME		rename  --  rename a directory entry
+.sp
+.ti 0
+SYNOPSIS	sys	rename; old; new	" rename = 13
+.sp
+.ti 0
+DESCRIPTION	The directory entry old is given the name new,
+in its own directory; the file does not move.
+old is a path name, short or long, as in open.
+new is one name, not a path:
+four words, two characters a word,
+the first in the left half,
+eight characters at most, padded with blanks,
+put in the entry as they are.
+Write permission is needed on old's directory,
+not on the file.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	link, unlink, mv (I), rn (I)
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) if old does not exist,
+if one of the necessary directories does not exist
+or is unreadable, or if old's directory cannot be written.
+.sp
+.ti 0
+BUGS		No test is made that an entry named new
+is already in the directory:
+two entries may then have one name.
+.sp
+.ti 0
+OWNER		ken, dmr

@@ -1,0 +1,1377 @@
+sh
+// sh [name [arg1 ... arg9]] -- V1's shell, sh (I).
+// It reads a line at a time, a character a call, from its standard input
+// or from the file named, and runs its commands.
+// ";" runs them one after another, "&" without waiting, "<name" and
+// ">name" name the standard input and output, and ">>name" is appended to.
+// "\" takes the next character as it is, and before a new line makes a
+// blank.
+// "'" and '"' quote a string.
+// "$0" to "$9" are the shell's arguments, its file's name first, on every
+// line as V1's shell has them.
+// An argument with "*", "?" or "[" sends the command through /etc/glob.
+// A command is the file named, then /bin/ with the name before it.
+// A file in /bin that is not executable is run as a shell file,
+// "/bin/sh /bin/name".
+// One not in /bin is looked for in /usr/bin, a departure, as later
+// systems' shells looked, where a file not executable is not run.
+// The prompt is "# " for the super-user and "@ " for anyone else, none
+// when reading a file.
+// A login shell, run as "-", ignores DEL and FS.
+// A "&" command ignores them too, and a login shell's other commands get
+// them back, as V6's shell has it.
+// Built in are "chdir dir" and "ch dir", "login", and V1's helpers if,
+// goto, exit, skip and ":", which read the shell's input past the line
+// being run, as V1's did through the offset they shared with it.
+// This system's additions are pipes, "|" and "^", and arguments of more
+// than eight characters as long slots, up to 63.
+//
+// The message for any difficulty is "?", as the manual has it.
+// It is typed for a command not found, an input file that cannot be
+// opened, a fork refused, "sh name" not found, and an argument too long or
+// too many.
+// None is typed for an output file that cannot be made, as the manual
+// says.
+// Where the manual is silent, the messages are V1's 1972 binary's,
+// "Arg count", "Bad directory" and "\"' imbalance", and the helpers',
+// "if error", "goto error", "label not found", and "no command" for if's
+// command not found.
+// A line of INMX characters or more ends the shell, as V1's.
+// A byte-unit program, its read and write counting bytes.
+//
+// 27-Nov-2026, Claude: written, replacing 1970's translated sh.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define INMX    0400            // a line's characters, 256 or more ending the shell
+#define PARMX   01000           // the arguments' characters with their NULs
+#define NARG    0100            // a command's arguments, 64
+#define NPID    010             // a pipeline's commands waited for, 8
+#define STKMX   0200            // if's stack
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The shell's arguments are four-word slots after the count word that
+// 07777 names.
+// sac counts them, the shell's name included.
+// A first argument beginning "-" is a login shell's.
+go,     lac 07777
+        dac sap
+        lac i sap
+        sar 2s
+        dac sac
+        law tbuf
+        dac argo
+        lac sap
+        add [1]
+        jda argp
+        lac tbuf
+        sas ['-']               // skip if a login shell
+        jmp g1
+        law 1
+        dac lgn
+        cal SYSINTR
+        0
+        cal SYSQUIT
+        0
+g1,     law '@'
+        dac at
+        cal SYSGETUID
+        sza                     // skip for the super-user
+        jmp g2
+        law '#'
+        dac at
+// With "sh name ...", the file becomes the standard input, and there is
+// no prompt.
+g2,     lac sac
+        sub [2]
+        spa                     // skip if a file is named
+        jmp newln
+        lac sap
+        add [5]
+        dac g3
+        cla
+        cal SYSCLOSE
+        cal SYSOPEN
+g3,     0
+        0
+        sma                     // skip if it cannot be opened
+        jmp g4
+        law mq
+        jda err
+        cal SYSEXIT
+g4,     dzm at
+
+// A line, the prompt first, then each of its commands.
+newln,  jda pcl
+        lac at
+        sza i                   // skip unless no prompt
+        jmp newcom
+        jda putc
+        law 040
+        jda putc
+        jda flush
+newcom, law parbuf
+        dac r3
+        law parp
+        dac r4
+        dzm infile
+        dzm outfile
+        dzm glflag
+        dzm ifc
+// An argument; "<" and ">" begin the input's and the output's names, which
+// are not arguments.
+newarg, jda blank
+        jda delim
+        jmp ca2
+        lac r3
+        dac astart
+        dzm aredir
+        lac c
+        sas ['<']               // skip if the input's name
+        jmp na1
+        lac r3
+        dac infile
+        jmp na2
+na1,    sas ['>']               // skip if the output's
+        jmp nchar
+        lac r3
+        dac outfile
+na2,    law 1
+        dac aredir
+        jmp na3
+nchar,  lac c
+        sad [040]               // skip unless a blank
+        jmp ca1
+        sad [0212]              // skip unless "\" and a new line, a blank
+        jmp ca1
+        jda putq
+na3,    jda getch
+        jda delim
+        jmp ca1
+        jmp nchar
+ca1,    cla
+        jda store
+        lac aredir
+        sza                     // skip if an argument
+        jmp ca1a
+        lac r4
+        sad [parp+NARG]         // skip unless too many
+        jmp toomany
+        lac astart
+        dac i r4
+        idx r4
+ca1a,   lac c
+        jda delim
+        jmp ca2
+        jmp newarg
+toomany,law mq
+        jda err
+        jda dropln
+        jmp newln
+
+// At the command's end, it runs.
+// Then the shell waits for every command of the line, unless it ended with
+// "&", "|" or "^".
+ca2,    dzm i r4
+        lac c
+        dac dlm
+        jda docom
+        lac dlm
+        sad ['|']
+        jmp newcom
+        sad ['^']
+        jmp newcom
+        sad ['&']
+        jmp amp
+wt,     lac npc
+        sza i                   // skip while one is left to wait for
+        jmp wtx
+        cal SYSWAIT
+        spa                     // skip unless no child is left
+        jmp wtx
+        jda pdel
+        jmp wt
+wtx,    law pids
+        dac pidp
+        dzm npc
+        lac dlm
+        sad [012]
+        jmp newln
+        jmp newcom
+amp,    law pids
+        dac pidp
+        dzm npc
+        jmp newcom
+
+// docom -- run the command in parp, a built-in one or a child.
+// A refused fork types "?" and goes to newln, the line dropped.
+// AC and IO are clobbered.  Called via jda.
+docom,  0
+        dap dcX
+        law parp
+        dac abase
+        lac r4
+        sad [parp]              // skip unless no argument, nothing to run
+        jmp dcX
+        lac parp
+        jda streq
+        nchdir
+        jmp dc1
+        jmp dchd
+dc1,    lac parp
+        jda streq
+        nch
+        jmp dc2
+        jmp dchd
+dc2,    lac parp
+        jda streq
+        nlogin
+        jmp dc3
+// login runs the program "login", then /bin/login, over this shell, as
+// V1's.
+// If neither runs, it is a command like any other.
+        law parp
+        jda mkblk
+        jmp dc3
+        jda flush
+        cal SYSEXEC
+        eblk+1
+        eblk
+        lac parp
+        jda binp
+        cal SYSEXEC
+        bsl
+        eblk
+        jmp dc3
+// chdir, one argument.
+dchd,   lac r4
+        sad [parp+2]            // skip unless one argument
+        jmp dch1
+        law margc
+        jda err
+        jmp dcX
+dch1,   lac parp+1
+        jda slot1
+        cal SYSCHDIR
+        sl1
+        sma                     // skip if refused
+        jmp dcX
+        law mbdir
+        jda err
+        jmp dcX
+// The helpers, here and after if.
+dc3,    lac i abase
+        jda streq
+        ncolon
+        jmp dc4
+        jmp dcX
+dc4,    lac i abase
+        jda streq
+        nexit
+        jmp dc5
+        cla
+        cal SYSSEEK
+        0
+        2
+        jmp dcX
+dc5,    lac i abase
+        jda streq
+        ngoto
+        jmp dc6
+        jda bgoto
+        jmp dcX
+dc6,    lac i abase
+        jda streq
+        nskip
+        jmp dc7
+        jda bskip
+        jmp dcX
+dc7,    lac i abase
+        jda streq
+        nif
+        jmp dc8
+        jda bif
+        jmp dcX
+        law 1
+        dac ifc
+        jmp dc3
+// A child for the command.
+dc8,    jda flush
+        jda mkp
+        cal SYSFORK
+        jmp dc9
+        jmp child
+dc9,    spa                     // skip unless refused
+        jmp dcf
+        jda par
+        jmp dcX
+dcf,    law mq
+        jda err
+        jda dropln
+        jmp newln
+dcX,    jmp .
+
+// The child sets the keys, the pipes, the input and the output, then runs
+// the command.
+// A "&" command ignores DEL and FS, and a login shell's other commands get
+// back the defaults the shell ignores, as V6's shell had it.
+// exec keeps a key that is ignored ignored.
+// The "&" is the whole pipeline's, as in "(a | b) &".
+// A command ending with "|" or "^" looks ahead for it (bgahd), with no
+// subshell between.
+child,  lac dlm
+        sad ['&']
+        jmp chk0                // ignored
+        sad ['|']
+        jmp chk3
+        sas ['^']               // skip if a pipe's write end
+        jmp chk4
+chk3,   jda bgahd
+        sza                     // skip unless the pipeline ends with "&"
+        jmp chk0
+chk4,   lac lgn
+        sza i                   // skip if a login shell
+        jmp chk2
+        law 1                   // the defaults
+        jmp chk1
+chk0,   cla
+chk1,   dac kiv
+        dac kqv
+        cal SYSINTR
+kiv,    0
+        cal SYSQUIT
+kqv,    0
+chk2,   jda cpp
+        lac infile
+        sza i                   // skip if an input is named
+        jmp ch2
+        lac i infile
+        sza i                   // skip unless the name is empty
+        jmp ch1e
+        cla
+        cal SYSCLOSE
+        lac infile
+        jda slot1
+        cal SYSOPEN
+        sl1
+        0
+        sma                     // skip if it cannot be opened
+        jmp ch2
+ch1e,   law mq
+        jda err
+        cal SYSEXIT
+// The output of ">>name" is opened for writing if it is there, else made
+// as ">name" is (mode 017).
+// Then it is opened again as 1 and put at its end.
+ch2,    lac outfile
+        sza i
+        jmp ch4
+        dac t
+        lac i t
+        sas ['>']               // skip for ">>"
+        jmp ch3
+        idx t
+        jda slot1
+        cal SYSOPEN
+        sl1
+        1
+        sma                     // skip if not there
+        jmp ch3a
+ch3,    lac t
+        jda slot1
+        law 017
+        cal SYSCREAT
+        sl1
+        spa                     // skip unless refused, no message, as V1's manual
+        cal SYSEXIT
+ch3a,   cal SYSCLOSE
+        law 1
+        cal SYSCLOSE
+        cal SYSOPEN
+        sl1
+        1
+        law 1
+        cal SYSSEEK
+        0
+        2
+// The command is run through glob, or as named, then from /bin, then as a
+// file in /bin run by the shell, then from /usr/bin.
+ch4,    lac glflag
+        sza                     // skip unless *, ? or [ was typed
+        jmp chg
+        lac abase
+        jda mkblk
+        jmp che
+        cal SYSEXEC
+        eblk+1
+        eblk
+        lac i abase
+        jda binp
+        cal SYSEXEC
+        bsl
+        eblk
+        law stb
+        cal SYSSTATUS
+        dot
+        bsl
+        spa                     // skip if /bin/name is there
+        jmp chu
+        lac abase
+        sub [1]
+        dac t
+        law cbsh
+        dac i t
+        law bcmd
+        dac i abase
+        lac t
+        jda mkblk
+        jmp che
+        cal SYSEXEC
+        ssl
+        eblk
+        jmp che
+chu,    jda ubinp               // not in /bin, so /usr/bin/name
+        cal SYSEXEC
+        bsl
+        eblk
+che,    lac ifc
+        sza                     // skip unless run by if
+        jmp che2
+        law mq
+        jda err
+        cal SYSEXIT
+che2,   law mnocmd
+        jda err
+        cal SYSEXIT
+chg,    lac abase
+        sub [1]
+        dac t
+        law cglob
+        dac i t
+        lac t
+        jda mkblk
+        jmp che
+        cal SYSEXEC
+        gsl
+        eblk
+        jmp che
+
+// ubinp -- make bsl the long slot of "/usr/bin/" and the command's name.
+// /bin/name, as binp left it in bcmd, is put in ucmd with "/usr" before it,
+// and packed into bpkbuf for bsl.
+// This looks in /usr/bin after /bin, as later systems' shells did.
+// A name too long for the path is cut, and the kernel refuses it (argv.ac,
+// pack).
+// AC is clobbered, IO is preserved.  Called via jda.
+ubinp,  0
+        dap ubX
+        law ucmd
+        dac ubq
+        law upfx
+        dac ubp
+        law i 4
+        dac ubk
+ub1,    lac i ubp               // "/usr"
+        dac i ubq
+        idx ubp
+        idx ubq
+        isp ubk
+        jmp ub1
+        law bcmd
+        dac ubp
+ub2,    lac i ubp               // then "/bin/name" and its NUL
+        dac i ubq
+        sza i                   // skip unless the NUL
+        jmp ub3
+        idx ubp
+        idx ubq
+        jmp ub2
+ub3,    law bpkbuf
+        dac pkto
+        law ucmd
+        jda pack
+ubX,    jmp .
+ubp,    0
+ubq,    0
+ubk,    0
+upfx,   '/'; 'u'; 's'; 'r'
+
+// getch -- the line's next character, as V1's getc.
+// While a $n is being read, its characters come first.
+// "\" marks the next character with 0200.
+// "$" and a digit start the shell's argument n+1, a character not a digit
+// taken as 9, and an argument the shell has not got is dropped.
+// A new line is read when the line is used up.
+// Exit: AC = c = the character.
+// IO is clobbered.  Called via jda.
+getch,  0
+        dap ghX
+gh0,    lac param
+        sza i                   // skip while a $n is read
+        jmp gh2
+        lac i param
+        sza i                   // skip unless its end
+        jmp gh1
+        dac c
+        idx param
+        lac c
+        jmp ghX
+gh1,    dzm param
+gh2,    jda nxtc
+        ior escap
+        dac c
+        dzm escap
+        lac c
+        sad [0134]              // skip unless "\"
+        jmp gh4
+        sad ['$']
+        jmp gh5
+        jmp ghX
+gh4,    law 0200
+        dac escap
+        jmp gh0
+gh5,    jda nxtc
+        sub ['0']
+        dac t
+        sma                     // skip if below "0"
+        jmp gh6
+gh5a,   law 011
+        dac t
+        jmp gh7
+gh6,    sub [012]
+        sma                     // skip if a digit
+        jmp gh5a
+gh7,    lac t
+        add [1]
+        dac t
+        sub sac
+        sma                     // skip if the shell has that argument
+        jmp gh0
+        lac t
+        ral 2s
+        add sap
+        add [1]
+        dac t
+        law pbuf
+        dac argo
+        lac t
+        jda argp
+        law pbuf
+        dac param
+        jmp gh0
+ghX,    jmp .
+
+// bgahd -- whether the pipeline ends with "&", read ahead in the line from
+// inp, which is left as it is.
+// "\" passes over the next character, and a string quoted by "'" or '"'
+// is passed over to its closing mark.
+// "|" and "^" go on to the pipeline's next command.
+// "&" is a yes, and ";", a new line or the line's end a no.
+// A $n's characters are not looked into, and a line continued by "\" and a
+// new line is read no further than its first part, so neither finds an "&".
+// Exit: AC = 1 for "&", else 0.
+// IO is preserved.  Called via jda.
+bgahd,  0
+        dap baX
+        lac inp
+        dac bgP
+ba1,    jda bgnx
+        jmp ba0                 // the line's end
+        sad ['&']
+        jmp ba9
+        sad [';']
+        jmp ba0
+        sad [012]
+        jmp ba0
+        sad [0134]              // skip unless "\"
+        jmp ba2
+        sad [047]
+        jmp ba3
+        sas [042]               // skip if a quote
+        jmp ba1
+ba3,    dac bgQ
+ba4,    jda bgnx
+        jmp ba0
+        sad [012]
+        jmp ba0                 // unclosed, the shell's error, not a yes
+        sas bgQ                 // skip at the closing mark
+        jmp ba4
+        jmp ba1
+ba2,    jda bgnx                // the character after "\"
+        jmp ba0
+        jmp ba1
+ba9,    law 1
+        jmp baX
+ba0,    cla
+baX,    jmp .
+
+// bgnx -- bgahd's next character, from bgP.
+// Exit: a skip with AC = the character, bgP past it; no skip at the line's
+// end.
+// IO is preserved.  Called via jda.
+bgnx,   0
+        dap bnxX
+        lac bgP
+        sad einp                // skip unless at the line's end
+        jmp bnxX
+        lac i bgP
+        dac bgC
+        idx bgP
+        idx bnxX                // the skip
+        lac bgC
+bnxX,   jmp .
+
+// nxtc -- the line's next character, a new line read when it is used up.
+// Exit: AC = the character.
+// IO is clobbered.  Called via jda.
+nxtc,   0
+        dap nxcX
+nc1,    lac inp
+        sas einp                // skip if the line is used up
+        jmp nc2
+        jda getbuf
+        jmp nc1
+nc2,    lac i inp
+        dac t
+        idx inp
+        lac t
+nxcX,   jmp .
+
+// getbuf -- read a line into inbuf, a character a word, a character a read.
+// The end of the file, or INMX characters, end the shell.
+// AC and IO are clobbered.  Called via jda.
+getbuf, 0
+        dap gbX
+        law inbuf
+        dac inp
+        dac einp
+gb1,    jda getc
+        jmp xit
+        dac t
+        dac i einp
+        idx einp
+        sad [inbuf+INMX]        // skip unless full
+        jmp xit
+        lac t
+        sas [012]               // skip at the line's end
+        jmp gb1
+gbX,    jmp .
+xit,    jda flush
+        cal SYSEXIT
+
+// dropln -- drop the rest of the line, after an error.
+// AC is clobbered, IO is preserved.  Called via jda.
+dropln, 0
+        dap dpX
+        lac einp
+        dac inp
+        dzm param
+        dzm escap
+dpX,    jmp .
+
+// blank -- pass over blanks, and "\" with a new line.
+// Exit: AC = c = the next character.
+// IO is clobbered.  Called via jda.
+blank,  0
+        dap blX
+bl1,    jda getch
+        sad [040]
+        jmp bl1
+        sad [0212]
+        jmp bl1
+blX,    jmp .
+
+// delim -- whether the character in AC ends a command, as a new line, ";",
+// "&", "|" or "^" does.
+// "*", "?" and "[" set glflag.
+// Entry: AC = the character.
+// Exit: no skip for a delimiter, a skip for any other; AC = the character.
+// IO is preserved.  Called via jda.
+delim,  0
+        dap dlX
+        lac delim
+        sad [012]
+        jmp dl9
+        sad [';']
+        jmp dl9
+        sad ['&']
+        jmp dl9
+        sad ['|']
+        jmp dl9
+        sad ['^']
+        jmp dl9
+        sad ['*']
+        jmp dl1
+        sad ['?']
+        jmp dl1
+        sas ['[']
+        jmp dl2
+dl1,    law 1
+        dac glflag
+dl2,    idx dlX
+dl9,    lac delim
+dlX,    jmp .
+
+// putq -- keep the character in AC for the argument, or a string quoted by
+// "'" or '"' to its closing mark.
+// A new line before the mark types "\"' imbalance" and goes to newln, the
+// line ended.
+// Entry: AC = the character.
+// AC and IO are clobbered.  Called via jda.
+putq,   0
+        dap pqX
+        lac putq
+        sad [047]
+        jmp pq1
+        sad [042]
+        jmp pq1
+        and [0177]
+        jda store
+        jmp pqX
+pq1,    dac qch
+pq2,    jda getch
+        sad [012]
+        jmp pqe
+        sad qch
+        jmp pqX
+        and [0177]
+        jda store
+        jmp pq2
+pqe,    law mimb
+        jda err
+        jmp newln
+pqX,    jmp .
+qch,    0
+
+// store -- put a character in parbuf.
+// parbuf full is the shell's error, "?", the line dropped and newln next.
+// Entry: AC = the character.
+// AC and IO are clobbered.  Called via jda.
+store,  0
+        dap stX
+        lac r3
+        sad [parbuf+PARMX]      // skip unless full
+        jmp st1
+        lac store
+        dac i r3
+        idx r3
+        jmp stX
+st1,    law mq
+        jda err
+        jda dropln
+        jmp newln
+stX,    jmp .
+
+// err -- type a message.
+// Entry: AC = the packed string's address.
+// AC and IO are clobbered.  Called via jda.
+err,    0
+        dap erX
+        lac err
+        jda puts
+        jda flush
+erX,    jmp .
+
+// bgoto -- goto label, as V1's goto.
+// The shell's input is read from its start to a line ": label", and left
+// after that line, as V1's goto left it, its seek moving the offset the
+// shell shared.
+// At the input's end, it types "label not found".
+// With no label, it types "goto error" and puts the input at its end.
+// AC and IO are clobbered.  Called via jda.
+bgoto,  0
+        dap bgX
+        lac r4
+        sub abase
+        sub [2]
+        spa                     // skip if a label is given
+        jmp bge
+        lac abase
+        add [1]
+        dac t
+        lac i t
+        dac glbl
+        cla
+        cal SYSSEEK
+        0
+        0
+bg1,    jda getc
+        jmp bgn
+        sad [':']               // skip unless a label's line
+        jmp bg3
+bg2,    sad [012]
+        jmp bg1
+        jda getc
+        jmp bgn
+        jmp bg2
+bg3,    jda getc
+        jmp bgn
+        sad [040]
+        jmp bg3
+        dac t4                  // the label's first character, kept past the law
+        law lbuf
+        dac t2
+        lac t4
+// The label's word, to a blank, a new line or the end, at most 077
+// characters kept; then the rest of its line passed over.
+bg4,    sad [012]
+        jmp bg5
+        sad [040]
+        jmp bg7
+        dac t4
+        lac t2
+        sad [lbuf+077]          // skip unless full
+        jmp bg4a
+        lac t4
+        dac i t2
+        idx t2
+bg4a,   jda getc
+        jmp bg5
+        jmp bg4
+bg7,    jda getc
+        jmp bg5
+        sas [012]               // skip at the line's end
+        jmp bg7
+bg5,    dzm i t2
+        law lbuf
+        jda streq
+glbl,   0                       // the label goto was given
+        jmp bg1
+        jmp bgX                 // found, the input left after its line
+bgn,    law mlab
+        jda err
+        jmp bgX
+bge,    law mgoto
+        jda err
+        cla
+        cal SYSSEEK
+        0
+        2
+bgX,    jmp .
+
+// bskip -- skip n, n lines of the shell's input passed over, as V1's skip.
+// AC and IO are clobbered.  Called via jda.
+bskip,  0
+        dap bsX
+        lac r4
+        sub abase
+        sub [2]
+        spa                     // skip if a count is given
+        jmp bsX
+        lac abase
+        add [1]
+        dac t
+        lac i t
+        jda atoi
+        sma sza i               // skip if one or more
+        jmp bsX
+        cma
+        dac t2
+bs1,    jda getc
+        jmp bsX
+        sas [012]
+        jmp bs1
+        isp t2
+        jmp bs1
+bsX,    jmp .
+
+// atoi -- a string's decimal number, to its first character not a digit.
+// Entry: AC = the string.
+// Exit: AC = the number.
+// IO is preserved.  Called via jda.
+atoi,   0
+        dap atX
+        lac atoi
+        dac t3
+        dzm t4
+at1,    lac i t3
+        sub ['0']
+        spa                     // skip unless below "0"
+        jmp at2
+        sub [012]
+        sma                     // skip if a digit
+        jmp at2
+        lac t4
+        ral 2s
+        add t4
+        ral 1s
+        add i t3
+        sub ['0']
+        dac t4
+        idx t3
+        jmp at1
+at2,    lac t4
+atX,    jmp .
+
+// bif -- if expr command [arg ...], as V1's if.
+// The expression is of -r, -w and -c names, "=" and "!=", "!", -a, -o and
+// parentheses, every operand evaluated as V1's.
+// When it is true, the arguments after it are the command, run as any
+// other but chdir and login, which V1's if could not find.
+// A bad expression types "if error".
+// if alone, or with no command, does nothing.
+// Exit: a skip when the command is to run, abase its first argument.
+// AC and IO are clobbered.  Called via jda.
+bif,    0
+        dap biX
+        lac r4
+        sub abase
+        sub [2]
+        spa                     // skip unless if alone
+        jmp biX
+        law stk
+        dac sp
+        lac abase
+        add [1]
+        dac iap
+        jsp ex
+        lac val
+        sza i                   // skip if true
+        jmp biX
+        lac iap
+        sub r4
+        sma                     // skip if a command follows
+        jmp biX
+        lac iap
+        dac abase
+        idx biX
+biX,    jmp .
+// A bad expression drops the stack and runs nothing.
+bie,    law mife
+        jda err
+        jmp biX
+
+// The expression's routines, each entered by jsp, its return pushed on
+// stk and its value left in val; ret returns to the pushed address.
+// A bad expression goes to bie.
+// AC and IO are clobbered.
+// ex -- exp, which is e1, or e1 -o exp.
+ex,     jda push
+        jsp e1
+        lac val
+        jda push
+        jda nxt
+        jda streq
+        nmo
+        jmp ex1
+        jsp ex
+        jda pop
+        ior val
+        dac val
+        jmp ret
+ex1,    jda back
+        jda pop
+        dac val
+        jmp ret
+// e1 -- e2, or e2 -a e1.
+e1,     jda push
+        jsp e2
+        lac val
+        jda push
+        jda nxt
+        jda streq
+        nma
+        jmp e11
+        jsp e1
+        jda pop
+        and val
+        dac val
+        jmp ret
+e11,    jda back
+        jda pop
+        dac val
+        jmp ret
+// e2 -- e3, or ! e3.
+e2,     jda push
+        jda nxt
+        jda streq
+        nnot
+        jmp e21
+        jsp e3
+        lac val
+        cma
+        and [1]
+        dac val
+        jmp ret
+e21,    jda back
+        jsp e3
+        jmp ret
+// e3 -- ( exp ), -r name, -w name, -c name, a = b, a != b.
+e3,     jda push
+        jda nxt
+        sza i                   // skip unless no argument
+        jmp bie
+        dac ea
+        jda streq
+        nlp
+        jmp e31
+        jsp ex
+        jda nxt
+        jda streq
+        nrp
+        jmp bie
+        jmp ret
+e31,    lac ea
+        jda streq
+        nmr
+        jmp e32
+        jda nxt
+        dac t
+        cla
+        jmp e3t
+e32,    lac ea
+        jda streq
+        nmw
+        jmp e33
+        jda nxt
+        dac t
+        law 1
+        jmp e3t
+e33,    lac ea
+        jda streq
+        nmc
+        jmp e34
+        jda nxt
+        law 1
+        dac val
+        jmp ret
+e34,    jda nxt
+        sza i
+        jmp bie
+        dac eb
+        jda streq
+        neq
+        jmp e35
+        jda nxt
+        dac e3b1
+        lac ea
+        jda streq
+e3b1,   0                       // the operand after "="
+        jmp e3f
+        jmp e3y
+e35,    lac eb
+        jda streq
+        nne
+        jmp bie
+        jda nxt
+        dac e3b2
+        lac ea
+        jda streq
+e3b2,   0                       // the operand after "!="
+        jmp e3y
+        jmp e3f
+e3y,    law 1
+        dac val
+        jmp ret
+e3f,    dzm val
+        jmp ret
+// -r and -w open the file for reading (AC 0) or writing (1), then close it.
+e3t,    dac tmode
+        lac t
+        sza i                   // skip unless no name
+        jmp e3f
+        jda slot1
+        cal SYSOPEN
+        sl1
+tmode,  0
+        spa                     // skip unless refused
+        jmp e3f
+        cal SYSCLOSE
+        jmp e3y
+ea,     0
+eb,     0
+
+// nxt -- the next of if's arguments, or 0 past the last, iap moved on
+// either way, as V1's nxtarg.
+// Exit: AC = the string.
+// IO is preserved.  Called via jda.
+nxt,    0
+        dap nxX
+        lac iap
+        sub r4
+        sma                     // skip if before the end
+        jmp nx2
+        lac i iap
+        dac t2
+        idx iap
+        lac t2
+        jmp nxX
+nx2,    idx iap
+        cla
+nxX,    jmp .
+
+// back -- move iap back one, V1's "ap--".
+// AC is clobbered, IO is preserved.  Called via jda.
+back,   0
+        dap bkX
+        lac iap
+        sub [1]
+        dac iap
+bkX,    jmp .
+
+// push -- push AC on stk.
+// A stack past STKMX is a bad expression, which goes to bie.
+// AC is clobbered, IO is preserved.  Called via jda.
+push,   0
+        dap puX
+        lac sp
+        sad [stk+STKMX]         // skip unless full
+        jmp bie
+        lac push
+        dac i sp
+        idx sp
+puX,    jmp .
+
+// pop -- pop the top of stk.
+// Exit: AC = the word.
+// IO is preserved.  Called via jda.
+pop,    0
+        dap poX
+        lac sp
+        sub [1]
+        dac sp
+        lac i sp
+poX,    jmp .
+
+// ret -- return to the address popped from stk's top.
+// IO is preserved.
+// Jumped to, not called.
+ret,    jda pop
+        dap rt1
+rt1,    jmp .
+
+// The pipes, this system's, since V1's shell had none.
+// Each descriptor is -1 while there is none.
+
+// mkp -- make the pipe of the command just read, before its fork, when "|"
+// or "^" ends it, pr and pw its ends.
+// Else pw stays -1.
+// A pipe refused is the shell's "?", through dcf.
+// AC and IO are clobbered.  Called via jda.
+mkp,    0
+        dap mkX
+        lac dlm
+        sad ['|']
+        jmp mk1
+        sas ['^']
+        jmp mkX
+mk1,    cal SYSPIPE
+        spa                     // skip unless refused
+        jmp dcf
+        dac pr
+        dio pw
+mkX,    jmp .
+
+// par -- in the parent after the fork, keep the child's pid to be waited
+// for, while there is room.
+// Then close the input the child took, and its pipe's write end, whose read
+// end becomes the next command's input.
+// Entry: AC = the child's pid.
+// AC and IO are clobbered.  Called via jda.
+par,    0
+        dap paX
+        lac pidp
+        sad [pids+NPID]         // skip unless the list is full
+        jmp pa1
+        lac par
+        dac i pidp
+        idx pidp
+        idx npc
+pa1,    lac pin
+        jda cls
+        law i 1
+        dac pin
+        lac pw
+        spa                     // skip if the command writes a pipe
+        jmp paX
+        cal SYSCLOSE
+        lac pr
+        dac pin
+        law i 1
+        dac pr
+        dac pw
+paX,    jmp .
+
+// cpp -- in the child before its redirections, put the input the command
+// before left on 0, and its pipe's write end on 1, each by close and dup.
+// Then close the copies, and its pipe's read end, which only the next
+// command reads.
+// AC and IO are clobbered.  Called via jda.
+cpp,    0
+        dap cpX
+        lac pin
+        spa                     // skip if an input is waiting
+        jmp cp1
+        cla
+        cal SYSCLOSE
+        lac pin
+        cal SYSDUP
+        lac pin
+        cal SYSCLOSE
+cp1,    lac pw
+        spa                     // skip if the command writes a pipe
+        jmp cpX
+        law 1
+        cal SYSCLOSE
+        lac pw
+        cal SYSDUP
+        lac pw
+        cal SYSCLOSE
+        lac pr
+        cal SYSCLOSE
+cpX,    jmp .
+
+// pdel -- strike a pid that wait returned from the list, if it is there.
+// Entry: AC = the pid.
+// AC is clobbered, IO is preserved.  Called via jda.
+pdel,   0
+        dap pdX
+        law pids
+        dac t
+pd1,    lac t
+        sad pidp                // skip unless past the last
+        jmp pdX
+        lac i t
+        sas pdel                // skip if this pid
+        jmp pd2
+        dzm i t
+        lac npc
+        sub [1]
+        dac npc
+pd2,    idx t
+        jmp pd1
+pdX,    jmp .
+
+// pcl -- at the prompt, close the ends of a pipeline the line left
+// unfinished, by an error or a missing last command, and forget its pids.
+// AC and IO are clobbered.  Called via jda.
+pcl,    0
+        dap plX
+        lac pin
+        jda cls
+        lac pr
+        jda cls
+        lac pw
+        jda cls
+        law i 1
+        dac pin
+        dac pr
+        dac pw
+        law pids
+        dac pidp
+        dzm npc
+plX,    jmp .
+
+// cls -- close a descriptor, unless it is -1.
+// Entry: AC = the descriptor.
+// AC and IO are clobbered.  Called via jda.
+cls,    0
+        dap clX
+        lac cls
+        sma                     // skip if -1
+        cal SYSCLOSE
+clX,    jmp .
+
+sap,    0                       // the shell's argument block
+sac,    0                       // its arguments, its name included
+at,     0                       // the prompt's character, 0 for none
+lgn,    0                       // 1 in a login shell, which ignores the keys
+bgP,    0                       // bgahd's next character in the line
+bgQ,    0                       // the quote it looks for the end of
+bgC,    0                       // the character bgnx took
+c,      0                       // the character last read
+t,      0
+t2,     0
+t3,     0
+t4,     0
+inp,    inbuf                   // the line's next character
+einp,   inbuf                   // and its end
+escap,  0                       // 0200 after a "\"
+param,  0                       // a $n's next character, or 0
+r3,     0                       // parbuf's next word
+r4,     0                       // parp's next word
+astart, 0                       // the argument's first character
+aredir, 0                       // the argument is "<" or ">"'s name
+infile, 0                       // the input's name, or 0
+outfile,0                       // the output's, or 0
+glflag, 0                       // *, ? or [ typed
+ifc,    0                       // the command is if's
+dlm,    0                       // the command's delimiter
+abase,  0                       // the command's first argument in parp
+pin,    0777776                 // the read end the next command takes as its input
+pr,     0777776                 // this command's pipe's read end,
+pw,     0777776                 // and its write end, the command's output
+pidp,   pids                    // the next free word of pids
+npc,    0                       // the line's commands still to wait for
+pids,   0; 0; 0; 0; 0; 0; 0; 0  // NPID pids, the line's commands, 0 once waited for
+sp,     stk                     // if's stack
+iap,    0                       // if's next argument
+val,    0                       // an expression's value
+ssl,    0400000+shtxt           // /bin/sh's
+gsl,    0400000+globtxt         // /etc/glob's
+stb,    0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0   // status's 13 words
+dot,    0056040; 0040040; 0040040; 0040040  // ".", status's directory
+shtxt,  ascii "/bin/sh"
+globtxt,ascii "/etc/glob"
+// The names the shell knows, a character a word.
+nchdir, 'c'; 'h'; 'd'; 'i'; 'r'; 0
+nch,    'c'; 'h'; 0
+nlogin, 'l'; 'o'; 'g'; 'i'; 'n'; 0
+ncolon, ':'; 0
+nexit,  'e'; 'x'; 'i'; 't'; 0
+ngoto,  'g'; 'o'; 't'; 'o'; 0
+nskip,  's'; 'k'; 'i'; 'p'; 0
+nif,    'i'; 'f'; 0
+nmo,    '-'; 'o'; 0
+nma,    '-'; 'a'; 0
+nnot,   '!'; 0
+nlp,    '('; 0
+nrp,    ')'; 0
+nmr,    '-'; 'r'; 0
+nmw,    '-'; 'w'; 0
+nmc,    '-'; 'c'; 0
+neq,    '='; 0
+nne,    '!'; '='; 0
+cbsh,   '/'; 'b'; 'i'; 'n'; '/'; 's'; 'h'; 0
+cglob,  '/'; 'e'; 't'; 'c'; '/'; 'g'; 'l'; 'o'; 'b'; 0
+// The messages.
+mq,     ascii "?\n"
+margc,  ascii "Arg count\n"
+mbdir,  ascii "Bad directory\n"
+mimb,   ascii "\"' imbalance\n"
+mnocmd, ascii "no command\n"
+mgoto,  ascii "goto error\n"
+mlab,   ascii "label not found\n"
+mife,   ascii "if error\n"
+
+#include "bio.ac"
+#include "argv.ac"
+        constants
+tbuf,                           // the shell's first argument
+        .+(2*ARGPW)/
+pbuf,                           // a $n's characters
+        .+(2*ARGPW)/
+lbuf,                           // goto's label read
+        .+0100/
+stk,                            // if's stack
+        .+STKMX/
+inbuf,                          // the line, a character a word
+        .+INMX/
+        0; 0                    // parp-2 and parp-1: glob's or sh's name before a command
+parp,                           // the arguments' strings, ended by 0
+        .+(NARG+1)/
+parbuf,                         // the arguments' characters, each ended by a NUL
+        .+PARMX/
+eblk,                           // the exec block
+        .+0201/
+ucmd,                           // /usr/bin/name, a character a word (ubinp)
+        .+(4+5+073)/
+shE,
+assert shE <= 07570, "below the argument block"
+start 020000

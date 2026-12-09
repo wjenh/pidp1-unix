@@ -1,0 +1,846 @@
+// The kernel's code in bank 017, the cold start, which runs once, and the
+// pipes.
+// Its image is the drum's field 29, which the boot reads in.
+// The pipes' words are at the bank's top, from B3DATA.
+// Needs unix.ah, and K0 from k1.ac.
+//
+// The conventions of code here are bank 1's (k1.ac).
+// A bank 0 word is reached through a constant, "lac i [sym:0]", a bank 0
+// routine by K0, and a bank 1 word or label likewise, "[sym:1]".
+// A bank 1 routine called by jda is reached through a separate entry there
+// (k1.ac, cold1m and cold1t), since fcall reaches only bank 0.
+// DCS2 honors the running bank for a 12-bit address (Docs/UsingDCS2.md), so
+// dcBlk is here with the code that uses it.
+
+// init's name, two characters a word in nine-bit halves, space padded.
+initf,  0151156             // in
+        0151164             // it
+        0040040
+        0040040
+
+// cold1 -- the cold start, from coldentry (s8.ac) with breaks off and the
+// window open, breaks off until init runs.
+// unix is typed on the operator's console.
+// Bank 1's data and the cache are cleared.
+// One process is made, as 1970's init began, slot 0 in the first core bank,
+// pid 1, as uid 0 (the super-user) in directory 3, /etc in V1's tree,
+// 1970's system.
+// The system block and the free map are read.
+// The time comes from the Chrono-Log, and the clock is started.
+// The terminals' words are cleared and their DCS2 channels opened, DCS2
+// reset first.
+// init is read from directory 3 into its bank from its 0, frame and all.
+// Then the drum's and the typewriter's completions are cleared, breaks
+// turned on, and init run from its 0.
+// Reached by jmp.
+cold1,  dzm i [hltwhy:0]
+        dzm i [dyLst:0]     // no list captured, and the 340 stopped,
+        dzm i [dyBnk:0]     // whatever ran on it before
+        dzm i [dyWt:0]
+        lio [dyHlt:0]
+        d3dla
+        jsp i [cold1m:1]    // unix typed (k1.ac)
+        lac i [k4mark:016]
+        sas [K4MARK]        // skip if bank 016's image came in (k4.ac)
+        jmp c1nob
+        lac [B1DATA]
+        dac i [cpDst:0]
+        lac [B1TOP-B1DATA]
+        K0(copyz)
+        lac [DSKBS]
+        dac i [cpDst:0]
+        lac [DSKBSE-DSKBS]      // the cache, in bank 016
+        K0(copyz)
+        lac [MTAB]
+        dac i [cpDst:0]
+        lac [B2DATAE-MTAB]      // the mount table, the rings
+        K0(copyz)
+        lac [B3DATA]
+        dac i [cpDst:0]
+        lac [B3TOP-B3DATA]  // the pipes, every one free
+        K0(copyz)
+        jsp i [dkinit:2]    // the 1301's driver (dsk.ac)
+        lac [swCnt:1]
+        dac i [cpDst:0]
+        law NPROC
+        K0(copyz)
+// the process table and the owners, empty but for slot 0, ready in the
+// first core bank, pid 1
+        lac [ulist:0]
+        dac i [cpDst:0]
+        lac [ulistE:0-ulist:0]
+        K0(copyz)
+        lac [PREADY+CBANK0]
+        dac i [ulist:0]
+        law 1
+        dac i [ulist:0+1]
+        dac i [bkOwn:0]     // slot 0 owns the first core bank
+// userdata, to return to the program's 0 with AC and IO clear
+        lac [userdata:0]
+        dac i [cpDst:0]
+        law UDLEN
+        K0(copyz)
+        law 1
+        dac i [uPid:0]
+        dac i [uniqpid:0]   // uIntr and uQuit 0, init ignoring the keys, as 1970's;
+                            // uUid and uRuid 0, the super-user; uTty 0, no terminal
+        law ISYS
+        dac i [uCdir:0]
+        lac [ulist:0]
+        dac i [uUlistp:0]
+        lac [CBANK0<<014]
+        dac i [uBank:0]
+        dzm i [uquant:0]
+// the system block, the drum's, and no device mounted
+        dzm i [dkDev:0]
+        dzm i [dskdev:0]
+        dzm i [nMount:0]
+        dzm i [nDirty:0]
+        law 1
+        dac i [savblk:0]
+        dzm i [dioWr:0]
+        lac [dskbuf:0]
+        dac i [dsCore:0]
+        cla
+        K0(dskio)
+        lac [dskbuf:0]
+        dac i [cpSrc:0]
+        lac [sysdata:0]
+        dac i [cpDst:0]
+        law SYSDLEN
+        K0(copy)
+// The free map, into bank 1.
+// dskbuf holds the system block, which no dskrd may take for a block of the
+// file system.
+        lac [FMAP]
+        dac i [dsCore:0]
+        law FMAPB
+        K0(dskio)
+        lac [FMAP+BLKW]
+        dac i [dsCore:0]
+        law FMAPB+1
+        K0(dskio)
+        dzm i [dskaddr:0]
+        dzm i [alMw:0]
+// The time.
+// The system block's is overridden by the Chrono-Log's, and the calendar
+// time's base is its year's first second (time.ac).
+// The counter's reading is the first break's starting point.
+        jsp i [cold1t:1]    // the clock started, the time set (k1.ac)
+        cli
+        rck
+        dio i [ckLast:0]
+        dzm i [ckMs:0]
+        dzm i [tkMs:0]
+        dzm i [nTick:0]
+        dzm i [nBrk:0]
+// the terminals
+        lac [tTab:0]
+        dac i [cpDst:0]
+        lac [tTabE:0-tTab:0]
+        K0(copyz)
+        lac [tlTab:016]     // and bank 016's, modes 0, lines empty (tty.ac)
+        dac i [cpDst:0]
+        lac [tlTabE:016-tlTab:016]
+        K0(copyz)
+        lac [ofTab:016]     // the open-file table, every entry free (users.ac)
+        dac i [cpDst:0]
+        lac [ofTabE:016-ofTab:016]
+        K0(copyz)
+        dzm i [kGen:0]
+        lio [scbrst]
+        scb
+        dzm csK
+cs1,    lac csK
+        ior [DCMODE]
+        dac dcBlk
+        lac [DCPORT]
+        dac dcBlk+1
+        lio [scbset+dcBlk]  // scb takes a 12-bit address, in this bank
+        scb
+        dio csT
+        lac csT
+        spa                 // skip unless DCS2 refused
+        jmp cs2
+        idx csK
+        sas [NTERM]
+        jmp cs1
+        jmp cs3
+cs2,    law HDCS
+        jmp i [halt:0]
+// init
+cs3,    lac [initf:.]
+        dac i [nmPtr:0]
+        law ISYS
+        K0(namei)
+        jmp ce1
+        K0(iget)
+        lac i [uBank:0]
+        dac i [rwBase:0]
+        lac [BANKW]
+        dac i [rwCount:0]
+        cla
+        K0(iread)
+// The rest of the bank is cleared, as exec clears it (s3.ac).
+// A command's image on the drum ends at its last nonzero word, and a boot
+// without a power cycle finds the bank as the last system left it.
+        dac csT             // the words read
+        add i [uBank:0]
+        dac i [cpDst:0]
+        lac [BANKW]
+        sub csT
+        sza i               // skip unless init fills the bank
+        jmp cs5
+        K0(copyz)
+cs5,    lac i [uBank:0]     // its unit, its frame's FRUNIT, as exec takes it
+        ior [FRUNIT]
+        dac csT
+        lac i csT
+        dac i [uUnit:0]
+// cbs clears the typewriter's break from "unix", and with it any a terminal
+// asked for since its channel opened, a caller who came during the read of
+// init.
+// Its channel would hold every later event until an rci that no break would
+// bring, so each channel is polled once here, as the break routine would.
+        cbs
+        dzm csK
+cs4,    lac csK
+        K0(tpoll)
+        idx csK
+        sas [NTERM]
+        jmp cs4
+        dzm i [hold:0]      // the drum's transfers hold the kernel from here on
+        dzm i [rRun:0]
+        law 1
+        dac i [twOn:0]
+        esm
+        jmp i [sysexit:0]
+ce1,    law HNOINIT
+        jmp i [halt:0]
+
+// The pipes, eight, from B3DATA, each its counts and places (unix.ah, PRD to
+// PSL), then its ring of bytes.
+// An end is an open file whose flags hold FPIPE, its i-number word the
+// pipe's first word.
+// Each end open in any process counts once in PRD or PWR, so a pipe whose
+// counts are both 0 is free.
+// A read takes what the ring holds, up to its count.
+// With the ring empty it is the end of file, AC = 0, when no write end is
+// open, and otherwise waits.
+// A write puts all its bytes in, waiting while the ring is full; with no
+// read end open it is error.
+// The count is the call's in bytes (k4.ac, rwargs's xBc), and AC is
+// returned in the caller's unit, a word-unit caller's read rounded up.
+// A call that waits sleeps on the pipe's PSL and is made again from its cal
+// when the pipe changes (prst), a write keeping the bytes it moved in uPw.
+// The calls' code is reached from bank 0 by jmp i or jsp i, and pfin from
+// finac, which bank 016 calls through K0.
+// What pfin does for a pipe ends the call and never returns to finac, so it
+// too may use K0.
+assert PRD == 0, "an end's count is its pipe's first word plus FWRITE"
+assert PWR == FWRITE, "an end's count is its pipe's first word plus FWRITE"
+
+// sysPipe -- sys pipe, a new pipe.
+// Exit: AC = the read end's descriptor, IO = the write end's, the two
+//       lowest free.
+// No pipe free, or fewer than two descriptors, is error.
+sysPipe,
+        lac [B3DATA]
+        dac qfH
+        law i NPIPE
+        dac qxN
+qp1,    lac i qfH           // PRD
+        sza                 // skip if no read end
+        jmp qp2
+        lac qfH
+        add [PWR]
+        dac qeP
+        lac i qeP
+        sza i               // skip if a write end
+        jmp qp3
+qp2,    lac qfH
+        add [PIPEH+PIPEW]
+        dac qfH
+        isp qxN
+        jmp qp1
+        jmp i [error:0]     // none free
+qp3,    lac i [ii:0]        // ii kept, since fassign takes the pipe's word from it
+        dac qxQ
+        lac qfH
+        dac i [ii:0]
+        law FREAD+FPIPE
+        dac i [mode:0]
+        K0(fassign)
+        jmp qp5             // none free
+        lac i [uAc:0]
+        dac qxP             // the read end
+        law FWRITE+FPIPE
+        dac i [mode:0]
+        K0(fassign)
+        jmp qp4             // one free only
+        lac i [uAc:0]
+        dac i [uMq:0]
+        lac qxP
+        dac i [uAc:0]
+        lac qxQ
+        dac i [ii:0]
+        lac qfH
+        dac i [cpDst:0]
+        law PIPEH
+        K0(copyz)           // empty, its places 0
+        law 1
+        dac i qfH           // one read end
+        dac i qeP           // and one write end
+        jmp i [sysexit:0]
+qp4,    lac qxP             // the read end given back
+        K0(fget)
+        hlt                 // never, since fassign gave it
+        dzm i [fFlags:0]
+        K0(fput)
+qp5,    lac qxQ
+        dac i [ii:0]
+        jmp i [error:0]
+
+// sysDup -- sys dup, AC = a descriptor.
+// Exit: AC = the lowest free descriptor, the same file, its offset copied.
+// A pipe's end is counted once more.
+// A descriptor not open, or none free, is error.
+sysDup,
+        lac i [uAc:0]
+        K0(fget)
+        jmp i [error:0]     // not 0 to 9
+        lac i [fFlags:0]
+        sma                 // skip if open
+        jmp i [error:0]
+        dac qfF
+        lac i [fBadd:0]
+        dac qxQ
+        lac i [fI:0]
+        dac qfH
+        dzm qxP
+qd1,    lac qxP
+        K0(fget)
+        jmp i [error:0]     // past 9, none free
+        lac i [fFlags:0]
+        sma                 // skip if open
+        jmp qd2
+        idx qxP
+        jmp qd1
+qd2,    lac qfF
+        dac i [fFlags:0]
+        lac qxQ
+        dac i [fBadd:0]
+        lac qfH
+        dac i [fI:0]
+        K0(fput)
+        lac qxP
+        dac i [uAc:0]
+        lac qfF
+        and [FPIPE]
+        sza i               // skip if a pipe's end
+        jmp qd3
+        jda pinc
+        jmp i [sysexit:0]
+qd3,    lac qfH             // a file, counted again (users.ac)
+        dac i [ofD:016]
+        jsp i [ofinc:016]
+        jmp i [sysexit:0]
+
+// pfin -- a read or write's open file, from finac (s6.ac) after fopen.
+// A pipe's end goes to the pipe's read or write, which ends the call.
+// seek and tell on one, the other callers of finac, are error.
+// Any other file returns.
+// Entry: AC = the 16-bit return; fnode the open file, uAc its descriptor,
+//        rwargs's words set for a read or write.
+// AC is clobbered, IO is preserved.  Called via jsp i.
+pfin,   dac qfR
+        lac i [fFlags:0]
+        dac qfF
+        and [FPIPE]
+        sza                 // skip unless a pipe's end
+        jmp qf1
+        jmp i qfR
+qf1,    lac i [fI:0]
+        dac qfH
+        add [PNW]
+        dac qnP
+        lac qfF
+        and [FWRITE]
+        dac qxP             // 1 on the write end
+        lac i [sysN:0]
+        sad [SYSREAD]
+        jmp prd
+        sas [SYSWRITE]      // skip if a write
+        jmp i [error:0]     // seek or tell
+        lac qxP
+        sza i               // skip if the write end
+        jmp i [error:0]
+        jmp pwr
+
+// prd -- the pipe's read, up to its count, of what the ring holds.
+// With the ring empty and no write end it is the end of file, AC = 0;
+// otherwise the call waits.
+prd,    lac qxP
+        sza                 // skip if the read end
+        jmp i [error:0]
+        lac i [xBc:016]     // the count in bytes
+        dac qbN
+        sza i               // skip unless nothing is asked for
+        jmp i [okexit:0]
+        lac i qnP
+        sza                 // skip if the ring is empty
+        jmp qr1
+        lac qfH
+        add [PWR]
+        dac qeP
+        lac i qeP
+        sza i               // skip if a write end is open
+        jmp i [okexit:0]    // the end of file
+        jmp prst
+qr1,    dac qrL
+        lac qbN
+        sub qrL
+        sma                 // skip if fewer are asked for than the ring holds
+        jmp qr2
+        lac qbN
+        dac qrL
+qr2,    lac qrL
+        dac qrN
+        lac i [rwBase:0]    // to the buffer from its first byte
+        dac qcD
+        dzm qcDi
+        lac qfH
+        add [PIPEH]
+        dac qcS
+        lac qfH
+        add [PRP]
+        dac qrQ
+qr3,    jsp pseg
+        lac qrT
+        dac qcSi
+        lac qsK
+        dac qcN
+        jsp pbcopy
+        lac qrL
+        sza                 // skip when all are moved
+        jmp qr3
+        lac qrN
+        and [1]
+        sza i               // skip if the last byte is a word's high half
+        jmp qr4
+        lac qrN             // whose low half is 0, as a file's read leaves it (k4.ac)
+        sar 1s
+        add i [rwBase:0]
+        dac qcT
+        lac i qcT
+        and [0777000]
+        dac i qcT
+qr4,    lac i qnP
+        sub qrN
+        dac i qnP
+        lac i [uUnit:0]
+        sza                 // skip if the caller counts words
+        jmp qr5
+        lac qrN
+        add [1]
+        sar 1s
+        jmp qr6
+qr5,    lac qrN
+qr6,    dac i [uAc:0]
+        jsp pwake           // a writer may wait for room
+        jmp i [sysexit:0]
+
+// pwr -- the pipe's write, all its bytes, as the ring has room for them,
+// those moved before a wait kept in uPw; AC = the count.
+// With no read end the writer ends, as an interrupt's default ends it, with
+// no core image, when its intr is 0 or 1; a handler is entered instead
+// (tty.ac, kpipe), as V6's SIGPIPE.
+// A writer asleep at a full ring is woken by the reader's close (pdec) and
+// ends here.
+pwr,    lac qfH             // PRD
+        dac qeP
+        lac i qeP
+        sza                 // skip if no read end is open
+        jmp qw1
+        dzm i [uPw:0]
+        jmp i [kpipe:016]
+qw1,    lac i [uPw:0]       // the bytes moved so far
+        dac qwD
+        lac i [xBc:016]
+        sub qwD
+        sza i               // skip if bytes are left
+        jmp qw4
+        dac qrL
+        lac [PIPEB]
+        sub i qnP           // the ring's room
+        sza i               // skip unless the ring is full
+        jmp prst
+        dac qsK
+        lac qrL
+        sub qsK
+        spa                 // skip unless fewer are left than the room
+        jmp qw2
+        lac qsK
+        dac qrL
+qw2,    lac qrL
+        dac qrN
+        lac i [rwBase:0]    // from the buffer's byte qwD
+        dac qcS
+        lac qwD
+        dac qcSi
+        lac qfH
+        add [PIPEH]
+        dac qcD
+        lac qfH
+        add [PWP]
+        dac qrQ
+qw3,    jsp pseg
+        lac qrT
+        dac qcDi
+        lac qsK
+        dac qcN
+        jsp pbcopy
+        lac qrL
+        sza                 // skip when all are moved
+        jmp qw3
+        lac i qnP
+        add qrN
+        dac i qnP
+        lac qwD
+        add qrN
+        dac i [uPw:0]
+        jsp pwake           // a reader may wait for bytes
+        jmp pwr
+qw4,    dzm i [uPw:0]
+        lac i [uCount:0]
+        dac i [uAc:0]
+        jmp i [sysexit:0]
+
+// prst -- the call waits for the pipe to change.
+// Its PC goes back to its cal, its AC is the one cal left at its 0100, and
+// the overflow flag is clear.
+// It sleeps on the pipe's PSL until pwake, then goes into its code to make
+// the call again (hold.ac, rsab), as an abandoned call is (dsk.ac, dkab).
+// A key wakes it too (tty.ac, kwake).
+// With breaks off before it sleeps, a key it has not looked at is acted on
+// as its intr or quit says (chkint, s1.ac), a handler entered with AC at the
+// cal.
+// Reached by jmp.
+prst,   lac i [uRet:0]
+        sub [1]
+        and [07777]
+        dac i [uPc:0]
+        lac i [uBank:0]
+        ior [FRAME]
+        dac qrT
+        lac i qrT
+        dac i [uAc:0]
+        dzm i [uOv:0]
+        lsm
+        lac i [kGen:0]
+        sas i [uKgen:0]     // skip unless a key has come since the process looked
+        jmp prk
+        lac qfH
+        add [PSL]
+        jmp i [rsab:0]
+prk,    esm
+        K0(chkint)
+        jmp prst            // none for it, or ignored, so asleep after all
+        jmp i [kintr:016]   // as its intr or quit says (tty.ac)
+
+// pseg -- one piece of a move between the caller's words and the ring, as
+// many of qrL's bytes as lie before the ring's end.
+// They start at the place in the word qrQ names, which moves past them,
+// round to 0 at the end.
+// Entry: qrL 1 or more, qrQ.
+// Exit: AC = qsK = the piece's bytes; qrT the place they start at, a byte
+//       of the ring; qrL less them.
+// IO is preserved.  Called via jsp.
+pseg,   dap qsX
+        lac i qrQ
+        dac qrT             // the place
+        lac [PIPEB]
+        sub qrT
+        dac qsK             // to the ring's end, 1 or more
+        lac qrL
+        sub qsK
+        sma                 // skip if fewer are left
+        jmp qs1
+        lac qrL
+        dac qsK
+qs1,    lac qrL
+        sub qsK
+        dac qrL
+        lac qrT
+        add qsK
+        sad [PIPEB]         // skip unless at the ring's end
+        cla
+        dac i qrQ
+        lac qsK
+qsX,    jmp .
+
+// pbcopy -- copy qcN bytes from byte qcSi of the words at qcS to byte qcDi
+// of the words at qcD, each a 16-bit pointer, neither run passing its
+// words' end.
+// Whole words go by copy while both places begin a word, the rest a byte at
+// a time, the other half of each word a byte goes into kept.
+// Entry: qcN 1 or more.
+// Exit: qcSi and qcDi past the bytes.
+// AC and IO are clobbered.  Called via jsp.
+pbcopy, dap pbX
+        lac qcSi
+        ior qcDi
+        and [1]
+        sza                 // skip if both places begin a word
+        jmp pb2
+        lac qcN
+        sar 1s
+        sza i               // skip if a whole word is to move
+        jmp pb2
+        dac qcW
+        lac qcSi
+        sar 1s
+        add qcS
+        dac i [cpSrc:0]
+        lac qcDi
+        sar 1s
+        add qcD
+        dac i [cpDst:0]
+        lac qcW
+        K0(copy)
+        lac qcW             // past its bytes
+        ral 1s
+        dac qcW
+        add qcSi
+        dac qcSi
+        lac qcDi
+        add qcW
+        dac qcDi
+        lac qcN
+        sub qcW
+        dac qcN
+pb2,    lac qcN             // the rest a byte at a time
+        sza i               // skip if any
+        jmp pbX
+        cma
+        dac qcW
+pb3,    lac qcSi            // the byte
+        sar 1s
+        add qcS
+        dac qcT
+        lac i qcT
+        dac qcV
+        lac qcSi
+        and [1]
+        sza                 // skip if a high half
+        jmp pb4
+        lac qcV
+        rar 9s
+        dac qcV
+pb4,    lac qcV
+        and [0777]
+        dac qcV
+        lac qcDi            // into its place
+        sar 1s
+        add qcD
+        dac qcT
+        lac qcDi
+        and [1]
+        sza                 // skip if a high half
+        jmp pb5
+        lac qcV
+        ral 9s
+        dac qcV
+        lac i qcT
+        and [0777]
+        jmp pb6
+pb5,    lac i qcT
+        and [0777000]
+pb6,    ior qcV
+        dac i qcT
+        idx qcSi
+        idx qcDi
+        isp qcW
+        jmp pb3
+pbX,    jmp .
+
+// pwake -- wake the processes asleep on pipe qfH, as wakeup does (s7.ac).
+// Entry: breaks on.
+// Exit: breaks on.
+// AC is clobbered, IO is preserved.  Called via jsp.
+pwake,  dap qwX
+        lac qfH
+        add [PSL]
+        dac qwW
+        lsm
+        lac [ulist:0]
+        dac qkP
+        law i NPROC
+        dac qkN
+qk1,    lac i qkP
+        and [PSTAT]
+        sas [PNREADY]       // skip if not ready
+        jmp qk2
+        lac qkP
+        add [PWCH]
+        dac qrT
+        lac i qrT
+        sas qwW             // skip if asleep on this pipe
+        jmp qk2
+        dzm i qrT
+        lac i qkP
+        sub [PNREADY-PREADY]
+        dac i qkP
+qk2,    lac qkP
+        add [PENT]
+        dac qkP
+        isp qkN
+        jmp qk1
+        esm
+qwX,    jmp .
+
+// pinc, pdec -- count the end in qfF and qfH once more (pinc), or once less
+// (pdec).
+// pdec wakes the pipe's sleepers, a reader to its end of file, a writer to
+// its error.
+// AC is clobbered, IO is preserved.  Called via jda.
+pinc,   0
+        dap qiX
+        jsp pcw
+        lac i qeP
+        add [1]
+        dac i qeP
+qiX,    jmp .
+pdec,   0
+        dap qdX
+        jsp pcw
+        lac i qeP
+        sub [1]
+        dac i qeP
+        jsp pwake
+qdX,    jmp .
+pcw,    dap qcX             // qeP = the end's count word
+        lac qfF
+        and [FWRITE]
+        add qfH
+        dac qeP
+qcX,    jmp .
+
+// pcls -- close's open file, from sysClose (s2.ac) after fopen.
+// A pipe's end is counted out of its pipe, a file out of the open-file
+// table (users.ac, ofdec), which returns to sysClose itself.
+// Entry: AC = the 16-bit return; fnode the open file.
+// AC and IO are clobbered.  Called via jsp i.
+pcls,   dac qfR
+        lac i [fFlags:0]
+        dac qfF
+        lac i [fI:0]
+        dac qfH
+        lac qfF
+        and [FPIPE]
+        sza                 // skip unless a pipe's end
+        jmp qc1
+        lac qfH
+        dac i [ofD:016]
+        lac qfF
+        dac i [ofFl:016]
+        lac qfR
+        jmp i [ofdec:016]
+qc1,    jda pdec
+        jmp i qfR
+
+// pfork, pexit -- count each open file the running process holds once more
+// for fork's child (pfork, from k1.ac, sysFork), or count it out at exit
+// (pexit, from s3.ac, sysExit), which closes them.
+// A pipe's end is counted in its pipe, a file in the open-file table
+// (users.ac), as V1's exit closed every file.
+// Entry: AC = the 16-bit return.
+// AC and IO are clobbered.  Called via jsp i.
+pfork,  dac qfR
+        jsp i [kclr:016]    // a key the parent has not looked at dropped, as V1's (tty.ac)
+        law 1
+        jmp qx0
+pexit,  dac qfR
+        cla
+qx0,    dac qxOp
+        lac [uOfiles:0]
+        dac qxP
+        law i NOFILE
+        dac qxN
+qx1,    lac i qxP           // the flags
+        dac qfF
+        sma                 // skip if open
+        jmp qx3
+        lac qxP
+        add [2]
+        dac qxQ
+        lac i qxQ           // its i-number word, the pipe or the file
+        dac qfH
+        lac qfF
+        and [FPIPE]
+        sza i               // skip if a pipe's end
+        jmp qx4
+        lac qxOp
+        sza i               // skip for fork
+        jmp qx2
+        jda pinc
+        jmp qx3
+qx2,    jda pdec
+        jmp qx3
+qx4,    lac qfH
+        dac i [ofD:016]
+        lac qfF
+        dac i [ofFl:016]
+        lac qxOp
+        sza i               // skip for fork
+        jmp qx5
+        jsp i [ofinc:016]
+        jmp qx3
+qx5,    jsp i [ofdec:016]
+qx3,    lac qxP
+        add [FNLEN]
+        dac qxP
+        isp qxN
+        jmp qx1
+        jmp i qfR
+assert fI:0-fFlags:0 == 2, "an open file's i-number word is its third"
+
+// c1nob -- the cold start's halt when bank 016's image is not in, a drum
+// booted without its field 28 (unix.ah, K4MARK); "no bank 16" is typed.
+c1nob,  law HNOBANK
+        jmp i [halt:0]
+
+// bank 017's words
+csK,    0                   // the cold start's channel
+csT,    0
+dcBlk,  0                   // a DCS2 channel's request block (Docs/UsingDCS2.md,
+        0                   // "The Channel Request Block")
+
+// the pipes' words, each set before use
+qfR,    0                   // a hook's 16-bit return to bank 0 or 1
+qfF,    0                   // the end's open file flags
+qfH,    0                   // its pipe's first word
+qeP,    0                   // a count word's address
+qnP,    0                   // the pipe's PNW word's address
+qbN,    0                   // the read's count, in bytes
+qrL,    0                   // the bytes still to move
+qrN,    0                   // the bytes this call moves
+qrQ,    0                   // the place word a move uses, PRP or PWP
+qsK,    0                   // pseg's piece's bytes
+qrT,    0                   // and its place in the ring
+qwD,    0                   // the write's bytes moved before this turn
+qcS,    0                   // pbcopy's words, its source's words, a 16-bit pointer,
+qcSi,   0                   // the byte it starts at,
+qcD,    0                   // its destination's words,
+qcDi,   0                   // the byte it starts at,
+qcN,    0                   // and the bytes
+qcW,    0
+qcT,    0
+qcV,    0
+qwW,    0                   // pwake's sleep word
+qkP,    0
+qkN,    0
+qxP,    0
+qxN,    0
+qxQ,    0
+qxOp,   0                   // 1 for fork, 0 for exit

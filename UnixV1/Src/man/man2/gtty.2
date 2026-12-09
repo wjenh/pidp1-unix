@@ -1,0 +1,36 @@
+.pa 1
+.he '12/6/26''SYS GTTY (II)'
+.ti 0
+NAME		gtty  --  get typewriter status
+.sp
+.ti 0
+SYNOPSIS	(file descriptor in AC)
+.br
+sys	44; arg		" gtty = 44
+.br
+arg:	.=.+3
+.sp
+.ti 0
+DESCRIPTION	gtty
+stores in the three words addressed by arg the status
+of the typewriter whose file descriptor is given in AC.
+The format is the same as that passed by stty:
+the first two words are 0, the third the mode.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	stty
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776)
+if the file descriptor is not open, or does not refer
+to a typewriter,
+or if the three words would pass the end of the caller's bank.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

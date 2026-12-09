@@ -1,0 +1,125 @@
+kill
+// kill pid ... -- end each process named by its pid, in decimal as ps types
+// it, by sys kill, as an interrupt's default ends it, with no core image,
+// whatever its intr.
+// The kill cannot be caught or ignored.
+// The caller's processes, by real uid, or any for the super-user, never
+// init, pid 1.
+// Each pid the call refuses (no such process, init, another user's) or that
+// is not a number is typed back as given with "?", and the others are ended.
+// With no argument, "?" alone.
+// V1 had no kill, so this is a departure.
+// A byte-unit program (FRUNIT, unixsys.ah), in /bin.
+//
+// 07-Dec-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define PIDMAXD 6               // a pid's decimal digits at most
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times theirs.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [1]
+        sma sza i               // skip if one argument or more
+        jmp err
+        cma
+        dac cnt                 // the pids, negative
+        idx ap                  // the command's slot
+k1,     lac ap
+        add [4]
+        dac ap
+        law nbuf
+        dac argo
+        lac ap
+        jda argp
+        jda dnum
+        jmp k2                  // not a number
+        cal SYSKILL
+        sma                     // skip if refused
+        jmp k3
+k2,     law nbuf
+        dac p
+k2a,    lac i p                 // the argument as given, then "?"
+        sza i                   // skip unless its end
+        jmp k2b
+        jda putc
+        idx p
+        jmp k2a
+k2b,    law mq
+        jda puts
+k3,     isp cnt
+        jmp k1
+        jda flush
+        cal SYSEXIT
+
+err,    law mq
+        jda puts
+        jda flush
+        cal SYSEXIT
+
+// dnum -- read nbuf's characters as a decimal number, one to PIDMAXD digits
+// and nothing else.
+// Exit: a skip with AC = the number, no skip when it is not one.
+// IO is preserved.  Called via jda.
+dnum,   0
+        dap dnX
+        law nbuf
+        dac p
+        dzm v
+        law i PIDMAXD+1
+        dac k
+dn1,    lac i p
+        sza i                   // skip unless the end
+        jmp dn2
+        sub ['0']
+        spa                     // skip unless below "0"
+        jmp dnX
+        dac t
+        sub [012]
+        sma                     // skip if "9" or below
+        jmp dnX
+        isp k
+        jmp dn1a
+        jmp dnX                 // past PIDMAXD digits
+dn1a,   lac v                   // v*10, as (v*4 + v)*2
+        ral 2s
+        add v
+        ral 1s
+        add t
+        dac v
+        idx p
+        jmp dn1
+dn2,    lac p
+        sad [nbuf]              // skip unless empty
+        jmp dnX
+        idx dnX
+        lac v
+dnX,    jmp .
+
+ap,     0                       // the argument's slot
+cnt,    0                       // the pids left, negative
+p,      0
+k,      0
+t,      0
+v,      0
+mq,     ascii "?\n"
+
+#include "bio.ac"
+        constants
+nbuf,                           // the argument, a character a word, and its NUL
+        .+(2*ARGPW+1)/
+killE,
+assert killE <= 07570, "below the argument block"
+start 020000

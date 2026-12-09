@@ -1,0 +1,49 @@
+.pa 1
+.he '12/6/26''SYS SYSLOC (II)'
+.ti 0
+NAME		sysloc  --  locate system routines and data
+.sp
+.ti 0
+SYNOPSIS	(index in AC)
+.br
+sys	sysloc	" sysloc = 21
+.br
+(address in AC)
+.sp
+.ti 0
+DESCRIPTION	sysloc returns the address
+of the system's routine or data that the index names,
+1 to 17:
+.sp
+.nf
+ 1 iget       7 betwen    13 pbsflgs
+ 2 inode      8 dskrd     14 alloc
+ 3 userdata   9 dskwr     15 free
+ 4 sysdata   10 dskbuf    16 dspdata
+ 5 copy      11 dpdata    17 crdata
+ 6 copyz     12 namei
+.fi
+.sp
+The names are 1970's;
+the routines keep them, not their calling conventions.
+The addresses are in bank 0, the system's,
+which a program reaches only in extend mode (eem).
+pbsflgs returns 4, the address in the caller's own bank
+of its display words (capt).
+betwen, dpdata, dspdata and crdata return -1:
+this system has none of them.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	capt, rblk, wblk
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) if the index is not 1 to 17.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

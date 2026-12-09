@@ -1,0 +1,42 @@
+.pa 1
+.he '12/6/26''CHRM (I)'
+.ti 0
+NAME		chrm  --  remove files from a directory
+.sp
+.ti 0
+SYNOPSIS	chrm dir file1 ...
+.sp
+.ti 0
+DESCRIPTION	chrm
+changes to the directory dir and removes the entries
+of the files named after it from there, as rm does:
+a file whose last link is removed is destroyed.
+dir is looked up from the root, whether or not it begins
+with "/"; each file is looked up from dir.
+Removing an entry needs write permission in its
+directory, and only the super-user may remove a
+directory's entry.
+The current directory of the shell is not changed.
+With no argument, or dir alone, chrm removes nothing.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	rm, chdir
+.sp
+.ti 0
+DIAGNOSTICS	"file ?"
+for a file that cannot be removed, its name padded
+with blanks to eight characters (a longer name is typed
+whole); chrm goes on to the next.
+.sp
+.ti 0
+BUGS		chrm
+does not check that it reached dir: if dir cannot be
+entered, the files are looked up, and removed, in the root.
+.sp
+chrm is not V1's but 1970's, kept here.
+.sp
+.ti 0
+OWNER		ken, dmr

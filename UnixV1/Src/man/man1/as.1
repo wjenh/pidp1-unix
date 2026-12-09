@@ -1,0 +1,167 @@
+.pa 1
+.he '11/3/71''AS (I)'
+.ti 0
+NAME		as -- assembler
+.sp
+.ti 0
+SYNOPSIS	as name1 ...
+.sp
+.ti 0
+DESCRIPTION	as
+assembles the concatenation of name1, .... as
+is 1970's PDP-7 assembler: it writes PDP-7 words.
+as1, typed after it, makes from its files
+the program for this machine.
+as knows no instruction names of its own;
+the file /etc/op.s gives the PDP-7's and the system calls',
+and is assembled in front of a program:
+.sp
+     as /etc/op.s name.s
+     as1
+.sp
+A program assembled with /etc/bop.s in front instead
+is in the PDP-1's own instructions, and a.out runs as
+as writes it (see b).
+.sp
+In as, the character ";" is a logical new line; several operations
+may appear on one line if separated by ";".
+A double quote (") begins a comment, which ends with the line.
+A statement is a label, an assignment or an expression:
+.sp
+     name:
+     name = expression
+     expression
+.sp
+A label gives the name the value of ".", the location counter,
+and may be followed by a statement on the same line.
+An expression alone is assembled into the word at ".",
+and "." is advanced by one.
+An assignment to "." moves it.
+.sp
+A name begins with a letter, "." or "*", and goes on with
+letters, digits, "." or "*"; only its first eight characters count.
+A number beginning with 0 is octal, any other decimal.
+"<c" is the character c in the left half of a word,
+"c>" the character c in the right half.
+.sp
+The expression operators are:
+.sp
+     +      addition
+     -      subtraction
+     ,      inclusive or; a blank is the same
+.sp
+A blank or comma binds less tightly than "+" and "-":
+"lac x+1" is "lac" or "x+1".
+All of the preceding operators are binary; if
+a left operand is missing, it is taken
+to be 0.
+A value is absolute or relocatable: "." is relocatable,
+a number absolute.  A relocatable value plus or minus an
+absolute one is relocatable, and the difference of two
+relocatable values absolute.
+.sp
+Temporary labels like those introduced by Knuth [references] may
+be employed.
+A temporary label is defined as follows:
+.sp
+     n:
+.sp
+where n is a digit 0 ... 9.  Symbols of the form "nf" refer to the
+first label "n:" following the use of the symbol; those
+of the form "nb" refer to the last "n:".  The same "n" may
+be used many times.
+Labels of this form are less taxing on the
+imagination of the programmer, but each "n:" takes
+an entry of its own in the symbol table.
+.sp
+The symbols
+.sp
+     .
+     ..
+.sp
+are predefined with appropriate values.
+".." is the relocation constant and is added to
+each relocatable symbol.
+normally it is 10000(8), set at the start of each pass;
+it may be changed to assemble a section of code at a
+location different from that in which it will be executed.
+.sp
+The opcode "sys", defined in /etc/op.s, is used to specify system
+calls.
+Names for system calls are defined there too.
+See the section on system calls for their names.
+.sp
+as types "I" as it begins its first pass and "II" as it
+begins its second, and in the second the name of each file
+as it begins it.
+.sp
+The binary output of the assembler is placed on the file "a.out" in the
+current directory.
+The symbol table from the assembly goes on the file n.out,
+and a.rel holds, for as1, whether each word is relocatable,
+and its file and line.
+a.out holds PDP-7 words, which this machine cannot run;
+as1 makes the program from the three files.
+.sp
+The assembler does not produce a listing of the source program.
+This is not a serious drawback; the debugger db discussed
+below is sufficiently powerful to render a printed
+octal translation of the source unnecessary.
+.sp
+.ti 0
+FILES		/etc/op.s	the PDP-7's instruction names
+.br
+a.out		object
+.br
+n.out		name list
+.br
+a.rel		relocation, for as1
+.sp
+.ti 0
+SEE ALSO	as1, b,
+nm,
+sh,
+un,
+db,
+a.out (format of output)
+.sp
+.ti 0
+DIAGNOSTICS	When
+an input file cannot be read, its name
+followed by a question mark is typed and assembly
+ceases.
+.sp
+When syntactic or semantic errors occur, a single-character diagnostic is typed out
+together with the line number and the file name in which it
+occurred: a letter, a blank and the line number in four digits
+("u 0012"), after the name pass 2 typed as it began the file.
+Errors are typed in pass 2 only; a.out is written
+whatever they are, but as1 will not take it.
+The possible errors are:
+.sp
+.in +6
+.ti -6
+>     location counter past 17777(8)
+.ti -6
+g     Garbage (unknown) character
+.ti -6
+r     Relocation error
+.ti -6
+u     Undefined symbol
+.ti -6
+x     syntaX error
+.in -6
+The error "." is a location counter undefined or negative.
+.sp
+.ti 0
+BUGS		Symbol table overflow is not checked.
+.br
+as writes PDP-7 code and as1 makes the program:
+two commands where V1's as was one.
+a.out and n.out are 1970's formats.
+.br
+Pass 2 types the name of every file, where V1's as typed
+a file's name only before its errors.
+.sp
+.ti 0
+OWNER		dmr

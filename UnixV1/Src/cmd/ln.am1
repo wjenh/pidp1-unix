@@ -1,0 +1,112 @@
+ln
+// ln name1 [name2] -- make a link to the file name1 named name2, or with no
+// name2 its last component in the current directory, as V1's ln (I).
+// name1 is looked up from the current directory, by sys link's empty
+// directory argument.
+// A directory, a name not found, a name1 with no "/" and no name2, or a
+// link the call refuses (name2 there already, another device, a directory
+// not writable) types "?" alone.
+// No name, nothing.
+// A third name and later are not read.
+// A byte-unit program (FRUNIT, unixsys.ah), in /bin.
+//
+// 28-Nov-2026, Claude: written, replacing 1970's translated ln.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times theirs.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [1]
+        sza i                   // skip if any argument
+        cal SYSEXIT
+        dac n
+        lac ap
+        add [5]
+        dac ap                  // name1's slot
+        dac s1
+        dac l2
+        lac n
+        sad [1]                 // skip unless name1 alone
+        jmp one
+        lac ap
+        add [4]
+        jmp two
+
+// With name1 alone, name2 is its last component, after its last "/".
+one,    law nbuf
+        dac argo
+        lac ap
+        jda argp
+        law nbuf
+        dac p
+        dzm q
+o1,     lac i p
+        sza i                   // skip unless the end
+        jmp o2
+        sas [057]               // skip if a /
+        jmp o1a
+        lac p
+        dac q                   // the last / so far
+o1a,    idx p
+        jmp o1
+o2,     lac q
+        sza i                   // skip if a / was found
+        jmp err
+        add [1]
+        jda slot1               // the component's long slot in sl1
+        law sl1
+
+// The link, with name2's slot in AC.
+two,    dac l3
+        law sbuf
+        cal SYSSTATUS
+        dot
+s1,     0
+        spa                     // skip if found
+        jmp err
+        lac sbuf
+        and [IFDIR]
+        sza                     // skip unless a directory
+        jmp err
+        cal SYSLINK
+        empty
+l2,     0
+l3,     0
+        sma                     // skip if refused
+        cal SYSEXIT
+err,    law mq
+        jda puts
+        jda flush
+        cal SYSEXIT
+
+ap,     0                       // name1's slot
+n,      0                       // the arguments
+p,      0
+q,      0                       // the last / found
+dot,    0056040; 0040040; 0040040; 0040040  // ".", status's directory
+empty,  0; 0; 0; 0              // link's directory, the current one
+mq,     ascii "?\n"
+sbuf,   0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0  // status's i-node and i-number
+
+#include "bio.ac"
+#include "argv.ac"
+        constants
+nbuf,                           // name1, a character a word, and its NUL
+        .+(2*ARGPW+1)/
+eblk,                           // argv.ac's exec block, not used here
+        .+0201/
+lnE,
+assert lnE <= 07570, "below the argument block"
+start 020000

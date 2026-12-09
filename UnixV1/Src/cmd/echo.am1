@@ -1,0 +1,68 @@
+echo
+// echo [arg ...] -- type each argument and a blank after it, then a new
+// line, as V1's echo (I).
+// echo alone types an empty line.
+// "-n" is an argument like any other, as in V1.
+// A byte-unit program (FRUNIT, unixsys.ah), in /bin.
+//
+// 27-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times theirs.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [1]
+        sza i                   // skip if any argument
+        jmp nl
+        cma
+        dac cnt
+        lac ap
+        add [5]
+        dac ap
+a1,     law abuf
+        dac argo
+        lac ap
+        jda argp
+        law abuf
+        dac p
+a2,     lac i p
+        sza i                   // skip unless the argument's end
+        jmp a3
+        jda putc
+        idx p
+        jmp a2
+a3,     law 040
+        jda putc
+        lac ap
+        add [4]
+        dac ap
+        isp cnt
+        jmp a1
+nl,     law 012
+        jda putc
+        jda flush
+        cal SYSEXIT
+
+ap,     0                       // the argument's slot
+cnt,    0                       // the arguments left, negative
+p,      0
+
+#include "bio.ac"
+        constants
+abuf,                           // an argument, a character a word
+        .+(2*ARGPW)/
+echoE,
+assert echoE <= 07570, "below the argument block"
+start 020000

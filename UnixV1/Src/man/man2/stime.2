@@ -1,0 +1,41 @@
+.pa 1
+.he '12/6/26''SYS STIME (II)'
+.ti 0
+NAME		stime  --  set time
+.sp
+.ti 0
+SYNOPSIS	(time in AC and MQ)
+.br
+sys	stime	" stime = 37
+.sp
+.ti 0
+DESCRIPTION	stime
+sets the system's idea of the time and date.
+AC and MQ (IO on the PDP-1) hold the time as gtime
+gives it: the seconds since 00:00, 1 January 2000,
+in 36 bits, the high word in AC.
+time then counts its sixtieths from the start of the year
+the new time falls in.
+Only the super-user may use this call.
+.sp
+The clock itself is only read, never set,
+so the time set lasts until the system is next started.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	gtime, time, date (I)
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776)
+if the user is not the super-user,
+if the high word is 0200000 or more,
+or if its days since 2000 need more than 17 bits,
+a time some way into the year 2358 or later.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

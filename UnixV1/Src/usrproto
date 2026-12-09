@@ -1,0 +1,214 @@
+# /usr's file system, on IBM 1301 module 0, in the format of proto (../Tools/v0fs/README.md,
+# "The prototype").
+# build.sh makes it a plain image of 12,000 blocks, 25 cylinders, with 187 i-node blocks, as
+# mkfs makes /dev/dsk0 by default, then module 0's image, usr.dsk.
+# init mounts /dev/dsk0 on the drum's empty /usr at boot, as V1's init mounted the RK disk
+# there.
+# Its root, i-number 4, is /usr once mounted, and is the super-user's.
+# /usr/bin, which sh looks in after /bin, holds the display programs and the seldom-used
+# commands.
+# mail is set-uid and the super-user's, so that it can write any user's mailbox.
+# The users' directories are ken, dmr and doug.
+# /usr/b holds rc, the shell file of b (I), run as "sh /usr/b/rc name".
+# The manual is /usr/man, bin's.
+# man0 holds aa, the prologue every page is formatted behind, man, the command file the man
+# command runs, intro, V1's introduction amended, and index, the permuted index.
+# man1 to man7 hold each page under V1's name, from the sources in man/, which build.sh
+# copies beside this file.
+# man3 is empty.
+# display.4 and keyboard.4 are stored as display. and keyboard, a name's eight characters.
+# The kernel passes over a component's characters past the eighth, as V1's did, so
+# /usr/man/man4/display.4 finds them.
+dd         drwr- 0 4
+    bin      drwr- 3 78
+        cal      fxrwr- 3 cmd/cal.dmp 111
+        cmp      fxrwr- 3 cmd/cmp.dmp 107
+        dc       fxrwr- 3 cmd/dc.dmp 125
+        dsw      fxrwr- 3 cmd/dsw.dmp 40
+        find     fxrwr- 3 cmd/find.dmp 110
+        form     fxrwr- 3 cmd/form.dmp 124
+        mail     furwr- 0 cmd/mail.dmp 118
+        man      fxrwr- 3 cmd/man.dmp 129
+        more     fxrwr- 3 cmd/more.dmp 123
+        od       fxrwr- 3 cmd/od.dmp 45
+        p        fxrwr- 0 cmd/p.dmp 69
+        pd       fxrwr- 0 cmd/pd.dmp 46
+        pr       fxrwr- 3 cmd/pr.dmp 120
+        psych    fxrwr- 0 cmd/psych.dmp 67
+        rn       fxrwr- 0 cmd/rn.dmp 48
+        roff     fxrwr- 0 cmd/roff.dmp 62
+        sort     fxrwr- 3 cmd/sort.dmp 119
+        st       fxrwr- 0 cmd/st.dmp 66
+        sum      fxrwr- 3 cmd/sum.dmp 108
+        ttt      fxrwr- 0 cmd/ttt.dmp 68
+        dttt     l---- -1
+        wc       fxrwr- 3 cmd/wc.dmp 109
+    $
+    ken      drwr- 12 51
+        sys.rc   frwr- 12 fs/sys.rc 52
+        moostat  frwr- 12 fs/moostat 53
+    $
+    dmr      drwr- 14 54
+        b_readme frwr- 14 fs/b_readme 55
+        hello.b  frwr- 14 fs/hello.b 56
+    $
+    doug     drwr- 15 57
+    $
+    b        drwr- 3 121
+        rc       frwr- 3 fs/brc 122
+    $
+    man      drwr- 3 400
+        man0     drwr- 3 401
+            aa       frwr- 3 man/man0/aa 402
+            index    frwr- 3 man/man0/index 544
+            intro    frwr- 3 man/man0/intro 543
+            man      frwr- 3 man/man0/man 403
+        $
+        man1     drwr- 3 404
+            as.1     frwr- 3 man/man1/as.1 405
+            as1.1    frwr- 3 man/man1/as1.1 406
+            b.1      frwr- 3 man/man1/b.1 407
+            bas.1    frwr- 3 man/man1/bas.1 408
+            cat.1    frwr- 3 man/man1/cat.1 409
+            chdir.1  frwr- 3 man/man1/chdir.1 410
+            check.1  frwr- 3 man/man1/check.1 411
+            chmod.1  frwr- 3 man/man1/chmod.1 412
+            chown.1  frwr- 3 man/man1/chown.1 413
+            chrm.1   frwr- 3 man/man1/chrm.1 414
+            cmp.1    frwr- 3 man/man1/cmp.1 415
+            cp.1     frwr- 3 man/man1/cp.1 416
+            date.1   frwr- 3 man/man1/date.1 417
+            db.1     frwr- 3 man/man1/db.1 418
+            dc.1     frwr- 3 man/man1/dc.1 419
+            df.1     frwr- 3 man/man1/df.1 420
+            dsw.1    frwr- 3 man/man1/dsw.1 421
+            du.1     frwr- 3 man/man1/du.1 422
+            echo.1   frwr- 3 man/man1/echo.1 423
+            ed.1     frwr- 3 man/man1/ed.1 424
+            find.1   frwr- 3 man/man1/find.1 425
+            form.1   frwr- 3 man/man1/form.1 426
+            kill.1   frwr- 3 man/man1/kill.1 539
+            ln.1     frwr- 3 man/man1/ln.1 427
+            ls.1     frwr- 3 man/man1/ls.1 428
+            mail.1   frwr- 3 man/man1/mail.1 429
+            man.1    frwr- 3 man/man1/man.1 430
+            mesg.1   frwr- 3 man/man1/mesg.1 431
+            mkdir.1  frwr- 3 man/man1/mkdir.1 432
+            mkfs.1   frwr- 3 man/man1/mkfs.1 433
+            more.1   frwr- 3 man/man1/more.1 538
+            mount.1  frwr- 3 man/man1/mount.1 434
+            mv.1     frwr- 3 man/man1/mv.1 435
+            nm.1     frwr- 3 man/man1/nm.1 436
+            od.1     frwr- 3 man/man1/od.1 437
+            pd.1     frwr- 3 man/man1/pd.1 438
+            pr.1     frwr- 3 man/man1/pr.1 439
+            ps.1     frwr- 3 man/man1/ps.1 540
+            pwd.1    frwr- 3 man/man1/pwd.1 440
+            rm.1     frwr- 3 man/man1/rm.1 441
+            rmdir.1  frwr- 3 man/man1/rmdir.1 442
+            rn.1     frwr- 3 man/man1/rn.1 443
+            roff.1   frwr- 3 man/man1/roff.1 444
+            salv.1   frwr- 3 man/man1/salv.1 445
+            sdate.1  frwr- 3 man/man1/sdate.1 446
+            sh.1     frwr- 3 man/man1/sh.1 447
+            stat.1   frwr- 3 man/man1/stat.1 448
+            su.1     frwr- 3 man/man1/su.1 449
+            sum.1    frwr- 3 man/man1/sum.1 450
+            sync.1   frwr- 3 man/man1/sync.1 451
+            tty.1    frwr- 3 man/man1/tty.1 452
+            umount.1 frwr- 3 man/man1/umount.1 453
+            un.1     frwr- 3 man/man1/un.1 454
+            wc.1     frwr- 3 man/man1/wc.1 455
+            who.1    frwr- 3 man/man1/who.1 456
+            write.1  frwr- 3 man/man1/write.1 457
+        $
+        man2     drwr- 3 458
+            capt.2   frwr- 3 man/man2/capt.2 459
+            chdir.2  frwr- 3 man/man2/chdir.2 460
+            chmod.2  frwr- 3 man/man2/chmod.2 461
+            chown.2  frwr- 3 man/man2/chown.2 462
+            close.2  frwr- 3 man/man2/close.2 463
+            creat.2  frwr- 3 man/man2/creat.2 464
+            dcreat.2 frwr- 3 man/man2/dcreat.2 465
+            dup.2    frwr- 3 man/man2/dup.2 466
+            exec.2   frwr- 3 man/man2/exec.2 467
+            exit.2   frwr- 3 man/man2/exit.2 468
+            fork.2   frwr- 3 man/man2/fork.2 469
+            fstat.2  frwr- 3 man/man2/fstat.2 470
+            ftime.2  frwr- 3 man/man2/ftime.2 471
+            getuid.2 frwr- 3 man/man2/getuid.2 472
+            gtime.2  frwr- 3 man/man2/gtime.2 473
+            gtty.2   frwr- 3 man/man2/gtty.2 474
+            intr.2   frwr- 3 man/man2/intr.2 475
+            intrp.2  frwr- 3 man/man2/intrp.2 476
+            kill.2   frwr- 3 man/man2/kill.2 541
+            link.2   frwr- 3 man/man2/link.2 477
+            mkdir.2  frwr- 3 man/man2/mkdir.2 478
+            mount.2  frwr- 3 man/man2/mount.2 479
+            open.2   frwr- 3 man/man2/open.2 480
+            pipe.2   frwr- 3 man/man2/pipe.2 481
+            pstat.2  frwr- 3 man/man2/pstat.2 542
+            quit.2   frwr- 3 man/man2/quit.2 482
+            rblk.2   frwr- 3 man/man2/rblk.2 483
+            read.2   frwr- 3 man/man2/read.2 484
+            rele.2   frwr- 3 man/man2/rele.2 485
+            rename.2 frwr- 3 man/man2/rename.2 486
+            rmdir.2  frwr- 3 man/man2/rmdir.2 487
+            rmes.2   frwr- 3 man/man2/rmes.2 488
+            save.2   frwr- 3 man/man2/save.2 489
+            seek.2   frwr- 3 man/man2/seek.2 490
+            setuid.2 frwr- 3 man/man2/setuid.2 491
+            smes.2   frwr- 3 man/man2/smes.2 492
+            status.2 frwr- 3 man/man2/status.2 493
+            stime.2  frwr- 3 man/man2/stime.2 494
+            stty.2   frwr- 3 man/man2/stty.2 495
+            sync.2   frwr- 3 man/man2/sync.2 496
+            sysloc.2 frwr- 3 man/man2/sysloc.2 497
+            tell.2   frwr- 3 man/man2/tell.2 498
+            time.2   frwr- 3 man/man2/time.2 499
+            umount.2 frwr- 3 man/man2/umount.2 500
+            unlink.2 frwr- 3 man/man2/unlink.2 501
+            wait.2   frwr- 3 man/man2/wait.2 502
+            wblk.2   frwr- 3 man/man2/wblk.2 503
+            write.2  frwr- 3 man/man2/write.2 504
+        $
+        man3     drwr- 3 505
+        $
+        man4     drwr- 3 506
+            display. frwr- 3 man/man4/display.4 507
+            drum.4   frwr- 3 man/man4/drum.4 508
+            dsk.4    frwr- 3 man/man4/dsk.4 509
+            keyboard frwr- 3 man/man4/keyboard.4 510
+            ppt.4    frwr- 3 man/man4/ppt.4 511
+            tap.4    frwr- 3 man/man4/tap.4 512
+            tty0.4   frwr- 3 man/man4/tty0.4 513
+        $
+        man5     drwr- 3 514
+            a.out.5  frwr- 3 man/man5/a.out.5 515
+            core.5   frwr- 3 man/man5/core.5 516
+            dir.5    frwr- 3 man/man5/dir.5 517
+            fs.5     frwr- 3 man/man5/fs.5 518
+            passwd.5 frwr- 3 man/man5/passwd.5 519
+            uids.5   frwr- 3 man/man5/uids.5 520
+            utmp.5   frwr- 3 man/man5/utmp.5 521
+        $
+        man6     drwr- 3 522
+            cal.6    frwr- 3 man/man6/cal.6 523
+            p.6      frwr- 3 man/man6/p.6 524
+            psych.6  frwr- 3 man/man6/psych.6 525
+            sort.6   frwr- 3 man/man6/sort.6 526
+            st.6     frwr- 3 man/man6/st.6 527
+            ttt.6    frwr- 3 man/man6/ttt.6 528
+        $
+        man7     drwr- 3 529
+            ascii.7  frwr- 3 man/man7/ascii.7 530
+            brt.7    frwr- 3 man/man7/brt.7 531
+            glob.7   frwr- 3 man/man7/glob.7 532
+            init.7   frwr- 3 man/man7/init.7 533
+            libb.7   frwr- 3 man/man7/libb.7 534
+            login.7  frwr- 3 man/man7/login.7 535
+            msh.7    frwr- 3 man/man7/msh.7 536
+            suftab.7 frwr- 3 man/man7/suftab.7 537
+        $
+    $
+$

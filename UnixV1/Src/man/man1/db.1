@@ -1,0 +1,208 @@
+.pa 1
+.he '11/3/71''DB (I)'
+.ti 0
+NAME		db -- debug
+.sp
+.ti 0
+SYNOPSIS	db [ core [ namelist ] ]
+.sp
+.ti 0
+DESCRIPTION	Unlike
+many debugging packages (including DEC's ODT, on
+which db is loosely based) db is not loaded as part of the
+core image which it is used to examine; instead it examines files.
+Typically, the file will be either a core image produced
+by a quit or by sys save, or the binary output of
+the assembler.
+Core is the file being debugged; if omitted "core" is assumed.
+namelist is a file containing a symbol table.
+If it is omitted, n.out is the default.
+If no appropriate name list file
+can be found, db can still be used but some of its symbolic
+facilities become unavailable.
+.sp
+db reads the file as PDP-7 code, as 1970's db did, only
+when it is a.out and the current directory holds the a.rel
+that as wrote for it, which as1 has not yet removed.
+Every other file is PDP-1 code: as1's a.out, a B program's,
+a core image, the system's commands.
+In PDP-1 code an address is one in the program's bank,
+and the relocation constant ".." is not used.
+.sp
+The format for most db requests is an address followed
+by a one character command.
+.sp
+Addresses are expressions built up as follows:
+.sp
+.in +6
+.un 3
+1. A name has the value assigned to it
+when the input file was assembled.
+It may be relocatable or not depending
+on the use of the name during the assembly.
+In PDP-1 code an instruction's name is looked up first in
+db's table of the PDP-1's instructions, then in the name list.
+.br
+.un 3
+.sp
+2. An octal number is an absolute quantity with the appropriate
+value.
+.br
+.un 3
+.sp
+3. An octal number immediately followed by "r" is a relocatable
+quantity with the appropriate value.
+.br
+.un 3
+.sp
+4. The symbol "." indicates the current pointer
+of db.  The current pointer is set by many db requests.
+
+.ti -3
+5. Expressions separated by "+" are expressions
+with value equal to the sum of the components.  At most
+one of the components may be relocatable.
+Expressions separated by " " (blank) are combined by
+inclusive or, under the same rule.
+.br
+.un 3
+.sp
+6. Expressions separated by "-" form an expression
+with value equal to the difference to the components.
+If the right component is relocatable, the left component
+must be relocatable.
+.br
+.un 3
+.sp
+7. Expressions are evaluated left to right.
+.br
+.un 3
+.sp
+8. "<c" is the character c in the left half of a word;
+"c>", c a letter, the character c in the right half.
+.sp 1
+.in -6
+Names for registers are
+built in:
+.sp
+   $a        AC
+   $q        MQ (IO on the PDP-1)
+   $i        the program counter
+   $10 ... $17   locations 010 to 017
+.sp
+These may be examined.
+Their values are those saved at the end
+of a core image file.  They are meaningless
+in a file that is not a core image.
+.sp
+If no address is given for a command, the current address
+(also specified by ".") is assumed.  In general, "."
+points to the last word printed by db.
+.sp
+There are db commands for examining locations
+interpreted as octal numbers, machine instructions,
+and ASCII characters.
+The following commands are used to examine the specified file.
+.sp
+.in +6
+.un 3
+/  The addressed word is printed in octal.
+
+.un 3
+:  The addressed word is printed in octal, as by "/".
+
+.un 3
+"  The addressed word is printed as two ASCII characters.
+
+.un 3
+?  The addressed word is interpreted as a machine
+instruction and a symbolic form of the instruction,
+including symbolic addresses, is printed.
+Often, the result will appear exactly as it was written
+in the source program.
+In PDP-1 code the instruction's name comes from db's table,
+never from the name list, which names only addresses and
+system calls; a skp or opr word with no single name is
+printed as the names of its bits (sma spa i), so that
+what is printed reads back to the same word.
+.br
+.un 3
+
+<nl> (i. e., the character "new line")  This command advances
+the current location counter "." and prints the resulting
+location in the mode last specified by
+one of the above requests.
+.br
+.un 3
+
+^  The requests that follow examine db's own core
+rather than the file, and "!" patches it; "%" returns
+to the file.
+.sp
+.in -6
+A request beginning with "*" takes the addressed word as
+an address, and prints the word there instead; "." is set to it.
+.sp
+The address portion of any of the above commands
+may be followed by a comma and then by an
+expression.  If it is absolute, the addressed word and that
+many words after it are printed; if it is relocatable, the
+words up to and including the one it addresses.
+"." is advanced so that it points at the
+last thing printed.
+.sp
+There are two commands to interpret the value
+of expressions.
+.sp
+.in +6
+.un 3
+=  When preceded by an expression, the value of the expression
+is typed in octal, followed by "r" if it is relocatable.
+When not preceded by an expression, the value of "." is
+indicated.
+As with the other requests but "!", the expression
+becomes the value of ".".
+.br
+.un 3
+
+'  The value of "." is typed in octal, with ".." added
+if it is relocatable.
+.sp
+.in -6
+The following command may be used to patch the file being debugged.
+.sp
+.in +6
+.un 3
+!  This command must be preceded by an expression.
+The value of the expression is stored at the location
+addressed by the current value of ".", which must be
+relocatable.
+Instruction names may be used in the expression (lac i x!).
+"." is then advanced, and the word there printed.
+
+.sp
+.in -6
+One way to exit from db is to generate
+an end of file on the typewriter (EOT character).
+A control-A in a request also ends it.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	as, as1; core for format of core image.
+.sp
+.ti 0
+DIAGNOSTICS	"File not found." if the first argument
+cannot be read; otherwise "?".
+.sp
+.ti 0
+BUGS		Really,
+db should know about relocation bits.
+.br
+Its requests are 1970's db's, not V1's: there are no
+byte requests, ":" prints octal, "^" is not V1's,
+and "$" names a register.
+.sp
+.ti 0
+OWNER		dmr

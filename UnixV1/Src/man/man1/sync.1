@@ -1,0 +1,44 @@
+.pa 1
+.he '12/6/26''SYNC (I)'
+.ti 0
+NAME		sync  --  make the held writes now
+.sp
+.ti 0
+SYNOPSIS	sync
+.sp
+.ti 0
+DESCRIPTION	A write
+to an IBM 1301 module or a Microtape is held in the system's
+cache across calls, not made at once; the drum's writes are
+made at once.
+The held writes are made when a buffer is needed for another
+block, at mount and umount, when a terminal read is about
+to wait, and at the end of a call once the oldest is 30
+seconds old.
+So whenever every user waits at a prompt the disks and tapes
+are current, but a halt while a program runs loses that
+program's writes since they were last made, up to 30 seconds
+of them.
+.sp
+sync makes every held write at once: the cache's blocks, each
+tape's changed groups of blocks, and each mounted device's changed
+system block.
+Any user may run it; it takes no argument.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	mount, umount, sync (II)
+.sp
+.ti 0
+DIAGNOSTICS	"?"
+when a write fails; the others are made first.
+.sp
+.ti 0
+BUGS		V1
+had no sync, and made every write at once:
+the held writes and sync are this system's.
+.sp
+.ti 0
+OWNER		--

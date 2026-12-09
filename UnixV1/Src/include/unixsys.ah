@@ -1,0 +1,149 @@
+// The Unix system calls for a program, the call numbers for cal N, and the
+// system call frame every program's image carries at its bank's 0100-0107.
+// Definitions only.
+// SYSFRAME() emits the frame's eight words where it is used, as in
+//     100/
+//     SYSFRAME()
+//
+// 08-Dec-2026, Claude: comments cleaned for the release.
+
+#ifndef UNIXSYS_AH
+#define UNIXSYS_AH
+
+// The kernel's entry, at a fixed place in bank 0 so that a program's image
+// does not change with the kernel.
+// 0:0101 holds jmp sysent.
+#define SYSENTRY    0101
+
+// The call numbers, 1970's, with the calls this system adds.
+#define SYSSAVE     01
+#define SYSGETUID   02
+#define SYSOPEN     03
+#define SYSREAD     04
+#define SYSWRITE    05
+#define SYSCREAT    06
+#define SYSSEEK     07
+#define SYSTELL     010
+#define SYSCLOSE    011
+#define SYSLINK     012
+#define SYSUNLINK   013
+#define SYSSETUID   014
+#define SYSRENAME   015
+#define SYSEXIT     016
+#define SYSTIME     017
+#define SYSINTRP    020
+#define SYSCHDIR    021
+#define SYSCHMOD    022
+#define SYSCHOWN    023
+#define SYSRBLK     024             // added, a drum block read
+#define SYSSYSLOC   025
+#define SYSWBLK     026             // added, a drum block written, super-user
+#define SYSCAPT     027
+#define SYSRELE     030
+#define SYSSTATUS   031
+#define SYSDCREAT   032             // added, sys dcreat; name, a directory emptied and
+                                    // opened for writing, the super-user's, for pd
+#define SYSSMES     033
+#define SYSRMES     034
+#define SYSFORK     035
+// The calls this system adds.
+#define SYSEXEC     036             // the caller's bank replaced by a program
+#define SYSWAIT     037             // a child's exit waited for
+#define SYSMKDIR    040             // a directory made, write access to its parent
+#define SYSRMDIR    041             // an empty directory removed, the same
+#define SYSMOUNT    042             // sys mount; special; dir, the super-user's
+#define SYSUMOUNT   043             // sys umount; special, the super-user's
+// The calendar time is seconds since 00:00, 1 January 2000, in 36 bits, high
+// word first, as 1970's time.
+#define SYSGTIME    044             // AC and IO = the calendar time
+#define SYSSTIME    045             // the calendar time set from AC and IO, the super-user's
+#define SYSFTIME    046             // sys ftime; name, with AC = a 4-word buffer for the
+                                    // file's modification and creation times
+// The pipes.
+#define SYSPIPE     047             // AC = the read end's descriptor, IO = the write end's
+#define SYSDUP      050             // AC = a descriptor, returns the lowest free one, its copy
+// V1's terminal calls, each in 1970's inline form.
+#define SYSINTR     051             // sys intr; arg, with arg 0 to ignore DEL and ctrl-C, 1
+                                    // for the default (the end, no core), else a handler
+#define SYSQUIT     052             // sys quit; arg, the same for FS, its default a core image
+#define SYSSTTY     053             // sys stty; a; b; mode, with AC = a terminal's descriptor
+#define SYSGTTY     054             // sys gtty; buf, with AC = a terminal's descriptor; buf
+                                    // gets the three words 0, 0 and the mode
+#define SYSFSTAT    055             // sys fstat; buf, with AC = a descriptor; buf gets
+                                    // status's 13 words for its file, IO its device
+#define SYSSYNC     056             // not V1's, every held write made, every tape's dirty
+                                    // groups written back
+// The processes, not V1's.
+#define SYSKILL     057             // AC = a pid, the process ended as an interrupt's default
+                                    // ends it, uncatchable; same real uid, or the super-user
+#define SYSPSTAT    060             // sys pstat; buf, a record a process, AC their count; buf
+                                    // holds PSREC*NPROC words, ending at or below 07777
+#define PSREC       011             // a record's words, then its fields
+#define PSPID       0               // the pid
+#define PSPPID      1               // the parent's pid, 0 for init
+#define PSSTATE     2               // PSRUN to PSWAIT, with PSOUT while swapped out
+#define PSUID       3               // the real uid
+#define PSTTY       4               // the control terminal, 0 to 5, or -1 for none
+#define PSNAME      5               // the command's file name, four words, space padded
+#define PSRUN       0               // the caller itself
+#define PSREADY     1               // ready to run
+#define PSSLEEP     2               // asleep on a terminal, a pipe, a device, a message
+#define PSWAIT      3               // in wait, for a child
+#define PSOUT       040000          // its image is on the drum's swap area
+#define PSNPROC     021             // the most records, the kernel's NPROC
+
+// The modes chmod and creat take, V1's, are the four permission bits, and x
+// and u.
+// status and fstat give the i-node's flags, where x is IFEXEC and u IFSUID,
+// and a directory IFDIR, a special file IFSPEC.
+#define MODEX       020             // executable
+#define MODEU       040             // set-uid
+#define IFSUID      0200
+#define IFEXEC      0100
+#define IFSPEC      040
+#define IFDIR       020
+
+// A terminal's mode word, stty's and gtty's, as stty (II).
+// CR mode and the parity bits are taken and have no effect.
+#define TTRAW       040             // every character passed at once, no key special
+#define TTCRMOD     020             // CR as a new line, which DCS2's telnet mode does already
+#define TTNOECHO    010             // no echo
+#define TTLCASE     004             // upper case read as lower
+
+// A long argument's path, two characters a word to its NUL, takes at most
+// ARGPW words, the kernel's PATHW, PATHMAX (63) characters and the NUL.
+// wname.ac writes no more.
+#define ARGPW       040
+
+// The frame.
+// cal stores AC at 0100 and runs 0101, which opens the window and jumps into
+// the kernel; the kernel returns to 0104 with the window open, having written
+// the return address into 0106.
+// 0107, FRUNIT, is the program's unit, which exec reads.
+// It is 0, as SYSFRAME() gives it, for 1970's words, the counts and offsets
+// of read, write, seek and tell in words; 1, as SYSFRAMEB() gives it, for
+// bytes, as V1's.
+// The i-node's size, which status gives, is in bytes either way.
+#define FRUNIT      0107
+#define SYSFRAME()
+        0                   // 0100: the caller's AC, stored by cal
+        eem                 // 0101
+        jmp i 0103          // 0102: into bank 0
+        SYSENTRY            // 0103
+        lem                 // 0104: the kernel returns here, window open
+        jmp i 0106          // 0105
+        0                   // 0106: the return address, 12 bits
+        0                   // 0107, FRUNIT, words
+#enddef
+#define SYSFRAMEB()
+        0                   // 0100: the caller's AC, stored by cal
+        eem                 // 0101
+        jmp i 0103          // 0102: into bank 0
+        SYSENTRY            // 0103
+        lem                 // 0104: the kernel returns here, window open
+        jmp i 0106          // 0105
+        0                   // 0106: the return address, 12 bits
+        1                   // 0107, FRUNIT, bytes
+#enddef
+
+#endif

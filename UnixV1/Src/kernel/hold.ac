@@ -1,0 +1,332 @@
+// The hold, while the process in the kernel waits for a drum transfer,
+// processes that can go on in their code run meanwhile.
+// Bank 0, the window open.
+// Needs unix.ah.
+//
+// The process waiting holds the kernel, its words staying as they are,
+// userdata staying its, and it is the running process, uSlot, throughout.
+// Others run only in their code, "light", each a process whose status is
+// PRUSER, ready to go on in its code from its saved userdata's uAc, uMq, uPc
+// and uOv, in core and not the holder.
+// rRun names the one running, its slot plus one, 0 while none does.
+// rBank is its bank and rUd its saved userdata.
+// A light process is preempted by the break routine when it has spent a
+// quantum of lquant, and the holder resumed by it at the transfer's end
+// (s7.ac, brk).
+// A call one makes waits for the hold's end (sewk).
+// The hold ends at the holder's call exit (sysexit) or when it calls swap,
+// and every process that called meanwhile is then PRUSER, to make its call
+// again.
+// A process becomes PRUSER when the break routine sends it to kbrk (s1.ac)
+// and when its call waited for a hold.
+// swap makes the one it resumes PREADY.
+
+// twait -- wait for the drum's transfer, started by drgo (s4.ac), or
+// whatever twA names.
+// twA names the word whose low bit is set while the wait goes on, hwT by
+// default, where the test puts cks's IO, whose low bit is the drum's busy
+// bit (CKSDRM).
+// The 1301's driver names its operation's state (dsk.ac, dkwt).
+// At the cold start, before twOn is set, it spins.
+// Otherwise the kernel is held, and a light process runs, if there is one,
+// until the break routine finds the wait over and resumes the holder at
+// twDone, which returns from here.
+// With none, it spins with breaks on.
+// Exit: the wait is over.
+// AC and IO are clobbered.  Called via jda.
+twait,  0
+        dap hwX
+        lac twOn
+        sza i               // skip unless the cold start
+        jmp hw2
+        lsm
+        cks
+        dio hwT
+        lac i twA
+        and [CKSDRM]
+        sza                 // skip if the transfer has ended
+        jmp hw1
+        esm
+        jmp hwX
+hw1,    law 1
+        dac hold
+        jda lpick
+        sza i               // skip if a light process can run
+        jmp hw3
+        jmp lrun
+hw3,    esm
+hw2,    cks                 // the holder waits here, breaks on
+        dio hwT
+        lac i twA
+        and [CKSDRM]
+        sza
+        jmp hw2
+hwX,    jmp .
+// The holder resumed, by the break routine, window open, breaks on.
+twDone, jmp hwX
+
+// twfar -- twait for code in another bank, which jda cannot reach from
+// there.
+// Exit: as twait's.
+// AC and IO are clobbered.  Called via jsp i.
+twfar,  dac twR
+        jda twait
+        jmp i twR
+
+// lpick -- the next light process after the one running, or after the
+// holder when none runs, round the table, PRUSER, in core, not the holder.
+// The one running, if still PRUSER, is found last.
+// Breaks off.
+// Exit: AC = its slot plus one, 0 for none.
+// IO is preserved.  Called via jda.
+lpick,  0
+        dap lpX
+        lac rRun
+        sza                 // skip if none runs, so from the holder
+        jmp lp1
+        lac uSlot
+        add [1]
+lp1,    dac lpS             // the slot plus one to start after
+        law i NPROC
+        dac lpN
+lp2,    lac lpS
+        sad [NPROC]
+        cla
+        add [1]
+        dac lpS
+        sub [1]             // its entry, PENT words a slot
+        sad uSlot
+        jmp lp3             // never the holder
+        ral 1s
+        dac lpP
+        ral 1s
+        add lpP
+        add [ulist]
+        dac lpP
+        lac i lpP
+        and [PSTAT+POUT]
+        sad [PRUSER]
+        jmp lp4
+lp3,    isp lpN
+        jmp lp2
+        cla
+        jmp lpX
+lp4,    lac lpS
+lpX,    jmp .
+assert PENT == 6, "lpick's entry is the slot times two, plus the slot times four"
+
+// lset -- set rRun's words, rBank and rUd, its frame's return address from
+// uPc, and a fresh quantum.
+// AC is clobbered, IO is preserved.  Called via jda.
+lset,   0
+        dap lsX
+        lac rRun
+        sub [1]
+        ral 6s
+        add [UDSAVE]
+        dac rUd
+        add [uBank-userdata]
+        dac lsP
+        lac i lsP
+        dac rBank
+        ior [FRPC]
+        dac lsP
+        lac rUd
+        add [uPc-userdata]
+        dac lsQ
+        lac i lsQ
+        dac i lsP
+        dzm lquant
+lsX,    jmp .
+
+// lsave -- the light process running saved from the break's words, 0:0 to
+// 0:2, into its saved userdata, none running after.
+// The break routine only.
+// AC is clobbered, IO is preserved.  Called via jda.
+lsave,  0
+        dap lvX
+        lac 0
+        dac i rUd
+        lac rUd
+        add [uMq-userdata]
+        dac lvP
+        lac 2
+        dac i lvP
+        lac rUd
+        add [uPc-userdata]
+        dac lvP
+        lac 1
+        and [07777]
+        dac i lvP
+        lac rUd
+        add [uOv-userdata]
+        dac lvP
+        lac 1
+        and [0400000]
+        dac i lvP
+        dzm rRun
+lvX,    jmp .
+
+// lrun -- run a light process from the kernel, into its code through its
+// frame's 0104, as sysexit does, with its saved AC, IO and overflow flag,
+// breaks on.
+// Entry: breaks off, AC = its slot plus one.
+// Reached by jmp.
+lrun,   dac rRun
+        idx nLight          // counted
+        jda lset
+        lac rBank
+        ior [FRLEM]
+        dac lrE
+        lac rUd
+        add [uMq-userdata]
+        dac lrP
+        lac rUd
+        add [uOv-userdata]
+        dac lrQ
+        szo                 // clears the flag either way
+        nop
+        lac i lrQ
+        sza i               // skip if the flag was set
+        jmp lr1
+        lac [0377777]
+        add [1]             // overflows, setting the flag
+lr1,    lio i lrP
+        lac i rUd
+        esm
+        jmp i lrE
+
+// sewk -- a call made while the kernel is held (from sysent).
+// The light process waits for the hold's end, to make the call again from
+// its cal, its AC the one cal left at its 0100, its IO as it was.
+// The next light process runs, or the holder waits on.
+// Entry: seRa = the 16-bit return address, IO = the caller's IO.
+// Reached by jmp.
+sewk,   lsm
+        idx nSewk           // counted
+        dio swIO
+        lac seRa
+        and [BANKBITS]
+        sas rBank           // skip if from the light process's bank
+        jmp seBad
+        ior [FRAME]
+        dac swQ
+        lac i swQ
+        dac i rUd           // uAc
+        lac rUd
+        add [uMq-userdata]
+        dac swQ
+        lac swIO
+        dac i swQ
+        lac rUd
+        add [uPc-userdata]
+        dac swQ
+        lac seRa
+        sub [1]
+        and [07777]
+        dac i swQ           // the cal
+        lac rUd
+        add [uOv-userdata]
+        dac swQ
+        dzm i swQ
+        lac rUd
+        add [uSwapret-userdata]
+        dac swQ
+        lac [jmp sysexit]
+        dac i swQ
+        lac rRun
+        sub [1]
+        ral 1s
+        dac swQ
+        ral 1s
+        add swQ
+        add [ulist]
+        dac swQ
+        lac i swQ
+        and [0777777-PSTAT]
+        ior [PWKERN]
+        dac i swQ
+        dzm rRun
+        jda lpick
+        sza i               // skip if another light process can run
+        jmp se2
+        jmp lrun
+se2,    esm
+        jmp hw2
+seBad,  law HBADBK
+        jmp halt
+
+// endhold -- the hold's end, each process that called during it made
+// PRUSER, to make its call again.
+// Exit: breaks on.
+// AC is clobbered, IO is preserved.  Called via jda.
+endhold, 0
+        dap ehX
+        lac hold
+        sza i               // skip if held
+        jmp ehX
+        lsm
+        dzm hold
+        lac [ulist]
+        dac ehP
+        law i NPROC
+        dac ehN
+eh1,    lac i ehP
+        and [PSTAT]
+        sas [PWKERN]        // skip if waiting for the kernel
+        jmp eh2
+        lac i ehP
+        sub [PWKERN-PRUSER]
+        dac i ehP
+eh2,    lac ehP
+        add [PENT]
+        dac ehP
+        isp ehN
+        jmp eh1
+        esm
+ehX,    jmp .
+
+// rsab -- a call abandoned for a restart (k1.ac, rsmiss; dsk.ac, dkio), its
+// PC back at its cal.
+// It sleeps until the transfer ends, then goes into its code to make the
+// call again, past chkint, which would drop the pin it is to use.
+// Entry: breaks off, AC = the sleep word's address.
+// Reached by jmp.
+rsab,   jda sleep
+        jda swap
+        jmp sx1
+
+#if DRUMRESTART
+// The restart's words in bank 0, for the break routine and the cache.
+asyBuf, 0                   // the restart's transfer's buffer while it runs, else 0
+asyW,   0                   // its sleep word
+asyBlk, 0                   // its block
+pinAny, 0                   // the buffers pinned
+#endif
+
+// The hold's words.
+hold,   0                   // set while the kernel is held
+twA,    hwT                 // the word twait watches, 16 bits
+twR,    0                   // twfar's return, 16 bits
+twOn,   0                   // set once init runs, so twait holds, not spins
+rRun,   0                   // the light process running, its slot plus one, 0 for none
+rBank,  0                   // its bank, as a 16-bit address base
+rUd,    0                   // its saved userdata in bank 1
+lquant, 0                   // its ticks
+nLight, 0                   // light runs from the kernel since the cold start
+nSewk,  0                   // calls that waited for a hold's end
+seRa,   0                   // sysent's return address, before the hold's test
+hwT,    0
+lpS,    0
+lpN,    0
+lpP,    0
+lsP,    0
+lsQ,    0
+lvP,    0
+lrE,    0
+lrP,    0
+lrQ,    0
+swIO,   0
+swQ,    0
+ehP,    0
+ehN,    0

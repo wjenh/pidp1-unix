@@ -1,0 +1,68 @@
+mkdir
+// mkdir dir ... -- make each argument a directory by sys mkdir, as V1's
+// mkdir (I), with V1's mode 017, read and write for everyone.
+// The directory is the caller's, holding "." and "..".
+// An argument that cannot be made, there already or in a directory the
+// caller may not write, is typed with V1's " ?", and the rest are still
+// made.
+// The name is typed as V1's mkdir types it, without padding, a long path
+// whole (wname.ac).
+// A byte-unit program (FRUNIT, unixsys.ah).
+//
+// 24-Nov-2026, Claude: written.
+// 01-Dec-2026, Claude: bytes.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four words each after the count word 07777 names, the
+// command's name first.
+// The count is four times theirs.
+go,
+        lac 07777
+        dac ap
+        lac i ap
+        dac an
+        lac ap
+        add [1]
+        dac ap              // the command's name
+nx,     lac an
+        sad [4]             // skip if an argument is left
+        cal SYSEXIT
+        sub [4]
+        dac an
+        lac ap
+        add [4]
+        dac ap
+        dac mk1
+        cal SYSMKDIR
+mk1,    0
+        017
+        sma                 // skip on an error
+        jmp nx
+        lac ap
+        dac mk2
+        law 1
+        jda h_wn            // the name, either form
+mk2,    0
+        4
+        law 1
+        cal SYSWRITE
+        mq
+        3
+        jmp nx
+
+mq,     0040077; 0012000    // " ?" and a new line
+ap,     0                   // the argument
+an,     0                   // four times the arguments left, the command's included
+
+#define WN_TRIM
+#include "wname.ac"
+
+        constants
+start 020000

@@ -1,0 +1,47 @@
+.pa 1
+.he '12/6/26''SYS UNLINK (II)'
+.ti 0
+NAME		unlink  --  remove directory entry
+.sp
+.ti 0
+SYNOPSIS	sys	unlink; name	" unlink = 11
+.sp
+.ti 0
+DESCRIPTION	name
+is a path name, short or long, as in open.
+unlink
+removes the entry for the file pointed to by name
+from its directory.
+If this entry was the last link to the file,
+the contents of the file are freed and the file is destroyed.
+If, however, the file was open in any process, the actual
+destruction is delayed until it is closed, even though
+the directory entry has disappeared.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	link
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) to indicate that the file does not
+exist or that its directory cannot be written.
+Write permission is not required on the file itself.
+It is also illegal to unlink a directory
+(except for the super-user),
+and, for any user, a directory a device is mounted on,
+or a name reached by a .. from a mounted device's root.
+.sp
+.ti 0
+BUGS		Probably write permission
+should be required to remove the last link to a file,
+but this gets in other problems
+(namely, one can donate an undeletable file to someone else).
+.sp
+If the system crashes while a file is waiting to
+be deleted because it is open, its i-node is left in use
+with no links: check (I) reports it, and salv (I) frees it.
+.sp
+.ti 0
+OWNER		ken, dmr

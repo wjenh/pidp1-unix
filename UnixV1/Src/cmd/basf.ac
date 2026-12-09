@@ -1,0 +1,1687 @@
+// bas's floating point and library.
+// The PDP-11 FP11's double instructions as V1's bas computed them, through
+// the FP11 simulator inside that binary, bit for bit, and the library the
+// binary carried (atof, ftoa, sin, cos, exp, log), an operation for each
+// of the binary's, so that every bit and every digit printed is V1's.
+// A number is the FP11 double's four 16-bit words, each in the low 16 bits
+// of a word.
+// The first holds the sign at 0100000, the exponent at 077600 (excess
+// 0200) and the fraction's top seven bits at 0177 (its 0200 implied); the
+// other three are 16 bits of fraction each.
+// Zero is four zeros.
+// The registers fr0 to fr5 are numbers.
+// An operation is called "jsp op" followed by one word, Rn (the AC
+// register, fr0 to fr5) ored with the operand's address, and with FI when
+// that address is the one held in the word named.
+// An operation that cannot be done (an exponent out of range, a zero
+// divisor, an integer past 16 bits) leaves its destination as it was and
+// sets fpe; each operation clears fpe first.
+// A sum aligns by shifting the smaller right, the bits shifted out lost;
+// a product and a quotient are chopped.
+// Provides the operations fld fst fclr fneg fabs ftst fadd fsub fmul fdiv
+// fmod fcmp fldi fsti (each below), and fpr, fat, fsin, fcos, fexp, flog.
+// Needs putc (bio.ac), and agetc, the includer's character source for fat,
+// called via jsp, AC the next character, IO free to clobber.
+// Needs the program's "constants" after the include, for the literals.
+// Included twice, first with BASF_DEFS defined, before any code, for the
+// defines alone, then where the code goes.
+// The code is in three parts, each included when its define is set, all
+// three when none is.
+// BASF_CORE holds the operations but fsti and fcmp, BASF_AT fat, and
+// BASF_RUN fsti, fcmp, fpr and the functions.
+// So a program in two images (bas) can include the operations once, below
+// both, and each other part in the image that calls it.
+
+#ifndef BASF_AH
+#define BASF_AH
+#define R0      0               // the AC register of an operation
+#define R1      010000
+#define R2      020000
+#define R3      030000
+#define R4      040000
+#define R5      050000
+#define FI      0400000         // the operand's address is in the word named
+#endif
+
+#ifndef BASF_DEFS
+#ifndef BASF_CORE
+#ifndef BASF_AT
+#ifndef BASF_RUN
+#define BASF_CORE
+#define BASF_AT
+#define BASF_RUN
+#endif
+#endif
+#endif
+#ifdef BASF_CORE
+
+fr0,    0; 0; 0; 0
+fr1,    0; 0; 0; 0
+fr2,    0; 0; 0; 0
+fr3,    0; 0; 0; 0
+fr4,    0; 0; 0; 0
+fr5,    0; 0; 0; 0
+fpe,    0                       // nonzero when the last operation was not done
+
+// fgo -- the operations' common start.
+// The inline word is decoded, fac set to the AC register's address and fsr
+// to the operand's, fex made the return past the inline word, fpe cleared.
+// Entry: AC = the inline word's address, from the caller's jsp.
+// AC is clobbered, IO is preserved.  Called via jda.
+fgo,    0
+        dap fgX
+        lac fgo
+        dap fgp
+        add [1]
+        dap fex
+        dzm fpe
+        lac i fgp
+        dac fgw
+        ral 6s
+        and [7]
+        ral 2s
+        add [fr0]
+        dac fac
+        lac fgw
+        and [07777]
+        dac fsr
+        lac fgw
+        sma                     // skip if the address is in the word named
+        jmp fgX
+        lac i fsr
+        and [07777]
+        dac fsr
+fgX,    jmp .
+fex,    jmp .                   // every operation's return
+fgp,    0
+fgw,    0
+fac,    0
+fsr,    0
+
+// fld -- the operand to the AC register (ldf).
+// fst -- the AC register to the operand (stf).
+// AC is clobbered, IO is preserved.  Called via jsp, one inline word.
+fld,    jda fgo
+        lac fsr
+        dac fmf
+        lac fac
+        jmp fst1
+fst,    jda fgo
+        lac fac
+        dac fmf
+        lac fsr
+fst1,   dac fmt
+        law i 4
+        jda fmv
+        jmp fex
+
+// fclr -- the operand made zero (clrf).
+// AC is clobbered, IO is preserved.  Called via jsp, one inline word.
+fclr,   jda fgo
+        lac fsr
+        dac fmt
+        law i 4
+        dac fmk
+fcl1,   dzm i fmt
+        idx fmt
+        isp fmk
+        jmp fcl1
+        jmp fex
+
+// fneg -- the operand's sign turned, zero left zero (negf).
+// fabs -- the operand's sign cleared (absf).
+// AC is clobbered, IO is preserved.  Called via jsp, one inline word.
+fneg,   jda fgo
+        lac i fsr
+        sza i
+        jmp fex
+        xor [0100000]
+        dac i fsr
+        jmp fex
+fabs,   jda fgo
+        lac i fsr
+        and [077777]
+        dac i fsr
+        jmp fex
+
+// ftst -- the operand's sign, from its first word, as the FP11's tstf.
+// Exit: AC = 0 for zero, -1 for a negative, 1 for a positive.
+// IO is preserved.  Called via jsp, one inline word.
+ftst,   jda fgo
+        lac i fsr
+        sza i
+        jmp fex
+        and [0100000]
+        sza i
+        jmp ftt1
+        law i 1
+        jmp fex
+ftt1,   law 1
+        jmp fex
+
+// fldi -- the integer in the operand word, a PDP-1 integer, to the AC
+// register (ldcif).
+// AC and IO are clobbered.  Called via jsp, one inline word.
+fldi,   jda fgo
+        law 1
+        dac asg
+        lac i fsr
+        sma                     // skip if negative
+        jmp fli1
+        cma
+        dac am0
+        law i 1
+        dac asg
+        lac am0
+fli1,   dac am0
+        dzm am1
+        dzm am2
+        dzm am3
+        law 010                 // the integer in am0: 2^8 times am0's 2^-8
+        dac aex
+        jmp fnpa
+
+// fadd -- the operand added to the AC register (addf).
+// fsub -- the operand subtracted from it (subf).
+// As the binary's simulator, a zero operand leaves the other, and exponents
+// 56 or more apart leave the larger.
+// Else the smaller is shifted right to the larger's exponent, the bits
+// shifted out lost, and the sum normalized.
+// AC and IO are clobbered.  Called via jsp, one inline word.
+fsub,   jda fgo
+        jsp fu2
+        lac bsg                 // a zero sign stays zero, no cma of +0
+        sza
+        cma
+        dac bsg
+        jmp fad1
+fadd,   jda fgo
+        jsp fu2
+fad1,   lac bsg
+        sza i
+        jmp fpa                 // the operand zero, the AC register as it was
+        lac asg
+        sza
+        jmp fad2
+        jsp fswp                // the AC register zero, the operand
+        jmp fpa
+// A made the one of the larger exponent, fsd the difference
+fad2,   lac aex
+        sub bex
+        sma                     // skip if A's exponent is the smaller
+        jmp fad3
+        cma
+        dac fsd
+        jsp fswp
+        jmp fad4
+fad3,   dac fsd
+fad4,   lac fsd
+        sub [070]
+        sma                     // skip if less than 56 apart
+        jmp fpa
+        law bm0
+        jda fshr
+        lac aex
+        dac bex
+        lac asg
+        sad bsg                 // skip if the signs differ
+        jmp fad6
+// The signs differ, so the larger fraction less the smaller, its sign kept
+        jsp fmc4
+        sma                     // skip if A's fraction is the less
+        jmp fad5
+        jsp fswp
+fad5,   jsp fms4
+        jmp fnpa
+fad6,   jsp fma4
+        jmp fnpa
+
+// fmul -- the AC register times the operand (mulf).
+// AC and IO are clobbered.  Called via jsp, one inline word.
+fmul,   jda fgo
+        jsp fu2
+        jsp fmp
+        jmp fpa
+
+// fdiv -- the AC register divided by the operand (divf).
+// A zero operand is not done.
+// The quotient of the fractions is floor(A * 2^55 / B), as the simulator's
+// restoring divide made it.
+// Here it is made by long division in 16-bit digits, the divisor shifted
+// to its top bit (Knuth's algorithm D), each digit's estimate from the top
+// two limbs over the divisor's top limb and lowered while its product is
+// more than the remainder.
+// AC and IO are clobbered.  Called via jsp, one inline word.
+fdiv,   jda fgo
+        jsp fu2
+        lac bsg
+        sza
+        jmp fdv1
+        law 1
+        dac fpe
+        jmp fex
+fdv1,   lac aex
+        sub bex
+        add [1]
+        dac aex
+        jsp fsgn
+// V = B * 2^8, the least limb first, and a fifth limb of 0
+        law 010
+        dac fsd
+        law bm0
+        jda fshl
+        lac bm3
+        dac fv0
+        lac bm2
+        dac fv1
+        lac bm1
+        dac fv2
+        lac bm0
+        dac fv3
+        dzm fv4
+// W = A * 2^15, five limbs, the least first
+        lac am3
+#ifdef BASCTL2
+        and [0200000]           // the control build, the dividend's low bit lost
+#else
+        and [1]
+#endif
+        rar 3s                  // its low bit to 0100000
+        dac fw0
+        law 1
+        dac fsd
+        law am0
+        jda fshr
+        lac am3
+        dac fw1
+        lac am2
+        dac fw2
+        lac am1
+        dac fw3
+        lac am0
+        dac fw4
+// Four quotient digits, the top first, into am0 to am3
+        law am0
+        dac fdq
+        law i 4
+        dac fdk
+// The estimate, (fw4 * 2^16 + fw3) / fv3, at most 0177777.
+// The dividend is under 2^32 and fv3 at least 2^15, so div always succeeds.
+fdv2,   lio fw3
+        ril 2s
+        lac fw4
+        rcr 1s                  // AC:IO = 2N, the form div takes
+        div fv3
+        jmp fdv3
+        dac fq
+        sub [0200000]
+        spa                     // skip if 2^16 or more
+        jmp fdv4
+fdv3,   lac [0177777]
+        dac fq
+// T = the estimate times V; lowered while T is more than W
+fdv4,   dzm ft0
+        dzm ft1
+        dzm ft2
+        dzm ft3
+        law ft0
+        dac frx
+        law fv0
+        dac fry
+        lac fq
+        jda frow
+fdv5,   lac ft4
+        sub fw4
+        sza
+        jmp fdv6
+        lac ft3
+        sub fw3
+        sza
+        jmp fdv6
+        lac ft2
+        sub fw2
+        sza
+        jmp fdv6
+        lac ft1
+        sub fw1
+        sza
+        jmp fdv6
+        lac ft0
+        sub fw0
+fdv6,   sma sza                 // skip if T is at most W
+        jmp fdv7
+        jmp fdv8
+fdv7,   lac fq
+        sub [1]
+        dac fq
+        law ft0
+        dac fxp
+        law fv0
+        dac fyp
+        jsp fs5
+        jmp fdv5
+// W less T, its top limb now 0, moved up a limb
+fdv8,   law fw0
+        dac fxp
+        law ft0
+        dac fyp
+        jsp fs5
+        lac fw3
+        dac fw4
+        lac fw2
+        dac fw3
+        lac fw1
+        dac fw2
+        lac fw0
+        dac fw1
+        dzm fw0
+        lac fq
+        dac i fdq
+        idx fdq
+        isp fdk
+        jmp fdv2
+        jmp fnpa
+fq,     0
+fdq,    0
+fdk,    0
+fv0,    0
+fv1,    0
+fv2,    0
+fv3,    0
+fv4,    0
+fw0,    0
+fw1,    0
+fw2,    0
+fw3,    0
+fw4,    0
+ft0,    0
+ft1,    0
+ft2,    0
+ft3,    0
+ft4,    0
+
+// fmod -- the AC register times the operand, the product's fraction to the
+// AC register and, when that is fr0 or fr2, its integer part to the next
+// register (modf).
+// As the simulator, the product is normalized, its bits above the binary
+// point cleared for the fraction and the rest for the integer part.
+// The fraction is normalized and stored, and only then the integer part,
+// so a fraction not stored stores neither.
+// AC and IO are clobbered.  Called via jsp, one inline word.
+fmod,   jda fgo
+        jsp fu2
+        jsp fmp
+        law asg
+        dac fmf
+        law bsg
+        dac fmt
+        law i 6
+        jda fmv
+// Each limb's r, its fraction bits, is its end's place less the exponent,
+// within 0 and its width; A keeps those bits, B the others
+        law am0
+        dac fmda
+        law bm0
+        dac fmdb
+        law 010
+        dac fmde
+        dac fmdw
+        law i 4
+        dac fmk
+fmd1,   lac fmde
+        sub aex
+        sma                     // skip if negative, no fraction bits
+        jmp fmd2
+        cla
+fmd2,   dac fmdr
+        sub fmdw
+        sma sza                 // skip if within the limb's width
+        jmp fmd3
+        jmp fmd4
+fmd3,   lac fmdw
+        dac fmdr
+fmd4,   lac fmdr
+        add [fmtab]
+        dap fmd5
+        lac i fmda
+fmd5,   and .
+        dac i fmda
+        xor i fmdb
+        dac i fmdb
+        idx fmda
+        idx fmdb
+        lac fmde
+        add [020]
+        dac fmde
+        law 020
+        dac fmdw
+        isp fmk
+        jmp fmd1
+// The fraction, then the integer part to fr1 or fr3
+        jsp fno
+        lac fac
+        jda fpk
+        lac fpe
+        sza
+        jmp fex
+        lac fac
+        sub [fr0]
+        and [4]
+        sza
+        jmp fex
+        lac bm0
+        and [0200]
+        sza
+        jmp fmd6
+        dzm bsg
+fmd6,   jsp fswp
+        lac fac
+        add [4]
+        jda fpk
+        jmp fex
+fmda,   0
+fmdb,   0
+fmde,   0
+fmdw,   0
+fmdr,   0
+
+// The unpacked operands, A and B, each a sign (0, 1 or -1), a fraction in
+// four limbs (m0, 8 bits with 0200 set when normal, then three of 16
+// bits; m0 wider before a normalization) and an exponent.
+// The layout is the simulator's, and fswp and fmv rely on each being six
+// words in order.
+asg,    0
+am0,    0
+am1,    0
+am2,    0
+am3,    0
+aex,    0
+bsg,    0
+bm0,    0
+bm1,    0
+bm2,    0
+bm3,    0
+bex,    0
+
+// fu2 -- the AC register unpacked into A and the operand into B.
+// AC is clobbered, IO is preserved.  Called via jsp.
+fu2,    dap fu2X
+        lac fsr
+        jda fua
+        law asg
+        dac fmf
+        law bsg
+        dac fmt
+        law i 6
+        jda fmv
+        lac fac
+        jda fua
+fu2X,   jmp .
+
+// fua -- the number at the address in AC unpacked into A.
+// A first word of zero gives sign 0, m0 0 and the exponent -128; the other
+// limbs are copied in any case.
+// AC is clobbered, IO is preserved.  Called via jda.
+fua,    0
+        dap fuaX
+        lac fua
+        dap fup
+        lac i fup
+        dac fuw
+        dzm asg
+        sza i
+        jmp fua2
+        and [0100000]
+        sza i
+        jmp fua1
+        law i 1
+        dac asg
+        jmp fua3
+fua1,   law 1
+        dac asg
+fua3,   lac fuw
+        and [0177]
+        ior [0200]
+fua2,   dac am0
+        idx fup
+        lac i fup
+        dac am1
+        idx fup
+        lac i fup
+        dac am2
+        idx fup
+        lac i fup
+        dac am3
+        lac fuw
+        rar 7s
+        and [0377]
+        sub [0200]
+        dac aex
+fuaX,   jmp .
+fup,    0
+fuw,    0
+
+// fnpa -- A normalized, packed to the AC register, and the operation ended.
+// fpa -- the same without the normalization.
+// Reached by a jump from an operation.
+fnpa,   jsp fno
+fpa,    lac fac
+        jda fpk
+        jmp fex
+
+// fpk -- A packed to the number at the address in AC.
+// A sign of 0 packs four zeros; an exponent above 127 or below -127 leaves
+// the number as it was and sets fpe.
+// fmf, fmt and fmk are changed.
+// AC is clobbered, IO is preserved.  Called via jda.
+fpk,    0
+        dap fpkX
+        lac fpk
+        dac fmt
+        law i 4
+        dac fmk
+        lac asg
+        sza i
+        jmp fpk3
+        lac aex
+        sub [0200]
+        sma                     // skip if below 128
+        jmp fpkE
+        lac aex
+        add [0177]
+        spa                     // skip if -127 or more
+        jmp fpkE
+        add [1]                 // the exponent excess 0200, 1 to 0377
+        ral 7s
+        dac fpw
+        lac asg                 // -1 has 0100000 set, 1 not
+        and [0100000]
+        ior fpw
+        dac fpw
+        lac am0
+        and [0177]
+        ior fpw
+        dac i fmt
+        idx fmt
+        law am1
+        dac fmf
+        law i 3
+        jda fmv
+        jmp fpkX
+fpk3,   dzm i fmt
+        idx fmt
+        isp fmk
+        jmp fpk3
+        jmp fpkX
+fpkE,   law 1
+        dac fpe
+fpkX,   jmp .
+fpw,    0
+
+// fno -- A normalized.
+// A zero fraction makes the sign 0; else the fraction is shifted right
+// while m0 is above 0377, the bits shifted out lost, or left until m0's
+// 0200 is set, the exponent kept to the value.
+// AC and IO are clobbered.  Called via jsp.
+fno,    dap fnoX
+        lac am0
+        ior am1
+        ior am2
+        ior am3
+        sza                     // skip if the fraction is zero
+        jmp fno1
+        dzm asg
+        jmp fnoX
+fno1,   lac am0
+        and [0777400]
+        sza i
+        jmp fno2
+        law 1
+        dac fsd
+        law am0
+        jda fshr
+        idx aex
+        jmp fno1
+// Left by whole limbs while the top bit is below am1's 0400
+fno2,   lac am0
+        sza
+        jmp fno3
+        lac am1
+        and [0177400]
+        sza
+        jmp fno3
+        lac am1
+        dac am0
+        lac am2
+        dac am1
+        lac am3
+        dac am2
+        dzm am3
+        lac aex
+        sub [020]
+        dac aex
+        jmp fno2
+// Then by fsd places, found from m0 alone, or am1's top byte with 8 more
+fno3,   dzm fsd
+        lac am0
+        sza
+        jmp fno4
+        law 010
+        dac fsd
+        lac am1
+        rar 8s
+        and [0377]
+fno4,   dac fnt
+        and [0200]
+        sza
+        jmp fno5
+        idx fsd
+        lac fnt
+        ral 1s
+        jmp fno4
+fno5,   lac fsd
+        sza i
+        jmp fnoX
+        law am0
+        jda fshl
+        lac aex
+        sub fsd
+        dac aex
+fnoX,   jmp .
+fnt,    0
+
+// fmp -- A's fraction times B's, chopped, into A, normalized, with the
+// product's sign and exponent.
+// The fraction is floor(A * B / 2^55), as the simulator's shift and add
+// came to.
+// The full product is made in 16-bit limbs P, the least first, a row for
+// each of B's limbs; then P's limbs 3 to 6 are shifted right seven places.
+// AC and IO are clobbered.  Called via jsp.
+fmp,    dap fmpX
+        lac aex
+        add bex
+        sub [1]
+        dac aex
+        jsp fsgn
+        lac am3
+        dac fy0
+        lac am2
+        dac fy1
+        lac am1
+        dac fy2
+        lac am0
+        dac fy3
+        law fp0
+        dac fmt
+        law i 010
+        dac fmk
+fmp1,   dzm i fmt
+        idx fmt
+        isp fmk
+        jmp fmp1
+// A row for each of B's limbs, the least first, a zero limb's row skipped
+        law fp0
+        dac fmx
+        law bm3
+        dac fmb
+        law i 4
+        dac fmk
+fmp2,   lac fmx
+        dac frx
+        law fy0
+        dac fry
+        lac i fmb
+        sza
+        jda frow
+        idx fmx
+        lac fmb
+        sub [1]
+        dac fmb
+        isp fmk
+        jmp fmp2
+        lac fp6
+        dac am0
+        lac fp5
+        dac am1
+        lac fp4
+        dac am2
+        lac fp3
+        dac am3
+        law 7
+        dac fsd
+        law am0
+        jda fshr
+        jsp fno
+fmpX,   jmp .
+fmx,    0
+fmb,    0
+fy0,    0
+fy1,    0
+fy2,    0
+fy3,    0
+fp0,    0; 0; 0
+fp3,    0
+fp4,    0
+fp5,    0
+fp6,    0; 0
+
+// frow -- the four limbs at fry's address on (the least first) times the
+// 16-bit digit in AC, added into the four limbs at frx's address on, the
+// carry stored in the fifth.
+// Each step's sum, lo + limb + carry, is at most 0577775, so no carry
+// leaves the word and it is never 0777777.
+// frx and fry are left past their limbs.
+// AC and IO are clobbered.  Called via jda.
+frow,   0
+        dap frX
+        dzm frc
+        law i 4
+        dac frk
+fro1,   lac i fry
+        mul frow
+        rcl 1s                  // AC the product's high 16 bits, IO its low 16 << 2
+        dac frh
+        lai
+        rar 2s
+        add i frx
+        add frc
+        jda fcy
+        dac i frx
+        lac frh
+        add fcc
+        dac frc
+        idx frx
+        idx fry
+        isp frk
+        jmp fro1
+        lac frc
+        dac i frx
+frX,    jmp .
+frx,    0
+fry,    0
+frc,    0
+frh,    0
+frk,    0
+
+// fcy -- a sum of 18 bits split, AC its low 16 bits and fcc the rest.
+// AC is the result, IO is clobbered.  Called via jda.
+fcy,    0
+        dap fcyX
+        lio fcy
+        cla
+        rcl 2s
+        dac fcc
+        lac fcy
+        and [0177777]
+fcyX,   jmp .
+fcc,    0
+
+// fma4 -- B's fraction added to A's.
+// fms4 -- B's fraction subtracted from A's, A's the larger.
+// fmc4 -- A's fraction compared with B's.
+// Exit (fmc4): AC = A's limb less B's at their first limb that differs, or
+// +0.
+// fma4 clobbers AC and IO; fms4 and fmc4 clobber AC and preserve IO.
+// Called via jsp.
+fma4,   dap fm4X
+        lac am3
+        add bm3
+        jda fcy
+        dac am3
+        lac am2
+        add bm2
+        add fcc
+        jda fcy
+        dac am2
+        lac am1
+        add bm1
+        add fcc
+        jda fcy
+        dac am1
+        lac am0
+        add bm0
+        add fcc
+        dac am0
+        jmp fm4X
+fms4,   dap fm4X
+        dzm fbb
+        lac am3
+        sub bm3
+        jda fbw
+        dac am3
+        lac am2
+        sub bm2
+        sub fbb
+        jda fbw
+        dac am2
+        lac am1
+        sub bm1
+        sub fbb
+        jda fbw
+        dac am1
+        lac am0
+        sub bm0
+        sub fbb
+        dac am0
+fm4X,   jmp .
+fmc4,   dap fmcX
+        lac am0
+        sub bm0
+        sza
+        jmp fmcX
+        lac am1
+        sub bm1
+        sza
+        jmp fmcX
+        lac am2
+        sub bm2
+        sza
+        jmp fmcX
+        lac am3
+        sub bm3
+fmcX,   jmp .
+
+// fbw -- a limb's difference, -0200000 to 0177777, made a limb.
+// A negative one is raised by 0200000 with fbb 1, else fbb is 0.
+// The lowest, -0200000, raised comes to 0777777, which add makes +0.
+// AC is the result, IO is preserved.  Called via jda.
+fbw,    0
+        dap fbwX
+        lac fbw
+        spa                     // skip if negative
+        jmp fbw1
+        dzm fbb
+        jmp fbwX
+fbw1,   law 1
+        dac fbb
+        lac fbw
+        add [0200000]
+fbwX,   jmp .
+fbb,    0
+
+// fs5 -- the five limbs at fxp's address on (the least first) less the
+// five at fyp's; the result is not negative.
+// AC is clobbered, IO is preserved.  Called via jsp.
+fs5,    dap fs5X
+        dzm fbb
+        law i 5
+        dac fmk
+fs51,   lac i fxp
+        sub i fyp
+        sub fbb
+        jda fbw
+        dac i fxp
+        idx fxp
+        idx fyp
+        isp fmk
+        jmp fs51
+fs5X,   jmp .
+fxp,    0
+fyp,    0
+
+// fsgn -- asg made 1 when A's and B's signs are the same, else -1.
+// AC is clobbered, IO is preserved.  Called via jsp.
+fsgn,   dap fsgX
+        lac asg
+        sad bsg                 // skip if they differ
+        jmp fsg1
+        law i 1
+        jmp fsg2
+fsg1,   law 1
+fsg2,   dac asg
+fsgX,   jmp .
+
+// fswp -- A and B exchanged.
+// AC and IO are clobbered.  Called via jsp.
+fswp,   dap fswX
+        law asg
+        dac fmf
+        law bsg
+        dac fmt
+        law i 6
+        dac fmk
+fsw1,   lac i fmf
+        lio i fmt
+        dac i fmt
+        dio i fmf
+        idx fmf
+        idx fmt
+        isp fmk
+        jmp fsw1
+fswX,   jmp .
+
+// fmv -- words moved from fmf's address on to fmt's, as many as AC is
+// negative.
+// fmf and fmt are left past them.
+// AC is clobbered, IO is preserved.  Called via jda.
+fmv,    0
+        dap fmvX
+        lac fmv
+        dac fmk
+fmv1,   lac i fmf
+        dac i fmt
+        idx fmf
+        idx fmt
+        isp fmk
+        jmp fmv1
+fmvX,   jmp .
+fmf,    0
+fmt,    0
+fmk,    0
+
+// fshr -- the four limbs at the address in AC shifted right fsd places, 0
+// to 63, the bits shifted out lost.
+// m0 may be up to 17 bits, but at most 16 when fsd is 16 or more.
+// At most 16 places are shifted a pass, each limb the least first.
+// A lower limb becomes the low 16 bits of (its upper neighbor * 2^16 + it)
+// >> n, with the neighbor in AC and the limb << 2 in IO, rcr by n + 2
+// leaving it in IO; m0 is rotated right n + 2 with 0, then back left 2.
+// fsd is changed.
+// AC and IO are clobbered.  Called via jda.
+fshr,   0
+        dap fsrX
+        lac fshr
+        dac fsb
+        lac [rcr]
+        dac fsk
+fsr1,   lac fsd
+        sza i
+        jmp fsrX
+        sub [020]
+        sma                     // skip if below 16, this pass the last
+        jmp fsr2
+        cla
+fsr2,   dac fsl                 // the places left for the next pass
+        lac fsd
+        sub fsl
+        add [2]
+        jda fsm
+        lac fsl
+        dac fsd
+        lac fsb
+        add [3]
+        dac fsp
+fsr3,   lac fsp
+        sad fsb                 // skip unless the limb is m0
+        jmp fsr4
+        sub [1]
+        dac fsh
+        lac i fsh
+        lio i fsp
+        ril 2s
+        xct fs1
+        xct fs2
+        lai
+        and [0177777]
+        dac i fsp
+        lac fsh
+        dac fsp
+        jmp fsr3
+fsr4,   cla
+        lio i fsp
+        xct fs1
+        xct fs2
+        rcl 2s
+        lai
+        dac i fsp
+        jmp fsr1
+fsrX,   jmp .
+
+// fshl -- the four limbs at the address in AC shifted left fsd places, 0 to
+// 16, each kept to 16 bits.
+// Each limb, the greatest first, becomes the low 16 bits of (it * 2^16 +
+// its lower neighbor) >> (16 - fsd), with the limb in AC and the neighbor
+// << 2 in IO (m3's neighbor 0), rcl by fsd.
+// AC and IO are clobbered.  Called via jda.
+fshl,   0
+        dap fslX
+        lac fsd
+        sza i
+        jmp fslX
+        lac [rcl]
+        dac fsk
+        lac fsd
+        jda fsm
+        lac fshl
+        dac fsp
+        add [3]
+        dac fsb
+fsl1,   lac fsp
+        sad fsb                 // skip unless the limb is m3
+        jmp fsl2
+        add [1]
+        dac fsh
+        lio i fsh
+        jmp fsl3
+fsl2,   cli
+fsl3,   lac i fsp
+        ril 2s
+        xct fs1
+        xct fs2
+        and [0177777]
+        dac i fsp
+        lac fsp
+        sad fsb                 // skip unless m3 was the last
+        jmp fslX
+        idx fsp
+        jmp fsl1
+fslX,   jmp .
+fsb,    0                       // fshr's m0, fshl's m3
+fsp,    0                       // the limb
+fsh,    0                       // its neighbor
+fsl,    0
+
+// fsm -- fs1 and fs2 made fsk's shift (rcl or rcr, its count 0) of AC
+// places, 0 to 18, fs1 up to nine and fs2 the rest.
+// AC is clobbered, IO is preserved.  Called via jda.
+fsm,    0
+        dap fsmX
+        dzm fsn
+        lac fsm
+        sub [011]
+        spa                     // skip if 9 or more
+        jmp fsm1
+        dac fsn
+        law 011
+        dac fsm
+fsm1,   lac fsm
+        add [fmtab]
+        dap fsm2
+        lac fsk
+fsm2,   ior .
+        dac fs1
+        lac fsn
+        add [fmtab]
+        dap fsm3
+        lac fsk
+fsm3,   ior .
+        dac fs2
+fsmX,   jmp .
+fsd,    0
+fsn,    0
+fsk,    0
+fs1,    0
+fs2,    0
+
+// fmtab holds (1 << n) - 1 for n 0 to 16, the masks of a limb's low n bits
+// and the count fields of the shifts.
+fmtab,  0; 1; 3; 7; 017; 037; 077; 0177; 0377; 0777; 01777; 03777; 07777
+        017777; 037777; 077777; 0177777
+
+#endif
+#ifdef BASF_RUN
+// The operations only the run time calls, here so that bas's run time
+// image holds them, not the part below both.
+
+// fsti -- the AC register truncated to an integer in the operand word, as
+// the FP11's 16 bits, 0 to 0177777, its negative the two's complement
+// (stcfi).
+// A magnitude of 65536 or more is not done.
+// AC and IO are clobbered.  Called via jsp, one inline word.
+fsti,   jda fgo
+        lac fac
+        jda fua
+        lac aex
+        sub [051]
+        sma                     // skip if the exponent is at most 40
+        jmp fsiE
+        dzm fsv
+        lac aex
+        sma sza                 // skip if below 1, the integer 0
+        jmp fsi1
+        jmp fsi2
+fsi1,   lac [070]
+        sub aex
+        dac fsd
+        law am0
+        jda fshr
+        lac am0
+        ior am1
+        ior am2
+        sza
+        jmp fsiE
+        lac am3
+        dac fsv
+        sza i
+        jmp fsi2
+        lac asg
+        sma                     // skip if negative
+        jmp fsi2
+        lac [0200000]
+        sub fsv
+        dac fsv
+fsi2,   lac fsv
+        dac i fsr
+        jmp fex
+fsiE,   law 1
+        dac fpe
+        jmp fex
+fsv,    0
+
+// fcmp -- the operand compared with the AC register, by value.
+// Two negative numbers are compared as numbers, where the binary's
+// compared their bits and so reversed the answer, a departure from V1.
+// Exit: AC = 1 when the operand is the greater, -1 when the less, 0 when
+// they are equal.
+// IO is preserved.  Called via jsp, one inline word.
+fcmp,   jda fgo
+        lac fsr
+        dac fmf
+        lac fac
+        dac fmt
+        lac i fmf
+        and [0100000]
+        dac fcn
+        lac i fmt
+        and [0100000]
+        sad fcn                 // skip if the signs differ
+        jmp fcm2
+        law 1                   // the signs differ, as if the operand's bits
+        jmp fcm4                // were the greater, so the negative is the less
+fcm2,   law i 4
+        dac fmk
+fcm3,   lac i fmf
+        sub i fmt
+        sza
+        jmp fcm4
+        idx fmf
+        idx fmt
+        isp fmk
+        jmp fcm3
+        cla
+        jmp fex
+// AC the operand's bits less the register's, not zero; its sign is the
+// answer for two positive numbers, turned for two negative ones
+fcm4,   dac fcd
+        lac fcn
+        sza
+        lac [0777777]
+        xor fcd
+        sma                     // skip if the operand is the less
+        jmp fcmP
+        law i 1
+        jmp fex
+fcmP,   law 1
+        jmp fex
+fcn,    0
+fcd,    0
+
+// fpr -- fr0 printed with putc, as the binary's ftoa.
+// The value is raised by 0.75 * 2^-43 of itself, then printed as a minus
+// for a negative, d.dddddddde, and the exponent in decimal, a minus when
+// negative.
+// Where the raise underflows, the binary added its unchanged operand, the
+// value itself, and printed it doubled; here the raise is skipped, a
+// departure from V1.
+// fr0 to fr3 are clobbered.
+// AC and IO are clobbered.  Called via jsp.
+fpr,    dap fprX
+        jsp fldi; R3 [012]
+        jsp fldi; R2 [1]
+        dzm fpx
+        jsp fst; R0 fr1
+        jsp fmul; R1 fk75
+        lac fpe
+        sza
+        jmp fpr1
+        jsp fadd; R0 fr1
+fpr1,   jsp ftst; R0 fr0
+        sza i
+        jmp fpr5
+        sma                     // skip if negative
+        jmp fpr2
+        jsp fneg; R0 fr0
+        law 055
+        jda putc
+// Divided by 10 while at least 10, times 10 while below 1, fpx counting
+fpr2,   jsp fcmp; R0 fr3
+        sma sza                 // skip unless 10 is above fr0
+        jmp fpr3
+        idx fpx
+        jsp fdiv; R0 fr3
+        jmp fpr2
+fpr3,   jsp fcmp; R0 fr2
+        sma sza                 // skip if 1 is at most fr0
+        jmp fpr4
+        jmp fpr5
+fpr4,   lac fpx
+        sub [1]
+        dac fpx
+        jsp fmul; R0 fr3
+        jmp fpr3
+// The digits, the integer part, the point, eight more by modf
+fpr5,   jsp fmod; R0 fr2
+        jsp fsti; R1 fpd
+        lac fpd
+        add [060]
+        jda putc
+        law 056
+        jda putc
+        law i 010
+        dac fpk8
+fpr6,   jsp fmod; R0 fr3
+        jsp fsti; R1 fpd
+        lac fpd
+        add [060]
+        jda putc
+        isp fpk8
+        jmp fpr6
+        law 0145
+        jda putc
+        lac fpx
+        jda fpn
+fprX,   jmp .
+fpx,    0
+fpd,    0
+fpk8,   0
+fk75,   025300; 0; 0; 0         // 0.75 * 2^-43
+
+// fpn -- the integer in AC printed in decimal with putc, a minus first when
+// negative.
+// AC and IO are clobbered.  Called via jda.
+fpn,    0
+        dap fpnX
+        lac fpn
+        sma                     // skip if negative
+        jmp fpn1
+        cma
+        dac fpn
+        law 055
+        jda putc
+        lac fpn
+fpn1,   dac fnv
+        law fnb
+        dac fnp
+fpn2,   lio fnv
+        cla
+        rcl 1s                  // AC:IO = 2v, the form div takes
+        div [012]
+        jmp fpnX
+        dac fnv
+        dio i fnp
+        idx fnp
+        lac fnv
+        sza
+        jmp fpn2
+fpn3,   lac fnp
+        sub [1]
+        dac fnp
+        lac i fnp
+        add [060]
+        jda putc
+        lac fnp
+        sas [fnb]
+        jmp fpn3
+fpnX,   jmp .
+fnv,    0
+fnp,    0
+fnb,    0; 0; 0; 0; 0; 0
+
+#endif
+#ifdef BASF_AT
+// fat -- a number read with agetc into fr0, as the binary's atof.
+// It reads an optional minus, digits, a point starting the count of
+// fraction digits over (1.2.3 is 12.3), and after an e an optional minus
+// and digits taken as 16 bits, the binary's EAE.
+// The value is then divided or multiplied by 10 as the count of places
+// says.
+// Once an operation is not done or the value is zero, the rest leave it
+// so, and are skipped.
+// fr1 and fr3 are clobbered.
+// Exit: AC = the character that ended it.
+// IO is clobbered.  Called via jsp.
+fat,    dap fatX
+        jsp fldi; R3 [012]
+        dzm fap
+        jsp fclr; R0 fr0
+        dzm fan
+        jsp agetc
+        sas [055]
+        jmp fat2
+        law 1
+        dac fan
+fat1,   jsp agetc
+fat2,   dac fch
+        sub [060]
+        spa                     // skip if '0' or above
+        jmp fat3
+        dac fdg
+        sub [012]
+        sma                     // skip if '9' or below
+        jmp fat3
+        jsp fmul; R0 fr3
+        jsp fldi; R1 fdg
+        jsp fadd; R0 fr1
+        lac fdc
+        sub [1]
+        dac fdc
+        jmp fat1
+fat3,   lac fch
+        sas [056]
+        jmp fat4
+        dzm fdc
+        law 1
+        dac fap
+        jmp fat1
+fat4,   dzm fxe
+        sas [0145]
+        jmp fat5
+        jsp fatx
+// The places, the fraction's digits (none without a point) and the
+// exponent, as a 16-bit sum
+fat5,   lac fap
+        sza
+        jmp fat6
+        dzm fdc
+fat6,   lac fdc
+        add fxe
+        dac fdc
+        add [0100000]
+        sma                     // skip if below -32768
+        jmp fat7
+        lac fdc
+        add [0200000]
+        dac fdc
+fat7,   lac fdc
+        sma                     // skip if negative
+        jmp fat8
+        jsp fdiv; R0 fr3
+        lac fdc
+        add [1]
+        dac fdc
+        jsp fat9
+        jmp fat7
+fat8,   sza i
+        jmp fatA
+        jsp fmul; R0 fr3
+        lac fdc
+        sub [1]
+        dac fdc
+        jsp fat9
+        lac fdc
+        jmp fat8
+// The value negated for a minus
+fatA,   lac fan
+        sza i
+        jmp fatB
+        jsp fneg; R0 fr0
+fatB,   lac fch
+fatX,   jmp .
+// fat9 -- the scaling ended, by a jump to fatA, when the operation was not
+// done or fr0 is zero; else a return.
+// AC is clobbered, IO is preserved.  Called via jsp.
+fat9,   dap ft9X
+        lac fpe
+        sza
+        jmp fatA
+        jsp ftst; R0 fr0
+        sza i
+        jmp fatA
+ft9X,   jmp .
+fap,    0
+fan,    0
+fch,    0
+fdg,    0
+fdc,    0
+
+// fatx -- the exponent after an e, an optional minus and digits, as a
+// 16-bit value times 10 plus each digit, then negated for the minus.
+// Exit: fxe = the exponent, a signed integer; fch = the character that
+// ended it.
+// AC and IO are clobbered.  Called via jsp.
+fatx,   dap fxX
+        dzm fxe
+        dzm fxn
+        jsp agetc
+        sas [055]
+        jmp fx2
+        law 1
+        dac fxn
+fx1,    jsp agetc
+fx2,    dac fch
+        sub [060]
+        spa                     // skip if '0' or above
+        jmp fx3
+        dac fdg
+        sub [012]
+        sma                     // skip if '9' or below
+        jmp fx3
+        lac fxe
+        mul [012]
+        rcl 1s                  // IO the product's low 16 bits << 2
+        lai
+        rar 2s
+        add fdg
+        and [0177777]
+        dac fxe
+        jmp fx1
+fx3,    lac fxn
+        sza i
+        jmp fx4
+        lac [0200000]
+        sub fxe
+        and [0177777]
+        dac fxe
+fx4,    lac fxe
+        sub [0100000]
+        spa                     // skip if 0100000 or above, negative
+        jmp fxX
+        lac fxe
+        sub [0200000]
+        dac fxe
+fxX,    jmp .
+fxe,    0
+fxn,    0
+
+#endif
+#ifdef BASF_RUN
+// fsin, fcos -- the sine and the cosine of fr0, into fr0, as the binary's.
+// cos(x) is sin(x + pi/2).
+// |x| times 2/pi is split by modf, the quadrant taken from the integer
+// part's 16 bits, the fraction times pi/2 reflected for an odd quadrant,
+// and a series of ten terms summed.
+// An integer part past 16 bits is not stored, and the binary's quadrant
+// was then its register's word, the function's dispatch offset, 6 for sin
+// and 010 for cos; so here.
+// fr1 to fr4 are clobbered.
+// AC and IO are clobbered.  Called via jsp.
+fcos,   dap fsnX
+        law 010
+        dac fsqd
+        jsp fadd; R0 fpi2
+        jmp fsn0
+fsin,   dap fsnX
+        law 6
+        dac fsqd
+fsn0,   dzm fss
+        jsp ftst; R0 fr0
+        sma                     // skip if negative
+        jmp fsn1
+        jsp fneg; R0 fr0
+        law 1
+        dac fss
+fsn1,   jsp fmod; R0 f2pi
+        jsp fmul; R0 fpi2
+        jsp fsti; R1 fsqd
+        lac fsqd
+        and [1]
+        sza i
+        jmp fsn2
+        jsp fneg; R0 fr0
+        jsp fadd; R0 fpi2
+fsn2,   lac fsqd
+        and [2]
+        sza i
+        jmp fsn3
+        lac fss
+        sub [1]
+        dac fss
+fsn3,   jsp fst; R0 fr1
+        jsp fst; R0 fr2
+        jsp fmul; R2 fr2
+        jsp fldi; R3 [1]
+        jsp fst; R3 fr4
+        law i 012
+        dac fsc
+fsn4,   jsp fadd; R3 fr4
+        jsp fneg; R0 fr1
+        jsp fmul; R1 fr2
+        jsp fdiv; R1 fr3
+        jsp fadd; R3 fr4
+        jsp fdiv; R1 fr3
+        jsp fadd; R0 fr1
+        isp fsc
+        jmp fsn4
+        lac fss
+        sza i
+        jmp fsnX
+        jsp fneg; R0 fr0
+fsnX,   jmp .
+fss,    0
+fsqd,   0
+fsc,    0
+fpi2,   040311; 007732; 121041; 064246      // pi/2
+f2pi,   040042; 174603; 067116; 041774      // 2/pi
+
+// fexp -- e to the fr0, into fr0, as the binary's.
+// |x| is halved until at most 1, a continued fraction of ten terms taken,
+// squared as many times as halved less one, and inverted for a negative x.
+// fr1 to fr5 are clobbered.
+// AC and IO are clobbered.  Called via jsp.
+fexp,   dap fxpX
+        jsp fldi; R1 [1]
+        jsp fldi; R2 [2]
+        jsp ftst; R0 fr0
+        sza
+        jmp fxp1
+        jsp fld; R0 fr1
+        jmp fxpX
+fxp1,   dzm fxs
+        sma                     // skip if negative
+        jmp fxp2
+        jsp fneg; R0 fr0
+        law 1
+        dac fxs
+fxp2,   dzm fxc
+fxp3,   jsp fdiv; R0 fr2
+        jsp fcmp; R0 fr1
+        sma                     // skip if 1 is below fr0
+        jmp fxp4
+        idx fxc
+        jmp fxp3
+fxp4,   jsp fst; R0 fxy
+        jsp fmul; R0 fr0
+        jsp fst; R0 fr5
+        jsp fclr; R0 fr0
+        jsp fldi; R3 [023]
+        law i 012
+        dac fxk
+fxp5,   jsp fadd; R0 fr3
+        jsp fst; R0 fr4
+        jsp fld; R0 fr5
+        jsp fdiv; R0 fr4
+        jsp fsub; R3 fr2
+        isp fxk
+        jmp fxp5
+        jsp fld; R3 fxy
+        jsp fdiv; R3 fr0
+        jsp fsub; R3 fr1
+        jsp fst; R3 fr0
+        jsp fadd; R0 fr2
+        jsp fdiv; R0 fr3
+        lac fxc
+        sza i
+        jmp fxp7
+        cma
+        dac fxc
+fxp6,   jsp fmul; R0 fr0
+        isp fxc
+        jmp fxp6
+fxp7,   lac fxs
+        sza i
+        jmp fxpX
+        jsp fdiv; R1 fr0
+        jsp fld; R0 fr1
+fxpX,   jmp .
+fxs,    0
+fxc,    0
+fxk,    0
+fxy,    0; 0; 0; 0
+
+// flog -- the natural logarithm of fr0, into fr0, as the binary's.
+// fr0 at most zero is left as it is, with flc 1.
+// Else fr0 is halved while above 1.5 and doubled while below 0.75, z =
+// (x-1)/(x+1) taken, a series of ten terms summed, and ln 2 times the
+// halvings added, with flc 0.
+// fr1 to fr5 are clobbered.
+// AC and IO are clobbered.  Called via jsp.
+flog,   dap flgX
+        law 1
+        dac flc
+        jsp ftst; R0 fr0
+        sma sza                 // skip if at most zero
+        jmp flg1
+        jmp flgX
+flg1,   dzm flk
+flg2,   jsp fcmp; R0 fk15
+        sma                     // skip if 1.5 is below fr0
+        jmp flg3
+        jsp fdiv; R0 fk2
+        idx flk
+        jmp flg2
+flg3,   jsp fcmp; R0 fk075
+        sma sza                 // skip if 0.75 is at most fr0
+        jmp flg4
+        jmp flg5
+flg4,   jsp fmul; R0 fk2
+        lac flk
+        sub [1]
+        dac flk
+        jmp flg3
+flg5,   jsp fldi; R1 [1]
+        jsp fst; R0 fr2
+        jsp fadd; R2 fr1
+        jsp fsub; R0 fr1
+        jsp fdiv; R0 fr2
+        jsp fst; R0 flz
+        jsp fmul; R0 fr0
+        jsp fst; R0 fr4
+        jsp fldi; R2 [012]
+        jsp fldi; R3 [025]
+        jsp fclr; R0 fr0
+        law i 012
+        dac flj
+flg6,   jsp fneg; R0 fr0
+        jsp fadd; R0 fr3
+        jsp fst; R0 fr5
+        jsp fst; R2 fr0
+        jsp fmul; R0 fr2
+        jsp fmul; R0 fr4
+        jsp fdiv; R0 fr5
+        jsp fsub; R2 fr1
+        jsp fsub; R3 fk2
+        isp flj
+        jmp flg6
+        jsp fsub; R1 fr0
+        jsp fld; R0 flz
+        jsp fadd; R0 fr0
+        jsp fdiv; R0 fr1
+        lac flk
+        sza i
+        jmp flg7
+        jsp fldi; R1 flk
+        jsp fmul; R1 fkl2
+        jsp fadd; R0 fr1
+flg7,   dzm flc
+flgX,   jmp .
+flc,    0
+flk,    0
+flj,    0
+flz,    0; 0; 0; 0
+fk2,    040400; 0; 0; 0         // 2
+fk075,  040100; 0; 0; 0         // 0.75
+fk15,   040300; 0; 0; 0         // 1.5
+fkl2,   040061; 071027; 173721; 147556      // ln 2
+
+#endif
+#endif

@@ -1,0 +1,37 @@
+.pa 1
+.he '12/6/26''SYS CHOWN (II)'
+.ti 0
+NAME		chown  --  change owner of file
+.sp
+.ti 0
+SYNOPSIS	(owner in AC)
+.br
+sys	chowner; name	" chown = 19
+.sp
+.ti 0
+DESCRIPTION	The file
+whose name is name, a path name, short or long, as in open,
+has its owner changed to owner.
+Only the present owner of a file (or the super-user) may
+donate the file to another user.  Also, one other than
+the super-user may not
+change the owner of a file with the set-user-ID bit
+on, otherwise one could create Trojan Horses
+able to misuse other's files.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	/etc/uids
+has the mapping between user names and user numbers.
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776)
+on illegal owner changes, or if name cannot be found.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

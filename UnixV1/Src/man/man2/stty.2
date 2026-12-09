@@ -1,0 +1,60 @@
+.pa 1
+.he '12/6/26''SYS STTY (II)'
+.ti 0
+NAME		stty  --  set mode of typewriter
+.sp
+.ti 0
+SYNOPSIS	(file descriptor in AC)
+.br
+sys	43; dcrsr; dcpsr; mode	" stty = 43
+.sp
+.ti 0
+DESCRIPTION	stty
+sets mode bits for a typewriter whose file descriptor
+is passed in AC.
+The arguments dcrsr and dcpsr, which on V1 set
+the DC-11's registers, are taken and ignored:
+a typewriter here is a DCS2 line.
+.sp
+The mode argument contains several bits which determine the
+system's treatment of the typewriter:
+.sp
+.in +3
+.nf
+200  even parity (ignored)
+100  odd parity (ignored)
+040  raw mode: wake up on all characters
+020  map CR into LF (no effect)
+010  don't echo (half duplex)
+004  map upper case to lower on input
+.fi
+.in -3
+.sp
+In raw mode, every character is passed back immediately
+to the program.  No erase or kill processing is done;
+the end-of-file character (EOT), the interrupt characters
+(DELETE and ctrl-C) and the quit character (FS)
+are not treated specially.
+.sp
+Mode 020 is accepted and has no effect:
+the line already gives a new line for a carriage return.
+Mode 010 turns the echo off from the next character typed.
+A typewriter's mode is 0 at each login.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	gtty, tty0 (IV)
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776)
+if the file descriptor is not open, or does not refer
+to a typewriter.
+.sp
+.ti 0
+BUGS		This call should be used with care.
+It is all too easy to turn off your typewriter.
+.sp
+.ti 0
+OWNER		ken, dmr

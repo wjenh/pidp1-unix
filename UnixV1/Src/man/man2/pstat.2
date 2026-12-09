@@ -1,0 +1,62 @@
+.pa 1
+.he '12/7/26''SYS PSTAT (II)'
+.ti 0
+NAME		pstat  --  get process status
+.sp
+.ti 0
+SYNOPSIS	sys	48; buf		" pstat = 48
+.br
+(count of records in AC)
+.sp
+.ti 0
+DESCRIPTION	pstat
+copies a record of nine words for each process to buf,
+in the order of the system's table,
+and returns their count in AC.
+buf must have room for 17 records, 153 words,
+ending at or below 07777.
+A record has the following format:
+.sp
+.nf
+buf		process ID
++1		parent's process ID, 0 for init
++2		state (see below)
++3		real user ID
++4		control terminal, 0 to 5, or -1
+		for none
++5 to +8	name of the file last executed,
+		eight characters, blank padded
+.fi
+.sp
+The state is one of:
+.sp
+.in +3
+.nf
+0	the caller itself
+1	ready to run
+2	asleep: a terminal, a pipe,
+	a device or a message
+3	in wait, for a child
+.fi
+.in -3
+.sp
+with 040000 added while the process is swapped out to the drum.
+The records are a snapshot: the table may change while they
+are copied.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	ps (I), kill
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776)
+if buf does not end at or below 07777.
+.sp
+.ti 0
+BUGS		V1
+had no pstat call: it is this system's.
+.sp
+.ti 0
+OWNER		--

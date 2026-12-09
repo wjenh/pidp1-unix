@@ -1,0 +1,37 @@
+.pa 1
+.he '12/6/26''KEYBOARD (IV)'
+.ti 0
+NAME		keyboard  --  terminal 1, by 1970's name
+.sp
+.ti 0
+SYNOPSIS	--
+.sp
+.ti 0
+DESCRIPTION	keyboard
+is 1970's name for the keyboard of the
+GRAPHIC-2 display's own terminal.
+That terminal is now terminal 1, a DCS2 line,
+and keyboard is another file for it:
+like tty1, it is read for the terminal's input
+and written for its output,
+and behaves as tty1 in every way (tty0 (IV)).
+It belongs to the super-user, and others may only read it.
+.sp
+The display programs read their terminal as any program does,
+on their standard input; none opens keyboard.
+.sp
+.ti 0
+FILES		/dev/tty1
+.sp
+.ti 0
+SEE ALSO	tty0 (IV), display (IV)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		keyboard is not V1's: V1 had no such file.
+It is kept, under 1970's name, beside tty0 to tty3.
+.sp
+.ti 0
+OWNER		ken, dmr

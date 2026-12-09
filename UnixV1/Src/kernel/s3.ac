@@ -1,0 +1,815 @@
+// The kernel's third part, after 1970's s3.s, a bad call, save and exit,
+// exec, wait and the messages, sleeping on a device, and the special files,
+// the device switch, the terminals and the paper tape.
+// Bank 0, the window open.
+// Needs unix.ah.
+
+// badcal -- a call number outside the table, or a call this kernel does
+// not have.
+// The process ends as by save.
+// Reached by jmp.
+badcal,
+
+// sysSave -- sys save, the core image to the file core in the process's
+// current directory, as V1's.
+// The image is the process's 4096 words, then userdata with the program's
+// 010-017 in uRg, written in bank 016 (users.ac, svcore), which goes on to
+// exit here whether or not core could be made.
+sysSave,
+        jmp i [svcore:016]
+
+// sysExit -- sys exit, the process ended.
+// First its pipes' ends are closed (k3.ac, pexit).
+// The display is stopped if this process holds it.
+// The processes waiting to send to this one are woken, to try again and
+// fail.
+// Its children, running or exited, are given to init.
+// Its pid is recorded in ZLIST for its parent's wait, and the parent woken
+// if it waits.
+// Its slot is freed and its pid cleared, and the next process runs.
+// The slot and its bank are freed at once, as in 1970, only the record
+// waiting for the parent.
+// With ZLIST full the pid is not recorded, and the parent's wait never
+// returns it.
+// With no process left nothing can run again, so the system block is
+// written if the call changed it and the machine halts.
+sysExit,
+        jsp i [pexit:017]
+        lac uBank
+        sad dyBnk           // skip unless this process holds the display
+        jda dyoff
+        jda awake
+        lac [ulist+PPAR]    // the running children to init
+        dac exP
+        law i NPROC
+        dac exN
+ex3,    lac i exP
+        sas uPid            // skip if this process is its parent
+        jmp ex4
+        law 1
+        dac i exP
+ex4,    lac exP
+        add [PENT]
+        dac exP
+        isp exN
+        jmp ex3
+        dzm exW             // and the exited ones, for init to collect
+ex4a,   lac uPid
+        sad [1]             // skip unless init itself, which has no one to give them
+        jmp ex5
+        jda zfind
+        jmp ex5
+        law 1
+        dac i zsP
+        dac exW
+        jmp ex4a
+ex5,    lac uUlistp         // its record, for its parent
+        add [PPAR]
+        dac exP
+        lac i exP
+        sza i               // skip unless it has none, as init
+        jmp ex6
+        dac exQ
+        cla
+        jda zfind           // a free record
+        jmp ex5a            // none, so not recorded
+        lac exQ
+        dac i zsP
+        idx zsP
+        lac uPid
+        dac i zsP
+ex5a,   lac exQ
+        jda wkwait
+ex6,    lac exW
+        sza i               // skip if init has records to collect
+        jmp ex7
+        law 1
+        jda wkwait
+ex7,    lsm
+        dzm i uUlistp       // the slot free, and its bank
+        esm
+        lac uUlistp
+        add [1]
+        dac sysP
+        dzm i sysP
+        lac uBank
+        jda bkword
+        dac sysP
+        dzm i sysP
+        jda syssav
+        lac [ulist]
+        dac exP
+        law i NPROC
+        dac exN
+ex1,    lac i exP
+        and [PSTAT]
+        sza                 // skip if free
+        jmp ex2
+        lac exP
+        add [PENT]
+        dac exP
+        isp exN
+        jmp ex1
+        law HEXIT
+        jmp halt
+ex2,    jda swap            // never returns, this slot being free
+        jmp ex2
+
+// sysExec -- sys exec; name; args, the caller's bank replaced by the
+// program in the file name, run from its 0 with the argument block args at
+// the top.
+// args is 1970's block, a count of words, then four-word slots, the first
+// the command's name, and each long slot's path goes with it.
+// The file must be readable, executable (V1's x), not empty, and neither a
+// directory nor a special file.
+// The block must be within the caller's bank, and with its paths at most
+// ARGMAX words, each path at most PATHW words.
+// Else the call is error, the caller as it was.
+// The block goes to EXBUF in bank 1.
+// The file is read over the bank from 0 up to where the block will lie, as
+// 1970's shell read a command, and the rest is cleared, as the shell
+// cleared it.
+// Then the block is laid down, its slots ending at ARGTOP, the count before
+// them, the paths below the count, each long slot's pointer moved with its
+// path, and 07777 pointing at the count, as 017777 did.
+// Open files stay open, and intr and quit go back to their defaults, as
+// V1's exec reset them (V1's manual, exec (II)).
+// A set-uid file runs with the file's uid as the effective one.
+// The program's unit, words or bytes, is its frame's FRUNIT.
+// The program starts at 0, through the frame its file laid down, with AC
+// and IO clear.
+sysExec,
+        jda arg
+        dac exP             // the name's address
+        jda arg
+        and [07777]
+        dac exA             // the block's address
+        lac exP
+        jda namep
+        jda iget
+        law FREAD
+        dac mode
+        jda access
+        jsp i [exchk:016]   // executable, not empty, and the uid it runs as (users.ac)
+        lac exA             // the block, within the caller's bank, to EXBUF
+        jda uptr
+        dac cpSrc
+        lac i cpSrc
+        dac exN             // its count
+        sma sza i           // skip if 1 or more
+        jmp error
+        sub [ARGMAX]
+        sma                 // skip if the count and its words fit
+        jmp error
+        lac exA
+        add exN
+        sub [BANKW]
+        sma                 // skip if the block ends at or below 07777
+        jmp error
+        lac [EXBUF]
+        dac cpDst
+        lac exN
+        add [1]
+        jda copy
+// each long slot's path after the slots, the slot holding 0400000 and its
+// path's offset among the paths
+        dzm exT             // the paths' words so far
+        jda exslot
+        jmp ec4             // no slot left
+ec1,    lac i exQ
+        sma                 // skip if long
+        jmp ec3
+        and [07777]
+        dac exP             // the path, in the caller's bank
+        lac exT
+        ior [0400000]
+        dac i exQ
+        law i PATHW
+        dac exK
+ec2,    lac exT             // one word of it
+        add exN
+        sub [ARGMAX-1]
+        sma                 // skip if it fits
+        jmp error
+        add [EXBUF+ARGMAX]
+        dac cpDst
+        lac exP
+        jda uptr
+        dac cpSrc
+        lac i cpSrc
+        dac i cpDst
+        dac exW
+        idx exT
+        idx exP
+        lac exW
+        and [0777]
+        sza i               // skip unless the low half is the NUL
+        jmp ec3
+        lac exW
+        and [0777000]
+        sza i               // skip unless the high half is
+        jmp ec3
+        isp exK
+        jmp ec2
+        jmp error           // past PATHMAX characters
+ec3,    jda exnext
+        jmp ec4             // no slot left
+        jmp ec1
+// Where it all goes, the count at exA, the lowest word at exL.
+// Each long slot's pointer is made its path's address there.
+ec4,    idx uKch            // the caller's bank changes from here
+        lac [ARGTOP]
+        sub exN
+        dac exA
+        sub exT
+        dac exL
+        jda exslot
+        jmp ec6
+ec5,    lac i exQ
+        spa                 // skip unless long
+        add exL
+        dac i exQ
+        jda exnext
+        jmp ec6
+        jmp ec5
+// the bank, from here on lost to the caller
+ec6,    lac uBank
+        sad dyBnk           // skip unless this process holds the display
+        jda dyoff
+        lac uBank
+        dac rwBase
+        lac exL
+        dac rwCount
+        cla
+        jda iread           // AC = the words read
+        dac exK
+        add uBank
+        dac cpDst
+        lac [BANKW]
+        sub exK
+        jda copyz           // the rest cleared
+        lac [EXBUF]
+        dac cpSrc
+        lac exA
+        add uBank
+        dac cpDst
+        lac exN
+        add [1]
+        jda copy            // the count and the slots, leaving cpSrc at the paths
+        lac exT
+        sza i               // skip if there are paths
+        jmp ec7
+        lac exL
+        add uBank
+        dac cpDst
+        lac exT
+        jda copy
+ec7,    lac uBank
+        ior [07777]
+        dac exQ
+        lac exA
+        dac i exQ
+        lac uBank           // the program's unit, its frame's FRUNIT
+        ior [FRUNIT]
+        dac exQ
+        lac i exQ
+        dac uUnit
+        dzm uPc
+        dzm uAc
+        dzm uMq
+        jmp i [exfin:016]   // intr and quit reset, the set-uid uid taken (users.ac)
+
+// exslot, exnext -- exec's walk over the slots in EXBUF.
+// exslot starts it at the first, exnext steps to the next, four words on.
+// Exit: a skip with exQ at the slot's first word, while there is one, no
+//       skip after the last.
+// AC is clobbered, IO is preserved.  Called via jda.
+exslot, 0
+        dap exsX
+        lac [EXBUF+1]
+        jmp exs1
+exnext, 0
+        dap exsX
+        lac exQ
+        add [4]
+exs1,   dac exQ
+        sub [EXBUF+1]
+        sub exN
+        spa                 // skip unless a slot is left
+        idx exsX
+exsX,   jmp .
+
+// sysWait -- sys wait.
+// Exit: AC = the pid of a child of the caller that has exited, its record
+//       in ZLIST freed.
+// With none yet but a child running, the caller sleeps until one exits
+// (exit wakes it).
+// With no child, it is error at once (V1's manual, wait (II)).
+// A key wakes it too (tty.ac, kwake).
+// With breaks off before it sleeps, a key it has not looked at is acted on
+// as its intr or quit says, as V1's sleep looked.
+sysWait,
+wt0,    lac uPid
+        jda zfind
+        jmp wt1             // none has exited
+        dzm i zsP
+        idx zsP
+        lac i zsP
+        dac uAc
+        jmp sysexit
+wt1,    lac [ulist]         // a child still running?
+        dac exP
+        law i NPROC
+        dac exN
+wt2,    lac i exP
+        and [PSTAT]
+        sza i               // skip if in use
+        jmp wt3
+        lac exP
+        add [PPAR]
+        dac exQ
+        lac i exQ
+        sas uPid            // skip if its child
+        jmp wt3
+        lsm                 // asleep until a child exits
+        lac kGen
+        sas uKgen           // skip unless a key has come since it looked
+        jmp wt4
+        lac i uUlistp
+        add [PNREADY-PREADY]
+        dac i uUlistp
+        lac uUlistp
+        add [PMSG]
+        dac exQ
+        lac [WTWAIT]
+        dac i exQ
+        jda swap
+        lac uUlistp
+        add [PMSG]
+        dac exQ
+        dzm i exQ
+        jmp wt0
+wt3,    lac exP
+        add [PENT]
+        dac exP
+        isp exN
+        jmp wt2
+        jmp error           // no child
+wt4,    esm
+        jda chkint1         // looked at, as intr or quit says
+        jmp wt0
+
+// zfind -- find the first ZLIST record whose first word, the parent's pid,
+// is AC, 0 finding a free one.
+// Entry: AC = the pid.
+// Exit: a skip with zsP at the record, no skip when there is none.
+// AC is clobbered, IO is preserved.  Called via jda.
+zfind,  0
+        dap zfX
+        lac [ZLIST]
+        dac zsP
+        law i NZOMB
+        dac zsN
+zf1,    lac i zsP
+        sas zfind           // skip if the one sought
+        jmp zf2
+        idx zfX
+        jmp zfX
+zf2,    lac zsP
+        add [2]
+        dac zsP
+        isp zsN
+        jmp zf1
+zfX,    jmp .
+
+// wkwait -- wake the process with pid AC if it sleeps in wait, made ready,
+// its wait to look again.
+// It must be both not ready and marked WTWAIT, so that a second exit before
+// it runs cannot count it twice.
+// Entry: AC = the pid.
+// AC is clobbered, IO is preserved.  Called via jda.
+wkwait, 0
+        dap wwX
+        lac [ulist+1]
+        dac wwP
+        law i NPROC
+        dac wwN
+ww1,    lac i wwP
+        sas wkwait          // skip if this pid
+        jmp ww2
+        lac wwP
+        add [PMSG-1]
+        dac wwQ
+        lac i wwQ
+        sas [WTWAIT]        // skip if it waits in wait
+        jmp wwX
+        lac wwP
+        sub [1]
+        dac wwQ
+        lsm
+        lac i wwQ
+        and [PSTAT]
+        sas [PNREADY]       // skip if not ready
+        jmp ww3
+        lac i wwQ
+        sub [PNREADY-PREADY]
+        dac i wwQ
+ww3,    esm
+        jmp wwX
+ww2,    lac wwP
+        add [PENT]
+        dac wwP
+        isp wwN
+        jmp ww1
+wwX,    jmp .
+
+// sysRmes -- sys rmes, wait for a message.
+// Exit: AC = the sender's pid, IO = the message.
+// Those waiting to send to this process are woken first.
+// smes makes it ready again once it has left the message in its table
+// entry.
+sysRmes,
+        jda awake
+        lsm
+        lac i uUlistp
+        add [PNREADY-PREADY]
+        dac i uUlistp
+        lac uUlistp
+        add [PMSG]
+        dac sysP
+        lac [RMWAIT]
+        dac i sysP
+        jda swap
+        lac uUlistp         // a message has come
+        add [PMSG]
+        dac sysP
+        lac i sysP
+        and [0377777]       // MSGIN off, the sender's pid
+        dac uAc
+        dzm i sysP
+        idx sysP
+        lac i sysP
+        dac uMq
+        dzm i sysP
+        jmp sysexit
+
+// sysSmes -- sys smes, a message sent.
+// Entry: AC = a pid, IO = a message.
+// Exit: AC = 0.
+// It is delivered when that process waits in rmes, which is made ready
+// with the message.
+// Otherwise this process waits until it calls rmes (awake), and tries
+// again.
+// No such process, or a pid not 1 or more, is error.
+// 1970 marked a message waiting with the complemented pid.
+// In ones' complement the pid 1 complemented is -1, 1970's mark of a
+// process in rmes, so the pid is kept with MSGIN set instead.
+sysSmes,
+sm0,    lac uAc
+        spa                 // skip unless negative
+        jmp error
+        sza i               // skip unless 0
+        jmp error
+        lac [ulist+1]
+        dac smP
+        law i NPROC
+        dac smN
+sm1,    lac i smP
+        sad uAc
+        jmp sm2
+        lac smP
+        add [PENT]
+        dac smP
+        isp smN
+        jmp sm1
+        lac uUlistp         // none, so not waiting to send any more
+        add [PMSG]
+        dac sysP
+        dzm i sysP
+        jmp error
+sm2,    lac smP             // the receiver's entry, and its message words
+        sub [1]
+        dac smE
+        add [PMSG]
+        dac smQ
+        lsm
+        lac i smQ
+        sas [RMWAIT]        // skip if it waits in rmes
+        jmp sm3
+        lac uPid
+        ior [MSGIN]
+        dac i smQ
+        idx smQ
+        lac uMq
+        dac i smQ
+        lac i smE
+        sub [PNREADY-PREADY]
+        dac i smE
+        esm
+        jmp okexit
+sm3,    lac i uUlistp       // wait until it calls rmes
+        add [PNREADY-PREADY]
+        dac i uUlistp
+        lac uUlistp
+        add [PMSG]
+        dac sysP
+        lac uAc
+        dac i sysP
+        jda swap
+        lac uUlistp
+        add [PMSG]
+        dac sysP
+        dzm i sysP
+        jmp sm0
+
+// awake -- wake the processes waiting in smes to send to the running
+// process, each not ready whose third word is its pid.
+// AC is clobbered, IO is preserved.  Called via jda.
+awake,  0
+        dap awX
+        lsm
+        lac [ulist]
+        dac awP
+        law i NPROC
+        dac awN
+aw1,    lac i awP
+        and [PSTAT]
+        sas [PNREADY]       // skip if not ready
+        jmp aw2
+        lac awP
+        add [PMSG]
+        dac awQ
+        lac i awQ
+        sas uPid            // skip if waiting to send to this one
+        jmp aw2
+        lac i awP
+        sub [PNREADY-PREADY]
+        dac i awP
+aw2,    lac awP
+        add [PENT]
+        dac awP
+        isp awN
+        jmp aw1
+        esm
+awX,    jmp .
+
+// sleep -- put the running process to sleep on a device's sleep word,
+// after 1970's sleep.
+// The process is made not ready, its wait channel the word's address, and
+// the word set to say that a process may sleep on it, for the break
+// routine's wakeup (s7.ac).
+// Breaks must be off from the caller's test of the device until swap turns
+// them on, or the wakeup could come between and be lost.
+// The caller calls swap next.
+// Entry: AC = the sleep word's address.
+// AC is clobbered, IO is preserved.  Called via jda.
+sleep,  0
+        dap slX
+        law 1
+        dac i sleep
+        lac uUlistp
+        add [PWCH]
+        dac sbB
+        lac sleep
+        dac i sbB
+        lac i uUlistp
+        add [PNREADY-PREADY]
+        dac i uUlistp
+slX,    jmp .
+
+// bkfree -- find a free core bank, bkOwn holding each core bank's slot plus
+// one, 0 while free.
+// Exit: a skip with AC = the bank's number and bfP at its bkOwn word, no
+//       skip when every bank is taken.
+// IO is preserved.  Called via jda.
+bkfree, 0
+        dap bfX
+        lac [bkOwn]
+        dac bfP
+        law i NCORE
+        dac sbN
+bf1,    lac i bfP
+        sza i               // skip if taken
+        jmp bf2
+        idx bfP
+        isp sbN
+        jmp bf1
+        jmp bfX
+bf2,    idx bfX
+        lac bfP
+        sub [bkOwn-CBANK0]  // the bank's number
+bfX,    jmp .
+
+// fdfree -- find a free swap field, fdOwn holding each field's slot plus
+// one, 0 while free.
+// Exit: a skip with AC = the field's number and fdP at its fdOwn word, no
+//       skip when every field is taken.
+// IO is preserved.  Called via jda.
+fdfree, 0
+        dap ffX
+        lac [fdOwn]
+        dac fdP
+        law i NSWAP
+        dac sbN
+ff1,    lac i fdP
+        sza i               // skip if taken
+        jmp ff2
+        idx fdP
+        isp sbN
+        jmp ff1
+        jmp ffX
+ff2,    idx ffX
+        lac fdP
+        sub [fdOwn-SWFIELD0]   // the field's number
+ffX,    jmp .
+
+// bkword -- the address of a core bank's bkOwn word.
+// Entry: AC = the bank as a 16-bit address base.
+// Exit: AC = its bkOwn word's address.
+// IO is preserved.  Called via jda.
+bkword, 0
+        dap bwX
+        lac bkword
+        rar 6s
+        rar 6s              // the bank's number
+        add [bkOwn-CBANK0]
+bwX,    jmp .
+
+// devcode -- the special file's device, from the device switch (dev.ac,
+// dvTab in bank 1), indexed by the loaded i-node's i-number.
+// An i-number past the switch is a device's special file, read or written
+// in blocks (dev.ac, rawio), which ends the call.
+// Exit: AC = its code, kept in uDev for the call's later turns.
+// An i-number with no device is error.
+// IO is preserved.  Called via jda.
+devcode, 0
+        dap dvX
+        lac ii
+        sub [DVTABN]
+        sma                 // skip if in the table
+        jmp i [rawio:1]
+        lac ii
+        add [dvTab:1]
+        dac dvP
+        lac i dvP
+        sza i               // skip if a device
+        jmp error
+        dac uDev
+dvX,    jmp .
+
+// spRead, spWrite -- sys read and sys write on a special file, reached by
+// jmp from sysRead and sysWrite (k4.ac).
+// Entry: the file loaded, and uBase, uCount and uLimit set, uCount in the
+//        caller's unit and uLimit forall's end.
+// Each device's routine ends the call.
+// One file a device, as V1's, a terminal's read its input and its write its
+// output, the paper tape's read the reader and its write the punch.
+spRead, jda devcode
+        and [DVPPT]
+        sza                 // skip unless the paper tape
+        jmp i [pptRead:1]   // k1.ac
+        jmp i [ttyRd:016]   // the line discipline (tty.ac)
+spWrite,
+        jda devcode
+        and [DVPPT]
+        sza                 // skip unless the paper tape
+        jmp i [pptWrite:1]
+        jmp ttyWrite
+
+// chkint1 -- act on an interrupt or quit key on the caller's control
+// terminal, after 1970's, as intr or quit says (tty.ac, kintr).
+// It is checked as a terminal's write begins, each time it wakes, before
+// each character once a key has come since the process looked, and before
+// wait sleeps.
+// AC and IO are clobbered.  Called via jda.
+chkint1, 0
+        dap c1X
+        jda chkint
+        jmp c1X
+        jmp i [kintr:016]
+c1X,    jmp .
+
+// passone -- a character to the caller, after 1970's passone, in the high
+// half of the word at the buffer.
+// It is the paper tape reader's (k1.ac, pptRead), a terminal's read being
+// the line discipline's, in bank 016 (tty.ac).
+// Entry: AC = the character.
+// Exit: the call ends, AC = 1, or AC = 0 with nothing stored for ctrl-D.
+// Reached by jmp.
+passone,
+        ral 9s
+        sad [CHEOT<<011]
+        jmp okexit
+        dac trC
+        lac uBase
+        jda uptr
+        dac trP
+        lac trC
+        dac i trP
+        law 1
+        dac uAc
+        jmp sysexit
+
+// ttyWrite -- a terminal's write, after 1970's wttyo, the words' two
+// characters each, high half first, NULs skipped.
+// Exit: the call ends, AC = the count.
+// A key on the writer's terminal stops it at the next character, which is
+// as near as the kernel comes to V1's emptying of the output, since DCS2
+// has no request that empties a channel's transmit buffer.
+// Each character is sent to the terminal's DCS2 channel with ssb and tcb,
+// DCS2 turning NL into CR LF.
+// With the transmit buffer full the process sleeps until the room-again
+// break and sends the character again.
+// With no caller, the characters are dropped while the hang-up's end of
+// file is still to be read, the old caller's output.
+// After it, the process sleeps until the next caller, so a new login's
+// greeting waits for its caller.
+// Reached by jmp.
+ttyWrite,
+tw0,    jda chkint1
+tw1,    lac kGen
+        sas uKgen           // skip unless a key has come since the process looked
+        jda chkint1
+        jda forall
+        jmp twEnd
+        sza i               // skip unless a NUL, which is not sent
+        jmp tw4
+        dac twC
+        lac uDev
+        and [DVTERM]
+        dac twK
+        lsm
+        add [tCon]
+        dac twP
+        lac i twP
+        sza                 // skip if no caller
+        jmp tw2
+        lac twK
+        add [tEof]
+        dac twP
+        lac i twP
+        sza                 // skip unless the caller hung up since
+        jmp tw3
+        jmp tw5
+tw2,    lio twK
+        ssb
+        lio twC
+        tcb
+        dio twS
+        lac twS
+        and [dserr+dseflf]
+        sad [dserr+dseflf]
+        jmp tw5             // the transmit buffer is full
+tw3,    esm                 // sent, or dropped
+tw4,    jda fallr
+        jmp tw1
+tw5,    lac twK
+        add [tWsl]
+        jda sleep
+        jda swap
+        jmp tw0
+twEnd,  lac uCount
+        dac uAc
+        jmp sysexit
+
+// forall -- the next character of a write's words, after 1970's forall.
+// uBase is the word, with 0400000 set for its low half.
+// Exit: a skip with AC = the character, 9 bits, no skip when uBase has
+//       reached uLimit.
+// IO is preserved.  Called via jda.
+forall, 0
+        dap flX
+        lac uBase
+        sad uLimit
+        jmp flX             // done
+        and [07777]
+        jda uptr
+        dac flP
+        lac i flP
+        dac flW
+        lac uBase
+        spa                 // skip if the high half
+        jmp fl1
+        lac flW
+        rar 9s
+        jmp fl2
+fl1,    lac flW
+fl2,    and [0777]
+        dac flW
+        idx flX             // the skip, which leaves its word in AC
+        lac flW
+flX,    jmp .
+
+// fallr -- step past the character forall gave, to the low half, or to the
+// next word.
+// AC is clobbered, IO is preserved.  Called via jda.
+fallr,  0
+        dap fcX
+        lac uBase
+        xor [0400000]
+        dac uBase
+        spa                 // skip if past the low half
+        jmp fcX
+        add [1]
+        dac uBase
+fcX,    jmp .

@@ -1,0 +1,528 @@
+find
+// find name-or-number ... -- V1's find (I), from the manual alone, since
+// the s2 binary typed nothing for any argument tried.
+// It searches the whole hierarchy from "/", the mounted devices' with it,
+// and types the path of every file whose name is one of the arguments or
+// whose i-number is one of the decimal ones, a line each.
+// The paths come in the order the walk meets them, each directory's entries
+// in their order, a directory's below it as it is met.
+// An argument of digits alone is an i-number, matched against the entry's
+// i-number on its device; any other is a name, matched whole against the
+// entry's (a name past eight characters, the kernel's, matches none).
+// "." and ".." are not entries of the walk, and the root, having no name,
+// is never typed.
+// A file met by two names is typed for each.
+// A directory that cannot be read is passed over, and one whose path is
+// past the kernel's 63 characters cannot be read, though its path is typed
+// if it matches.
+// No argument, or one that matches nothing, types nothing; there is no
+// message.
+// The walk keeps a path and, for each directory open on the way down, its
+// length and its offset.
+// A directory is closed while one below it is walked and opened again at
+// its offset after, so the depth is not bound by the open files.
+// A byte-unit program, its frame SYSFRAMEB(), in /usr/bin.
+//
+// 28-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define PATHMAX 077             // the kernel's longest path, 63 characters
+#define PCHMAX  0177            // the path's characters kept, 127; a longer name is cut
+#define MAXD    040             // the directories open on the way down, 32
+#define NARG    024             // the arguments kept, 20
+#define AWORDS  5               // an argument's words, its kind, then four
+#define NAMEC   0101            // an argument's characters, a word each, and the NUL
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times their number.
+// Each is kept in atab, at most NARG, a name as its four packed words,
+// padded with spaces, a number as its value.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [1]
+        sza i                   // skip if any argument
+        cal SYSEXIT
+        dac an
+        sub [NARG+1]
+        spa                     // skip if more than NARG
+        jmp g0
+        law NARG
+        dac an
+g0,     lac an
+        cma
+        dac ak
+        idx ap                  // the command's slot
+        law atab
+        dac at
+g1,     lac ap
+        add [4]
+        dac ap
+        jda karg
+        lac at
+        add [AWORDS]
+        dac at
+        isp ak
+        jmp g1
+
+// The walk starts with the root's frame, its path "/".
+        law 057
+        dac pch
+        law 1
+        dac pl
+        dzm d
+        jda push
+
+// Open the frame's directory at its offset.
+dopen,  jda pack
+        cal SYSOPEN
+        pnm
+        0
+        spa                     // skip unless refused
+        jmp dpop
+        dac fd
+        lac i fop
+        sza i                   // skip if past its first entry
+        jmp drd
+        dac sko
+        lac fd
+        cal SYSSEEK
+sko,    0
+        0
+
+// Its next entry, the free ones and its . and .. passed over.
+drd,    lac fd
+        cal SYSREAD
+        ent
+        020                     // an entry, 16 bytes
+        sma sza i               // skip if it brought any
+        jmp dend
+        lac i fop
+        add [020]
+        dac i fop
+        lac ent
+        sza i                   // skip if the entry is in use
+        jmp drd
+        law dot
+        jda eqn
+        jmp de0
+        jmp drd
+de0,    law dotdot
+        jda eqn
+        jmp de1
+        jmp drd
+
+// The entry's path, typed if it matches; a directory walked if its path
+// is one the kernel takes.
+de1,    jda addnm
+        jda match
+        jmp de2
+        jda line
+de2,    lac pl
+        sub [PATHMAX+1]
+        sma                     // skip unless past the kernel's longest
+        jmp de3
+        jda pack
+        law sbuf
+        cal SYSSTATUS
+        dot
+        pnm
+        spa                     // skip if found
+        jmp de3
+        lac sbuf
+        and [IFDIR]
+        sza                     // skip unless a directory
+        jmp dsub
+de3,    lac i flp               // the directory's path back
+        dac pl
+        jmp drd
+
+// For a directory below, this one is closed and the walk goes down into it.
+dsub,   lac d
+        sad [MAXD-1]            // skip unless the frames are full, which is
+        jmp de3                 // never, as 63 characters hold 31 levels at most
+        lac fd
+        cal SYSCLOSE
+        idx d
+        jda push
+        jmp dopen
+
+// At the directory's end it is closed, and the walk goes back up to the
+// frame above.
+dend,   lac fd
+        cal SYSCLOSE
+dpop,   lac d
+        sza i                   // skip unless the root's frame
+        cal SYSEXIT
+        sub [1]
+        dac d
+        jda frame
+        lac i flp
+        dac pl
+        jmp dopen
+
+// push -- make the frame of depth d, its path length pl, offset 0.
+// Exit: flp and fop name it.
+// AC is clobbered, IO is preserved.  Called via jda.
+push,   0
+        dap puX
+        jda frame
+        lac pl
+        dac i flp
+        dzm i fop
+puX,    jmp .
+
+// frame -- set flp and fop to the frame of depth d.
+// AC is clobbered, IO is preserved.  Called via jda.
+frame,  0
+        dap frX
+        lac d
+        add [fl]
+        dac flp
+        lac d
+        add [fo]
+        dac fop
+frX,    jmp .
+
+// karg -- keep the argument at ap at at.
+// It is a number if its characters are digits alone, at most 07777 (a
+// larger one is kept as -0, which no i-number is).
+// Else it is a name, its first eight characters packed and padded with
+// spaces, or -0 for the kind if it has more (no entry's name has).
+// AC and IO are clobbered.  Called via jda.
+karg,   0
+        dap kaX
+        law name
+        dac argo
+        lac ap
+        jda argp
+        dac kn                  // its characters
+        lac at
+        dac kq
+        lac kn
+        sza i                   // skip unless empty, a name no entry has
+        jmp ka8
+        law name
+        dac kp
+        dzm kv
+ka1,    lac i kp
+        sza i                   // skip unless its end, so a number
+        jmp ka5
+        sub [060]
+        spa                     // skip if "0" or above
+        jmp ka6
+        dac kd
+        sub [012]
+        sma                     // skip if "9" or below
+        jmp ka6
+        lac kv
+        sad [0777777]           // skip unless already too large
+        jmp ka2
+        mul [012]
+        scr 1s
+        dio kv
+        lac kv
+        add kd
+        dac kv
+        sub [010000]
+        sma                     // skip if 07777 or less
+        jmp ka3
+        jmp ka2
+ka3,    lac [0777777]
+        dac kv
+ka2,    idx kp
+        jmp ka1
+ka5,    law 1                   // a number
+        dac i kq
+        idx kq
+        lac kv
+        dac i kq
+        jmp kaX
+
+// A name is kept as its kind 2, its characters packed in four words.
+ka6,    lac kn
+        sub [011]
+        sma                     // skip if eight or fewer
+        jmp ka8
+        law 2
+        dac i kq
+        idx kq
+        law name
+        dac kp
+        law i 4
+        dac kk
+ka7,    jda kch
+        ral 9s
+        dac kd
+        jda kch
+        ior kd
+        dac i kq
+        idx kq
+        isp kk
+        jmp ka7
+        jmp kaX
+ka8,    lac [0777777]           // matching nothing
+        dac i kq
+kaX,    jmp .
+
+// kch -- the name's next character, or a space once its NUL is met.
+// Exit: AC = the character.
+// IO is preserved.  Called via jda.
+kch,    0
+        dap kcX
+        lac i kp
+        sza i                   // skip unless the NUL, which is not passed
+        jmp kc1
+        dac kd2
+        idx kp
+        lac kd2
+        jmp kcX
+kc1,    law 040
+kcX,    jmp .
+
+// match -- whether the entry matches an argument.
+// Exit: a skip if it does.
+// AC is clobbered, IO is preserved.  Called via jda.
+match,  0
+        dap maX
+        law atab
+        dac mp
+        lac an
+        cma
+        dac mk
+ma1,    lac i mp
+        sad [1]                 // skip unless a number
+        jmp ma3
+        sas [2]                 // skip if a name
+        jmp ma5
+        lac mp
+        add [1]
+        jda eqn
+        jmp ma5
+        jmp ma4
+ma3,    lac mp
+        add [1]
+        dac mq
+        lac ent
+        and [07777]             // the entry's i-number, on its device
+        sas i mq                // skip if the same
+        jmp ma5
+ma4,    idx maX
+        jmp maX
+ma5,    lac mp
+        add [AWORDS]
+        dac mp
+        isp mk
+        jmp ma1
+maX,    jmp .
+
+// line -- type the path and a new line.
+// AC and IO are clobbered.  Called via jda.
+line,   0
+        dap lnX
+        lac pl
+        cma
+        dac sk
+        law pch
+        dac sp
+ln1,    lac i sp
+        jda putc
+        idx sp
+        isp sk
+        jmp ln1
+        law 012
+        jda putc
+        jda flush
+lnX,    jmp .
+
+// addnm -- add the entry's name to the path, after a "/", but not a second
+// one after the root's.
+// AC is clobbered, IO is preserved.  Called via jda.
+addnm,  0
+        dap anX
+        lac pl
+        add [pch-1]
+        dac sq
+        lac i sq
+        sad [057]               // skip unless the path ends in "/"
+        jmp an0
+        law 057
+        jda keep
+an0,    law ent+1
+        dac sp
+        law i 4
+        dac sk
+an1,    lac i sp
+        rar 9s
+        jda nch
+        jmp anX
+        lac i sp
+        jda nch
+        jmp anX
+        idx sp
+        isp sk
+        jmp an1
+anX,    jmp .
+
+// nch -- add one character of an entry's name to the path, unless it ends
+// the name.
+// A NUL or a space, the kernel's padding, ends it.
+// Entry: AC = the character in its low nine bits.
+// Exit: a skip if it was added.
+// AC is clobbered, IO is preserved.  Called via jda.
+nch,    0
+        dap ncX
+        lac nch
+        and [0777]
+        sza i                   // skip unless a NUL
+        jmp ncX
+        sad [040]               // skip unless a space
+        jmp ncX
+        jda keep
+        idx ncX
+ncX,    jmp .
+
+// keep -- add a character to the path, unless pch is full.
+// Entry: AC = the character.
+// AC is clobbered, IO is preserved.  Called via jda.
+keep,   0
+        dap kpX
+        lac pl
+        sad [PCHMAX]            // skip unless full
+        jmp kpX
+        add [pch]
+        dac sq
+        lac keep
+        dac i sq
+        idx pl
+kpX,    jmp .
+
+// pack -- pack the path into pbuf, two characters a word, high half first,
+// a NUL after.
+// pnm, its long form, names it to the kernel.
+// AC is clobbered, IO is preserved.  Called via jda.
+pack,   0
+        dap paX
+        law pbuf
+        dac op
+        dzm oh
+        lac pl
+        cma
+        dac sk
+        law pch
+        dac sp
+pa1,    lac i sp
+        jda putb
+        idx sp
+        isp sk
+        jmp pa1
+        cla                     // the NUL, in the low half or a whole word
+        jda putb
+        cla
+        jda putb
+paX,    jmp .
+
+// putb -- put one character into the word op names, two a word, high half
+// first.
+// oh is 1 when its high half is filled.
+// Entry: AC = the character.
+// AC is clobbered, IO is preserved.  Called via jda.
+putb,   0
+        dap pbX
+        lac oh
+        sza                     // skip for a word's high half
+        jmp pb1
+        lac putb
+        ral 9s
+        dac i op
+        idx oh
+        jmp pbX
+pb1,    lac i op
+        ior putb
+        dac i op
+        idx op
+        dzm oh
+pbX,    jmp .
+
+// eqn -- whether the entry's name, ent+1 to ent+4, is the four words at AC.
+// Exit: a skip if the same.
+// AC is clobbered, IO is preserved.  Called via jda.
+eqn,    0
+        dap eqX
+        lac eqn
+        dac ep
+        law ent+1
+        dac eq
+        law i 4
+        dac ek
+eq1,    lac i ep
+        sas i eq                // skip if the same
+        jmp eqX
+        idx ep
+        idx eq
+        isp ek
+        jmp eq1
+        idx eqX
+eqX,    jmp .
+
+dot,    0056040; 0040040; 0040040; 0040040  // "."
+dotdot, 0056056; 0040040; 0040040; 0040040  // ".."
+pnm,    0400000+pbuf            // the path's long form, for the calls
+ap,     0                       // the argument's slot
+an,     0                       // the arguments kept
+ak,     0
+at,     0
+kn,     0
+kq,     0
+kp,     0
+kv,     0
+kd,     0
+kd2,    0
+kk,     0
+mp,     0
+mq,     0
+mk,     0
+pl,     0                       // the path's characters in pch
+d,      0                       // the frame of the directory open, 0 the root's
+flp,    0                       // its path length's and offset's addresses
+fop,    0
+fd,     0
+sp,     0
+sq,     0
+sk,     0
+ep,     0
+eq,     0
+ek,     0
+op,     0
+oh,     0
+ent,    0; 0; 0; 0; 0; 0; 0; 0          // a directory entry, its i-number, name and unique number
+sbuf,   0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0  // status's i-node and i-number
+
+#include "bio.ac"
+
+        constants
+atab,                           // the arguments, each a kind (1 a number, 2 a name), then four words
+        .+(NARG*AWORDS)/
+name,                           // an argument, a character a word, and its NUL
+        .+NAMEC/
+fl,                             // each frame's path length
+        .+MAXD/
+fo,                             // its offset in the directory, in bytes
+        .+MAXD/
+pch,                            // the path, a character a word
+        .+(PCHMAX+1)/
+pbuf,                           // the path packed for the kernel, with its NUL
+        .+((PCHMAX/2)+2)/
+findE,
+assert findE <= 07700, "below the argument block"
+start 020000

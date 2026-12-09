@@ -1,0 +1,32 @@
+.pa 1
+.he '12/6/26''SYS RMES (II)'
+.ti 0
+NAME		rmes  --  receive a message
+.sp
+.ti 0
+SYNOPSIS	sys	rmes	" rmes = 28
+.br
+(sender's process ID in AC, message in MQ)
+.sp
+.ti 0
+DESCRIPTION	rmes waits for a message sent by smes from another
+process, and returns the sender's process ID in AC
+and the message, one word, in MQ (IO on the PDP-1).
+The processes already waiting in smes to send to the caller
+are let go first, to send again;
+the caller waits in any case until a message comes.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	smes
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

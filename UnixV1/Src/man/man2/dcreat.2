@@ -1,0 +1,49 @@
+.pa 1
+.he '12/6/26''SYS DCREAT (II)'
+.ti 0
+NAME		dcreat  --  empty a directory for rewriting
+.sp
+.ti 0
+SYNOPSIS	sys	26; name	" dcreat = 26
+.br
+(descriptor in AC)
+.sp
+.ti 0
+DESCRIPTION	name is a path name, short or long, as in open.
+It must name a directory, on any device.
+dcreat empties the directory, every entry gone,
+"." and ".." with the rest, and opens it for writing;
+its mode, owner and links are kept.
+AC is not read.
+The descriptor returned is used as one from creat,
+and the program writes the directory's entries back itself.
+.sp
+dcreat may be invoked only by the super-user.
+It is the call of pd (I), which writes a directory's
+entries back packed;
+creat refuses a directory to every user.
+.sp
+The name op.s gives 26 is sleep,
+1970's name for a number it did not use.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	creat, write, close, pd (I)
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) if the user is not the super-user,
+if name does not exist or is not a directory,
+if one of the necessary directories
+does not exist or is unreadable,
+if all ten descriptors are in use,
+or if the system's table of open files is full.
+.sp
+.ti 0
+BUGS		With all ten descriptors in use,
+or the table of open files full,
+the directory is emptied all the same.
+.sp
+.ti 0
+OWNER		--

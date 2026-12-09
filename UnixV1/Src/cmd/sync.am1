@@ -1,0 +1,32 @@
+sync
+// sync -- make every write the kernel holds in its cache, and write back
+// every tape's dirty groups, by sys sync.
+// V1 had no sync.
+// It is a departure, for data safety, since the writes to a 1301 module or
+// a tape are held across calls.
+// Any user's, in /bin.
+// Takes no argument and ignores any, and types "?" when the call fails.
+// A byte-unit program (FRUNIT, unixsys.ah).
+//
+// 03-Dec-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+go,     cal SYSSYNC
+        sma                 // skip on an error
+        cal SYSEXIT
+        law 1
+        cal SYSWRITE
+        mq
+        2
+        cal SYSEXIT
+
+mq,     0077012             // "?" and a new line
+        constants
+start 020000

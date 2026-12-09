@@ -1,0 +1,617 @@
+// The kernel's sixth part, after 1970's s6.s, the i-node and the directory
+// entry, the file's blocks, and reading and writing a file.
+// Bank 0, the window open.
+// Needs unix.ah.
+// Every routine here is called via jda.
+// As in 1970, iget and iput share their words (igBlk, igPtr), and so do
+// dget and dput (dgBlk, dgPtr), so an iput writes back the last iget's
+// i-node.
+
+// itrunc -- empty the loaded file, every block freed, the indirect blocks'
+// blocks too, and the large flag cleared.
+// The size is the caller's.
+// A special file keeps its words, since a device's names its device, not a
+// block.
+// The modification time is set, as V1's itrunc set it (time.ac).
+// AC and IO are clobbered.  Called via jda.
+itrunc, 0
+        dap itX
+        jsp i [tmmod:1]
+        lac iFlags
+        and [ISPEC]
+        sza                 // skip unless a special file
+        jmp itX
+        law i NDSKPS
+        dac itN
+        lac [iDskps]
+        dac itP
+it1,    lac i itP
+        sza i               // skip if a block is there
+        jmp it4
+        lac iFlags
+        and [ILARGE]
+        sza i               // skip if large, this being an indirect block
+        jmp it3
+        law i BLKW
+        dac itM
+        lac [dskbuf]
+        dac itQ
+// On another device free reads a map block through dskbuf (dev.ac, frdev),
+// so the indirect block is read again for every word.
+// dskrd returns at once when it is still there.
+it2,    lac i itP
+        jda dskrd
+        lac i itQ
+        sza                 // skip if no block
+        jda free
+        idx itQ
+        isp itM
+        jmp it2
+it3,    lac i itP
+        jda free
+        dzm i itP
+it4,    idx itP
+        isp itN
+        jmp it1
+        lac iFlags
+        and [0777777-ILARGE]
+        dac iFlags
+itX,    jmp .
+
+// namei -- look up a name in a directory.
+// With a device mounted, a directory mounted on is crossed to its device's
+// root, and ".." at a mounted root back to the parent of the directory it
+// is mounted on (dev.ac, nmup and nmcross), nmCross then set.
+// Entry: AC = the directory's dino; nmPtr = a 16-bit pointer to the name's
+//        four words, in any bank.
+// Exit: found, a skip, AC = its dino, dnode and di the entry; not found, or
+//       not a directory, no skip and AC = 0.
+// The directory is the loaded i-node, the one searched.
+// IO is clobbered.  Called via jda.
+namei,  0
+        dap nmX
+        dzm nmCross
+nm0,    lac namei
+        and [DVDEV]
+        dac nmDv            // the directory's device, for the entry's dino
+        sza                 // skip on the drum
+        jmp i [nmup:1]      // .. at a mounted root (dev.ac), back to nm9
+nm9,    lac namei
+        jda iget
+        lac iFlags
+        and [IDIR]
+        sza i               // skip if a directory
+        jmp nmX
+        lac iSize
+        sar 4s              // the entries, 16 bytes each
+        sza i               // skip if any
+        jmp nmX
+        cma
+        dac nmN
+        dzm di
+nm1,    lac di
+        jda dget
+        lac dI
+        sza i               // skip if in use
+        jmp nm2
+        lac nmPtr
+        dac nmQ
+        lac dName
+        sas i nmQ           // skip if the same
+        jmp nm2
+        idx nmQ
+        lac dName+1
+        sas i nmQ
+        jmp nm2
+        idx nmQ
+        lac dName+2
+        sas i nmQ
+        jmp nm2
+        idx nmQ
+        lac dName+3
+        sas i nmQ
+        jmp nm2
+        idx nmX
+        lac dI
+        ior nmDv
+        dac nmR
+        lac nMount
+        sza                 // skip unless a device is mounted
+        jmp i [nmcross:1]   // a directory mounted on (dev.ac), back to nm8
+nm8,    lac nmR
+        jmp nmX
+nm2,    idx di
+        isp nmN
+        jmp nm1
+        cla
+nmX,    jmp .
+
+// iget -- load an i-node into inode.
+// I-number n is the (n mod 4)th of block n / 4 + 2 on the drum.
+// On another device it is of block n / 4 plus its first i-node block, from
+// its mount entry (dev.ac, igdev), a device not mounted being error.
+// The i-node kept (igK) is not loaded again, since inode holds it as its
+// block does, and igBlk, igPtr and igDev are from its load.
+// igK is set once a load is complete, and dropped wherever inode may be
+// left unlike its block (error, swap) or the block or the dino's meaning
+// may change under it (wblk, umount, a special file's write).
+// The block is read where it lies (dskget), so dskbuf is left alone.
+// Entry: AC = the dino.
+// Exit: ii = it; dkDev and igDev its device; igBlk and igPtr its block and
+//       the place it will have in dskbuf when iput reads the block there.
+// AC and IO are clobbered.  Called via jda.
+iget,   0
+        dap igX
+        lac iget
+        dac ii
+        ior [0400000]       // the key, as no dino has bit 0
+        sad igK             // skip unless the i-node kept
+        jmp ig9
+        and [DVDEV]         // the key's device bits are the dino's
+        sza                 // skip on the drum
+        jmp i [igdev:1]     // back to ig0, AC its first i-node block
+        dzm dkDev
+        law INODEB
+ig0,    dac igBase
+        lac dkDev
+        dac igDev
+        lac iget
+        and [DVINUM]
+        rcr 9s
+        rcr 9s              // the i-number to IO
+        cla
+        scl 1s              // div wants the dividend shifted left one
+        div [INOPB]
+        hlt                 // never, the divisor not being 0
+        add igBase
+        dac igBlk
+        dio igPtr           // the remainder, the i-node in its block
+        lac igPtr
+        mul [INOSZ]
+        scr 1s
+        dio igPtr           // its first word in the block
+        lac igBlk
+        jda dskget
+        add igPtr
+        dac cpSrc
+        lac igPtr
+        add [dskbuf]
+        dac igPtr
+        lac [inode]
+        dac cpDst
+        law INOSZ
+        jda copy
+        lac ii
+        ior [0400000]
+        dac igK             // loaded, so kept from here
+igX,    jmp .
+ig9,    lac igDev           // kept, its device as its load left it
+        dac dkDev
+        jmp igX
+
+// iput -- write inode back to its block, if it differs there.
+// The comparison is made where the block lies (dskget), and the i-node's
+// words are written there (dskput, dskpw), not through dskbuf.
+// On a 1301 module or a tape the write is held, in the i-nodes' class,
+// which dbflush makes after the data, zeros, indirect blocks and map, so
+// that no i-node on a device names a block before they say so.
+// -DNOHOLD=1 makes the held writes first and writes the i-node at once.
+// AC and IO are clobbered.  Called via jda.
+iput,   0
+        dap ipX
+        lac igDev           // the last iget's device
+        dac dkDev
+        lac igBlk
+        jda dskget
+        sub [dskbuf]
+        add igPtr
+        dac ipD
+        lac [inode]
+        dac ipS
+        law i INOSZ
+        dac ipN
+ip1,    lac i ipS
+        sas i ipD           // skip if the same
+        jmp ip2
+        idx ipS
+        idx ipD
+        isp ipN
+        jmp ip1
+        jmp ipX
+ip2,
+#if NOHOLD
+        jsp i [dbflush:2]
+#endif
+#if CALLCOUNT
+        law CCTIPUT
+        dac ccTag
+#endif
+        lac igBlk
+        jda dskput          // the block where it lies, to be written there
+        sub [dskbuf]
+        add igPtr           // igPtr's place in it
+        dac cpDst
+        lac [inode]
+        dac cpSrc
+        law INOSZ
+        jda copy
+#if !NOHOLD
+        law DWINO
+        dac dwCls
+#endif
+        jsp i [dskpw:016]   // written, or held (k4.ac)
+#if CALLCOUNT
+        dzm ccTag
+#endif
+ipX,    jmp .
+
+// dget -- load the loaded directory's entry di into dnode.
+// An entry past the end makes the directory longer, the entry free, its
+// size in bytes.
+// The block is read where it lies (dskget).
+// Entry: AC = the entry's number.
+// Exit: di = it; dgBlk and dgPtr its block and the place it will have in
+//       dskbuf when dput reads the block there.
+// AC and IO are clobbered.  Called via jda.
+dget,   0
+        dap dgX
+        lac dkDev           // the directory's device, for dput
+        dac dgDev
+        lac dget
+        dac di
+        ral 3s              // its first word in the directory
+        dac dgW
+        jda pget
+        dac dgBlk
+        jda dskget
+        dac cpSrc
+        lac dgW
+        and [077]
+        add cpSrc
+        dac cpSrc
+        lac dgW
+        and [077]
+        add [dskbuf]
+        dac dgPtr
+        lac [dnode]
+        dac cpDst
+        law DIRSZ
+        jda copy
+        lac dgW
+        add [DIRSZ]
+        dac dgW
+        lac iSize
+        sar 1s              // in words
+        sub dgW
+        sma                 // skip if the entry ends past the size
+        jmp dgX
+        lac dgW
+        ral 1s              // in bytes
+        jda dacisize
+        dzm dI
+dgX,    jmp .
+
+// dput -- write dnode back to its block, where the block lies (dskput,
+// dskpw), held on a 1301 module or a tape, in the directories' class, made
+// after the i-nodes.
+// AC and IO are clobbered.  Called via jda.
+dput,   0
+        dap dpX
+        lac dgDev
+        dac dkDev
+#if CALLCOUNT
+        law CCTDPUT
+        dac ccTag
+#endif
+        lac dgBlk
+        jda dskput          // the block where it lies, to be written there
+        sub [dskbuf]
+        add dgPtr           // dgPtr's place in it
+        dac cpDst
+        lac [dnode]
+        dac cpSrc
+        law DIRSZ
+        jda copy
+#if !NOHOLD
+        law DWDIR
+        dac dwCls
+#endif
+        jsp i [dskpw:016]   // written, or held (k4.ac)
+#if CALLCOUNT
+        dzm ccTag
+#endif
+dpX,    jmp .
+
+// pget -- the block holding a word of the loaded file, allocated if there
+// is none.
+// A small file names its seven blocks in iDskps.
+// Past seven it becomes large, iDskps naming indirect blocks of 64 block
+// numbers, the first holding the seven.
+// Past seven indirect blocks, it halts HBIG.
+// An indirect block's write is deferred on a 1301 module, made once, before
+// the i-node's (iput).
+// Entry: AC = the word's offset, 0 or more.
+// Exit: AC = the block number.
+// IO is clobbered.  Called via jda.
+pget,   0
+        dap pgX
+        lac pget
+        sar 6s              // the file's block
+        dac pgN
+        lac iFlags
+        and [ILARGE]
+        sza
+        jmp pg2
+        lac pgN
+        sub [NDSKPS]
+        sma                 // skip if one of the seven
+        jmp pg1
+        lac pgN
+        add [iDskps]
+        dac pgP
+        lac i pgP
+        sza                 // skip if none yet
+        jmp pgX
+        jda alloc
+        dac i pgP
+pgX,    jmp .
+// the eighth block, the seven moving to a new indirect block, which alloc
+// has zeroed in dskbuf
+pg1,    jda alloc
+        dac pgI
+        lac [iDskps]
+        dac cpSrc
+        lac [dskbuf]
+        dac cpDst
+        law NDSKPS
+        jda copy
+        law DWIND
+        dac dwCls
+        lac pgI
+        jda dskwr
+        lac pgI
+        dac iDskps
+        lac [iDskps+1]
+        dac cpDst
+        law NDSKPS-1
+        jda copyz
+        lac iFlags
+        xor [ILARGE]
+        dac iFlags
+pg2,    lac pgN
+        sar 6s              // the indirect block
+        sub [NDSKPS]
+        spa                 // skip if past the seventh
+        jmp pg3
+        law HBIG
+        jmp halt
+pg3,    add [iDskps+NDSKPS]
+        dac pgP
+        lac i pgP
+        sza                 // skip if none yet
+        jmp pg4
+        jda alloc
+        dac i pgP
+pg4,    dac pgI
+        jda dskget          // the indirect block, where it lies
+        dac pgP
+        lac pgN
+        and [077]
+        add pgP
+        dac pgP
+        lac i pgP
+        sza                 // skip if none yet
+        jmp pgX
+        jda alloc           // which leaves its zeros in dskbuf
+        dac pgD
+        lac pgI
+        jda dskrd
+        lac pgN
+        and [077]
+        add [dskbuf]
+        dac pgP
+        lac pgD
+        dac i pgP
+        law DWIND
+        dac dwCls
+        lac pgI
+        jda dskwr
+        lac pgD
+        jmp pgX
+
+// iread, iwrite -- read or write the loaded file, between it and any bank,
+// in words, for the kernel's reads and writes, and the byte layer's
+// (k4.ac).
+// A read moves the count's words or to the end of the file, whichever is
+// fewer, a size of an odd count of bytes ending in a word's high half.
+// A write moves up to MAXSIZE, and makes the file longer, its size in bytes
+// the words' end.
+// As 1970, a count past the end at an offset past the end is taken whole.
+// A write sets the modification time, as V1's writei did (time.ac).
+// Entry: AC = the offset in the file, in words; rwBase = a 16-bit pointer
+//        to the words; rwCount = their count, 0 or more.
+// Exit: AC = the words moved; rwMode 0, so it is 1 only while iwrite runs.
+// IO is clobbered.  Called via jda.
+iwrite, 0
+        dap irX
+        law 1
+        dac rwMode
+        jsp i [tmmod:1]
+        lac iwrite
+        jmp ir0
+iread,  0
+        dap irX
+        dzm rwMode
+        lac iread
+ir0,    dac rwOff
+        lac rwMode
+        sza                 // skip for a read
+        jmp ir1
+        lac iSize
+        add [1]
+        sar 1s              // the words holding the size's bytes
+        jmp ir2
+ir1,    lac [MAXSIZE]
+ir2,    sub rwOff           // the words to the limit
+        spa                 // skip unless past it
+        jmp ir3
+        dac rwN
+        lac rwCount
+        sub rwN
+        sma                 // skip if the count is fewer
+        jmp ir4
+ir3,    lac rwCount
+        dac rwN
+ir4,    lac rwN
+        sza i               // skip if there are words to move
+        jmp irZ
+        dac rwCnt           // the words still to move
+// A block at a time, a read taking the block where it lies (dskget), and a
+// write changing it there (dskput, dskpw), not through dskbuf.
+// It is written at once on the drum, as 1970 wrote each block, and held on
+// a 1301 module or a tape, in the data's class.
+rw1,    lac rwOff
+        jda pget
+        dac rwBlk
+        lac rwMode
+        sza                 // skip for a read
+        jmp rw2
+        lac rwBlk
+        jda dskget          // a file's data, used once, by this return
+rwget,  jmp rw3
+rw2,
+#if CALLCOUNT
+        law CCTWRT
+        dac ccTag
+#endif
+        lac rwBlk
+        jda dskput          // the block where it lies, to be written there
+#if CALLCOUNT
+        dzm ccTag
+#endif
+rw3,    dac rwP
+        lac rwOff
+        and [077]
+        add rwP
+        dac rwP             // the first word to move
+        lac rwOff           // the run, to the block's end or the count's
+        and [077]
+        sub [BLKW]
+        cma
+        dac rwRun
+        lac rwCnt
+        sub rwRun
+        sma                 // skip if the count's end comes first
+        jmp rw4
+        lac rwCnt
+        dac rwRun
+rw4,    lac rwMode
+        sza                 // skip for a read
+        jmp rw5
+        lac rwP
+        dac cpSrc
+        lac rwBase
+        dac cpDst
+        jmp rw6
+rw5,    lac rwBase
+        dac cpSrc
+        lac rwP
+        dac cpDst
+rw6,
+#if CALLCOUNT
+        law CCTRDATA
+        dac ccTag
+        lac rwMode
+        sza i               // skip for a write
+        jmp rw6c
+        law CCTWDATA
+        dac ccTag
+rw6c,
+#endif
+        lac rwRun
+        jda copy
+#if CALLCOUNT
+        dzm ccTag
+#endif
+        lac rwBase
+        add rwRun
+        dac rwBase
+        lac rwOff
+        add rwRun
+        dac rwOff
+        lac rwMode
+        sza i               // skip for a write
+        jmp rw7
+#if !NOHOLD
+        law DWDATA
+        dac dwCls
+#endif
+#if CALLCOUNT
+        law CCTWRT
+        dac ccTag
+#endif
+        jsp i [dskpw:016]   // written, or held (k4.ac)
+#if CALLCOUNT
+        dzm ccTag
+#endif
+rw7,    lac rwCnt
+        sub rwRun
+        dac rwCnt
+        sza                 // skip when all are moved
+        jmp rw1
+        lac rwMode
+        sza i               // skip for a write
+        jmp rwEnd
+        lac iSize
+        sar 1s              // its whole words
+        sub rwOff
+        sma                 // skip if the file is longer now
+        jmp rwEnd
+        lac rwOff
+        ral 1s              // in bytes
+        dac iSize
+rwEnd,  lac rwN
+irZ,    dzm rwMode          // none running, for a block refused later (k4.ac, alfull)
+irX,    jmp .
+
+// finac -- the open file uAc names, loaded, fnode its open file words and
+// inode its i-node.
+// A bad or closed descriptor is error.
+// A pipe's end has no i-node, so the pipe's read or write is made instead,
+// and ends the call, and seek and tell on it are error (k3.ac, pfin).
+// AC and IO are clobbered.  Called via jda.
+finac,  0
+        dap fiX
+        jda fopen
+        jsp i [pfin:017]
+        lac fI
+        jda iget
+fiX,    jmp .
+
+// fopen -- the open file uAc names, its open file words alone in fnode,
+// for close, which needs no i-node.
+// A file still open on a device unmounted since has none to load, and
+// closes, as in V1.
+// A bad or closed descriptor is error.
+// AC and IO are clobbered.  Called via jda.
+fopen,  0
+        dap foX
+        lac uAc
+        jda fget
+        jmp error
+        lac fFlags
+        sma                 // skip if open
+        jmp error
+foX,    jmp .
+
+// dacisize -- the loaded i-node's size set and the i-node written.
+// Entry: AC = the size.
+// Exit: AC = the size.
+// IO is clobbered.  Called via jda.
+dacisize, 0
+        dap dzX
+        lac dacisize
+        dac iSize
+        jda iput
+        lac iSize
+dzX,    jmp .

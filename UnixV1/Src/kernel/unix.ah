@@ -1,0 +1,560 @@
+// Unix kernel definitions, the banks, the process bank's frame, the
+// process table's words, the drum and the file system's sizes, and the
+// halt reasons.
+// Definitions only.
+
+#ifndef UNIX_AH
+#define UNIX_AH
+
+#include "../include/unixsys.ah"
+#include <CLOCK/clockdefs.ah>
+#include <DCS/dcs2defs.ah>
+#include <IBM1301/ibm1301defs.ah>
+#include <MICROTAPE/type550defs.ah>
+
+// The banks.
+// 0 is the kernel, 1 its colder code and the processes' saved words, 2 the
+// devices' buffers and drivers, 3 to 015 the core banks.
+// 016 is the kernel's again, the read, write, seek and tell calls, the
+// byte layer under them and the cache.
+// 017 is the kernel's too, the cold start, and the pipes' code and buffers.
+// A process is a slot, its table entry and saved userdata.
+// Its image is in a core bank or, swapped, in a field of the drum's swap
+// area.
+#define NPROC     021               // 17 slots
+#define NCORE     013               // 11 core banks
+#define CBANK0    3                 // the first core bank
+#define KBANK3    017               // the kernel's fourth bank
+#define KBANK4    016               // and its fifth
+#define BANKBITS  0170000           // the bank in a 16-bit address
+#define BANKW     010000            // a bank's words
+
+// Scheduling, the quantum in 32 ms ticks, and whether the break routine
+// preempts a process that has spent it.
+// A trial build may switch preemption off, -DPREEMPT=0.
+#define QUANT     010               // eight ticks, 256 ms
+#ifndef PREEMPT
+#define PREEMPT   1
+#endif
+
+// The message words of a process table entry.
+// The third word is RMWAIT while the process waits in rmes, the sender's
+// pid with MSGIN once a message has come, and the receiver's pid while the
+// process waits in smes.
+// The fourth is the message.
+#define PMSG      2
+#define PMSGW     3
+#define RMWAIT    0777776
+#define MSGIN     0400000
+
+// The terminals, DCS2 server channels 0 to NTERM-1, all on one port,
+// ASCII, telnet, the kernel echoing, breaking on characters, room again
+// and the connection made or lost.
+// Four by default, at most six.
+#ifndef NTERM
+#define NTERM     4
+#endif
+#if NTERM > 6
+#error "at most six terminals"
+#endif
+#define DCPORT    0d2030
+#define DCMODE    (dcftel+dcfioc+dcfior+dcfie+dcfsrv)  // no dcfecho, tpoll echoes
+#define QLEN      0100              // a terminal's input ring, in bank 2
+#define QMASK     077
+#define CHDEL     0177              // the interrupt keys
+#define CHETX     003
+#define CHFS      034               // the quit key
+#define CHEOT     004               // ctrl-D, end of file
+
+// The line discipline (tty.ac), a terminal's line and its erase and kill
+// characters.
+#define LNMAX     0170              // 120 characters
+#define CHERASE   043               // #
+#define CHKILL    0100              // @
+#define CHESCP    0134              // \, before either, makes it literal
+
+// The device switch, indexed by i-number.
+// An entry is a terminal with its number, read for its input and written
+// for its output, or the paper tape, read from the reader and written to
+// the punch.
+#define DVTABN    041               // i-numbers 0 to 32
+#define DVTERM    07
+#define DVTTY     0100
+#define DVPPT     0200
+#define PPLEAD    0d100             // the punch's leader and trailer, V1's (ppt (IV))
+
+// The paper tape reader's end of tape is no character for this long.
+#define PTRWAIT   0d2000            // ms
+
+// The paper tape punch's longest wait to be free before a character is
+// given to it anyway.
+#define PTPWAIT   0d1000            // ms
+
+// The system call frame at 0100-0107 of every process bank (unixsys.ah).
+#define FRAME     0100              // the caller's AC, stored by cal
+#define FRLEM     0104              // the kernel returns here, window open
+#define FRPC      0106              // the return address, 12 bits
+
+// The process table, six words an entry.
+// The first holds the status in bits 0-2, bit 3 set while the image is out
+// on the drum, and its place in bits 13-17, a core bank or a swap field.
+// The second is the pid, the third and fourth the message words, the fifth
+// the parent's pid, 0 for init, and the sixth the address the process
+// sleeps on, its wait channel, while it sleeps on a device.
+#define PENT      6
+#define PPAR      4
+#define PWCH      5
+#define PSTAT     0700000
+#define PREADY    0100000           // status 1, ready, to go on in the kernel at uSwapret
+#define PNREADY   0200000           // status 2, not ready
+#define PRUSER    0300000           // status 3, ready, to go on in its code (hold.ac)
+#define PWKERN    0400000           // status 4, its call waits for the hold's end (hold.ac)
+#define POUT      0040000           // the image is out, in a swap field
+#define PPLACE    037               // the core bank or the swap field
+#define WTWAIT    0777775           // PMSG while the process sleeps in wait, -2
+#define KILLED    0400000           // uKgen's bit 0, kill's mark, which no key count has (procs.ac)
+
+// exec and wait.
+// An argument block is its count, the count's words of slots, and each long
+// slot's path after them, at most ARGMAX words in all.
+// exec lays the slots down to end at ARGTOP, where 1970's shell left them,
+// the count before them and the paths below it.
+// An exited process's pid waits for its parent's wait in ZLIST, NZOMB
+// records of the parent's pid and its own, 0 when free.
+#define ARGMAX    0200
+#define ARGTOP    07770
+#define PATHW     040               // a long path's words at most, PATHMAX characters and a NUL
+#define NZOMB     040
+
+// userdata, the running process's 64 words in bank 0.
+#define UDLEN     0100
+#define NOFILE    012               // ten open files of three words
+#define FNLEN     3
+
+// sysdata, the system block's words, with the free map's layout words where
+// 1970 kept the free chain's head.
+#define SYSDLEN   017
+
+// The free map, a bit a block, set when free, the lowest block the leftmost
+// bit of the first word, on the two blocks after the i-nodes'.
+// In core it is FMAP, in bank 1.
+#define MAPBITS   022               // 18 blocks a word
+#define FMAPB     (INODEB+NIBLKD)   // 65, its first block
+#define FMAPN     2                 // its blocks
+#define FMAPW     0117              // 79 words, blocks 0 to FSLAST
+
+// The drum's fields.
+// 0 to 21 are the file system, 22 to 27 the swap area, one process image a
+// field, 28 bank 016's image, 29 bank 017's, 30 the kernel's bank 1 and
+// bank 2's code, and 31 its bank 0.
+#define NSWAP     6                 // six swap fields
+#define SWFIELD0  026               // the first, field 22
+#define K1FIELD   0360000           // field 30, bank 1's image, in dia's and dwc's IO
+#define K3FIELD   0350000           // field 29, bank 017's image
+#define K4FIELD   0340000           // field 28, bank 016's image
+
+// The drum's block b is slot b mod 64 of field b / 64, and slot s of a
+// field lies at word 64 x ((s x INTERLEAVE) mod 64), as v0fs lays it down.
+// 29 is the fewest slots apart that the kernel keeps up with on 64-word
+// reads with its breaks running.
+// A trial build may give another, -DINTERLEAVE=0n.
+#ifndef INTERLEAVE
+#define INTERLEAVE 035              // 29; must match v0fs's INTERLEAVE
+#endif
+#define BLKW      0100              // a block's words
+
+// A drum transfer longer than a block, a swap's, holds the kernel while
+// other processes run (hold.ac).
+// A block's transfer spins, since the hold's switches cost more than the
+// interleave leaves.
+// A test build holds every transfer, -DDRUMHOLD=2, or none, -DDRUMHOLD=0.
+#ifndef DRUMHOLD
+#define DRUMHOLD  1
+#endif
+// The restart for a miss in the cache is built for the slow devices.
+// A test build gives the drum's misses it, -DDRUMRESTART=1.
+#ifndef DRUMRESTART
+#define DRUMRESTART 0
+#endif
+#define NPIN      2                 // cache buffers pinned at once, fewer than NDSKBS
+#define FSFIRST   2                 // the first block dskrd and dskwr accept
+#define FSLAST    02577             // 1407, the last file system block, field 21's last
+#define FIELDBITS 0370000           // the field in dia's and dwc's IO
+#define DRTRIES   012               // ten tries a transfer
+#define DRERR     0400000           // dra's error bit
+#define KFIELD    0370000           // field 31, the kernel's image, in dia's and dwc's IO
+
+// The Type 23 drum's IOTs, named here rather than from the library's
+// header, whose dra the Type 340's shares.
+#define dia       iot 61
+#define dwc       iot 62
+#define dcl       iot 63
+#define t23dra    iot 2062
+#define DRMRD     0400000           // in dia's IO, read
+#define DRMWRT    0400000           // in dwc's IO, write
+#define CKSDRM    1                 // in cks's IO, the drum is busy
+
+// The Type 340's IOTs, named here rather than from type340defs.ah, whose
+// dra the drum's header shares.
+#define d3dla     iot 15            // start the list at the 16-bit address in IO
+#define d3drs     iot 115           // resume after a pen hit
+#define d3dcf     iot 215           // clear the 340's flags
+#define d3dra     iot 16            // IO = the address counter, one past the word fetched
+#define d3drc     iot 116           // IO = the pen hit's x in bits 0-8, y in 9-17, each halved
+#define d3dsp     iot 117           // skip on a pen hit
+#define d3dstp    iot 1617          // dss dsv dsh, skip on a stop or an edge violation
+#define D3HALT    02000             // a parameter word, halt, no interrupt
+#define DSWORD    4                 // a process bank's display words, 4 to 7
+#define DSHIT     0400000           // word 4's bit 0, a pen hit is waiting
+
+// The cache, at bank 016's top, sixteen buffers of a block number, its
+// device, its 64 words and its class.
+// Sixteen hold a path lookup's blocks, a directory's and the i-nodes' with
+// the root's.
+// The class is 0 while the buffer is clean, else the kind of held write it
+// waits for, in the order in which they are made (dsk.ac, dbflush), a
+// file's data, a new block's zeros, an indirect block, a map block, an
+// i-node block, a directory block.
+// A caller of dskwr asks for a write to be held by setting dwCls to its
+// class.
+// On a 1301 module or a tape every write but a raw one is held across
+// calls.
+// Every routine reaches a buffer by its 16-bit address, so the bank is
+// named here only.
+#define NDSKBS    020
+#define DSKBW     0103
+#define DBCLS     0102              // the class word in a buffer
+#define DSKBS     (0170000-(NDSKBS*DSKBW))  // B4TOP less the buffers
+#define DSKBSE    (DSKBS+(NDSKBS*DSKBW))
+#define DWDATA    1
+#define DWZERO    2
+#define DWIND     3
+#define DWMAP     4
+#define DWINO     5
+#define DWDIR     6
+
+// The held writes' limits.
+// A call's end makes them once the oldest is DBAGE ticks old, 30 s (dev.ac,
+// svdev).
+// -DNOHOLD=1 builds a control, a file's data, i-nodes and directories
+// written at once, and every held write made at each call's end and before
+// an i-node's.
+// A test build may set DBAGE itself.
+#ifndef NOHOLD
+#define NOHOLD    0
+#endif
+#ifndef DBAGE
+#if NOHOLD
+#define DBAGE     0
+#else
+#define DBAGE     0d938
+#endif
+#endif
+// And at most DBCAP buffers are held.
+// The call that holds one more makes them all at its end, so that a program
+// writing a file on a slow device while it reads others keeps the cache for
+// its reads.
+// -DDBCAP=0 builds without the cap.
+#ifndef DBCAP
+#if NOHOLD
+#define DBCAP     0
+#else
+#define DBCAP     4
+#endif
+#endif
+
+// The devices.
+// 0 is the drum, 1 to 10 the 1301's modules 0 to 9 (/dev/dsk0 to dsk9), 11
+// to 18 the tape drives 1 to 8 (/dev/tap1 to tap8).
+// A file is known by its device and i-number together, one word, a dino,
+// the device in bits 1-5, the i-number in bits 6-17.
+// So a device holds i-numbers to 4,095, and the drum's dino is its
+// i-number.
+#define NDEV      023               // devices 0 to 18
+#define DEVTAP1   013               // the first tape drive's
+#define DVDEV     0370000           // a dino's device
+#define DVINUM    07777             // and its i-number
+#define DSKBLKS   0352300           // a 1301 module's blocks, 120,000
+#define TAPBLKS   04400             // a tape's, 2,304
+
+// A test build's stand-in for the slow devices' drivers, -DDEVSTUB=1.
+// Devices 1 to NSWAP, /dev/dsk0 to dsk5, are the drum's six swap fields,
+// one a device of STUBBLKS blocks, and nothing may swap.
+#ifndef DEVSTUB
+#define DEVSTUB   0
+#endif
+#define STUBBLKS  0100              // a stand-in device's blocks, one field
+
+// The mount table and the terminals' input rings, from bank 2's 0, cleared
+// at the cold start.
+// The mount table is NMOUNT entries of MENT words, one a device mounted,
+// the drum never in it.
+#define NMOUNT    4
+#define MENT      013
+#define MDEV      0                 // the device, 0 while the entry is free
+#define MON       1                 // the dino of the directory mounted on
+#define MDIRTY    2                 // nonzero while its system block must be written
+#define MMAP      3                 // its system block's layout words, the map's first block,
+#define MMAPN     4                 // its blocks,
+#define MIBLK     5                 // the first i-node block,
+#define MNIBLK    6                 // the i-node blocks,
+#define MLAST     7                 // the last block
+#define MUNIQ     010               // the last unique number given an i-node there
+#define MALMW     011               // alloc's search starts at this map word
+#define MMAPW     012               // the map's words, blocks 0 to MLAST
+#define MTAB      020000            // the mount table (dev.ac), 2:0
+#define TQBASE    (MTAB+(NMOUNT*MENT))  // the rings, QLEN words a terminal
+#define B2DATAE   (TQBASE+(NTERM*QLEN))  // the end of bank 2's cleared words
+
+// Bank 2 past its cleared words holds the 1301's NTB track buffers from
+// TBUF, the tape's NGB group buffers after them, then the drivers' code
+// from B2CODE to the bank's end.
+// The boot reads that code in from field 30 with bank 1's code, so B2CODE
+// lies past bank 1's code in the field.
+// The 1301's driver (dsk.ac) has each track buffer a track's words and one
+// more, which the read's count asks for so that a track longer than twelve
+// records shows.
+// Each module is formatted by the host, six-bit, twelve 64-word records a
+// track, and block b is record b mod 12 + 1 of track b / 12.
+#define TBUF      021100
+#define NTB       2
+#define TRKW      01400             // a track's words, twelve records of 64
+#define TBW       (TRKW+1)
+#define DKRECS    014               // records a track
+#define DKNMOD    012               // modules 0 to 9, devices 1 to 10
+#define DKTRIES   012               // ten tries an operation
+// An operation's states (dsk.ac), each odd, each the end it awaits.
+#define DKSEEK    1                 // the seek's end
+#define DKATTN    3                 // the attention
+#define DKORD     5                 // the order's end
+#define DKDATA    7                 // the data's end
+// A try's time to end, in ticks (dsk.ac, rbT).
+// The longest try is a seek to another zone, 180 ms, a DVTN's wait for the
+// index and its track, 67 ms, so about 250 ms.
+// A second leaves four times that.
+// A try that has not ended by then lost its attention or its end, and is
+// an error.
+#define DKTMO     040               // 32 ticks, 1.02 s
+// Test builds.
+// -DDKLOSE=n drops the first n attentions the driver sees.
+// -DDKNOTMO=1 leaves the timeout out, the control.
+#ifndef DKLOSE
+#define DKLOSE    0
+#endif
+#ifndef DKNOTMO
+#define DKNOTMO   0
+#endif
+
+// The Microtape's driver (tape.ac), devices 11 to 18 being drives 1 to 8.
+// A file-system block b is quarter b mod 4 of group b / 4, and group g is
+// tape block MTIL (g mod MTPASS) + g / MTPASS.
+// So a file's groups laid down in order are every MTIL-th tape block (v0fs,
+// its MTPIL), MTIL - 1 block times, about 106 ms, for the kernel to copy a
+// group's four blocks to the caller and ask for the next.
+// Every other block, 53 ms, is too few.
+// A group buffer is its group's tag, its dirty word, then a tape block's
+// words, the leading checksum, the 256 data words, the trailing checksum.
+// An operation of the tape's is dkAsy = MTOP, odd as the 1301's states are.
+#define NGB       2                 // group buffers
+#define MTBW      0402              // a tape block's words, 258
+#define GBW       (MTBW+2)          // a group buffer's words
+#define GB        (TBUF+(NTB*TBW))  // the first group buffer
+#define TGTAG     0                 // a group buffer's tag word, device and group, 0777777 for none
+#define TGDTY     1                 // its dirty word, nonzero while it differs from the tape
+#define TGWDS     2                 // its tape block's words
+#define MTIL      3                 // the groups' interleave, the same as v0fs's MTPIL
+#define MTPASS    0300              // 192 groups a pass of the tape, 576 / MTIL
+#define MTOP      011               // dkAsy while a tape operation runs
+#define MTTRIES   5                 // passes at a block before the operation fails
+#define MTFLAGS   02000             // marks an operation may see before it fails
+#define MTPOLL    010000            // the polled wait for a mark, at least two block times
+#define MTDRV     0120000           // a tape's device less this is its drive in mse's bits 2-5
+#define B2CODE    (GB+(NGB*GBW))
+// The tape's test builds.
+// -DTGBADSUM=1 spoils each read's first try's checksum.
+// -DTGNOWB=1 drops a dirty group in place of writing it back.
+// -DTGSLOW=n spends about 10n us more on each word read.
+#ifndef TGBADSUM
+#define TGBADSUM  0
+#endif
+#ifndef TGNOWB
+#define TGNOWB    0
+#endif
+#ifndef TGSLOW
+#define TGSLOW    0
+#endif
+
+// The exchange buffer.
+// With no swap field free, a process brought in and its victim trade places
+// through it, XCHW words at a time (k1.ac, swapin).
+// It is the 1301's track buffers, emptied of their tracks first (dsk.ac,
+// dkxch), since the exchange is rare and bank 2 has no other room.
+#define XCHW      02000             // a quarter of a bank
+#define XBUF      TBUF
+
+// Bank 1's data, at its top, below it the kernel code that runs there
+// (k1.ac), each slot's saved userdata, the free map, the path buffer,
+// exec's argument block and the exited processes.
+// The cold start clears it all.
+#define B1TOP     020000
+#define ZLIST     (B1TOP-(2*NZOMB))  // the exited processes not yet waited for
+#define EXBUF     (ZLIST-ARGMAX)    // exec's copy of the argument block
+#define PATHMAX   077               // a long path's characters at most, 63
+#define PBUF      (EXBUF-(PATHMAX+1))  // a path's characters, one a word (s5.ac, pathi)
+#define FMAP      (PBUF-(FMAPN*BLKW))
+#define UDSAVE    (FMAP-(NPROC*UDLEN))
+#define B1DATA    UDSAVE            // bank 1's first data word, its code ending below
+
+// Bank 017, its code from 0 (k3.ac), its image the drum's field 29.
+// At its top are the pipes, eight, each PIPEH words of counts and places,
+// then its ring of PIPEW words, which holds bytes, two a word, the high
+// half first.
+// A pipe is free while both its counts are 0.
+// The bank's code ends below B3DATA.
+#define B3TOP     0200000
+#define NPIPE     010
+#define PIPEW     0600              // a pipe's ring, 384 words, 768 characters
+#define PIPEB     (2*PIPEW)         // and its bytes
+#define PIPEH     010               // its counts and places
+#define PRD       0                 // the read ends open, in every process
+#define PWR       1                 // the write ends open
+#define PNW       2                 // the bytes in the ring
+#define PRP       3                 // the next byte read, 0 to PIPEB-1
+#define PWP       4                 // the next byte written
+#define PSL       5                 // the sleep word of the processes waiting on it
+#define B3DATA    (B3TOP-(NPIPE*(PIPEW+PIPEH)))
+
+// Bank 016, its code from 0 (k4.ac), its image the drum's field 28, its
+// words below B4TOP, the cache's buffers at its top, from DSKBS, cleared by
+// the cold start.
+// Its word 0 is K4MARK, which the cold start (k3.ac) finds there, or halts
+// HNOBANK, so a drum booted without field 28 does not run.
+#define B4TOP     0170000
+#define K4MARK    0416016
+
+// The i-node and the directory entry.
+// The i-node is 1970's twelve words, then the modification time and the
+// creation time, two words each, as V1's, four a block.
+// status gives a program 1970's twelve, ftime the times.
+#define INODEB    2                 // the first i-node block
+#define INOPB     4                 // i-nodes a block
+#define INOSZ     020               // an i-node's words
+#define ISTATW    014               // the words status copies, 1970's
+#define NIBLKD    077               // the drum's i-node blocks, 63
+#define NINODE    0372              // 250 i-numbers, 0 to 249
+#define FIRSTINUM 041               // icreat's first, 33, those below fixed
+#define NDSKPS    7                 // block numbers in an i-node
+#define MAXSIZE   070000            // a file's largest size, 28,672 words,
+#define MAXBYTES  (2*MAXSIZE)       // 57,344 bytes, as the i-node's size counts bytes
+#define DIRSZ     010               // a directory entry's words
+#define NAMEW     4                 // a name's words
+#define IUSED     0400000           // i-node flags
+#define ILARGE    0200000
+#define ISUID     0200              // set-uid, V1's 040
+#define IEXEC     0100              // executable, V1's 020
+#define ISPEC     040
+#define IDIR      020
+#define IMODE     017               // the four permission bits
+#define V1EXEC    020               // chmod's and creat's x and u, as V1's
+#define V1SUID    040
+#define FUSED     0400000           // an open file's flags
+#define FWRITE    1                 // and the access modes
+#define FREAD     2
+#define FPIPE     4                 // a pipe's end, its i-number word the pipe's
+                                    // first word, in bank 017 (k3.ac)
+
+// The open-file table (users.ac), each file open in any process, its dino
+// and the count of descriptors open on it, for unlink as V1's.
+// OFGONE in the count word marks a file unlinked while open, freed at its
+// last close.
+#ifndef NOPEN
+#define NOPEN     060               // 48 entries of two words, a test build may give fewer
+#endif
+#define OFGONE    0400000
+
+// The fixed i-numbers.
+#define ISYS      3                 // /etc, 1970's system, init's place
+#define IDD       4
+
+// The clock, the BBN clock's counter and its 32 ms break, and the
+// Chrono-Log's time of day.
+#define CLKON     (clsena+clsims)   // cls, the clock counting, the 32 ms break on
+#define CLKWRAP   0d60000           // the counter runs 0 to 59999 ms
+#define MS3       0d50              // the milliseconds of three sixtieths
+#define TICKMS    0d32              // a tick, the quantum's unit
+#define cltod     iot 70            // the Chrono-Log
+
+// The typewriter's stop code, which ends a text message, and its lower case.
+#define TSTOP     013
+#define TLOWER    072
+
+// The reasons for a halt, left in hltwhy once its message is typed.
+#define HEXIT     1                 // the last process exited
+#define HBADBK    2                 // a system call from a bank not the running process's
+                                    // 3 unused
+#define HDISK     4                 // out of disk
+#define HDRUM     5                 // ten drum errors
+#define HBLOCK    6                 // a block number outside the file system
+#define HBIG      7                 // a file too big
+#define HNOINIT   010               // no init in the system directory
+#define HDCS      011               // DCS2 would not open the terminals' channels
+#define HNOSWAP   012               // no bank for a process to be brought in to
+#define HNOBANK   013               // bank 016's image not in, no K4MARK at its 0
+#define HFCALL    014               // K0 calls nested past FCDEPTH (s4.ac, fcall)
+#define HIKEEP    015               // the kept i-node unlike its block (-DIKCHECK=1, k4.ac, ikchk)
+
+// A measuring build, -DCALLCOUNT=1.
+// Every system call is counted by its number, read's and write's counts by
+// size, and dskio's transfers by kind (k4.ac, ccount).
+// copy's words are counted by the class ccTag names, which the callers set
+// around their copies (copy.ac; k4.ac, cccopy).
+#ifndef CALLCOUNT
+#define CALLCOUNT 0
+#endif
+#define CCNCALL   0100              // call numbers 0 to 077 counted
+#define CCTOTHER  0                 // copy's classes, any copy not named below
+#define CCTWRT    1                 // iwrite's block to dskbuf and back (dskrd, dskwr)
+#define CCTWDATA  2                 // iwrite's data, the caller's words in
+#define CCTRDATA  3                 // iread's data, the caller's words out
+#define CCTIPUT   4                 // iput's i-node, dskrd to dskwr
+#define CCTDPUT   5                 // dput's entry, dskrd to dskwr
+#define CCTFORK   6                 // fork's bank
+#define CCTSWAP   7                 // swap's userdata, out and in
+#define NCCT      010               // the classes
+
+// K0 calls nested at most (s4.ac, fcall).
+// Two at most are made, an i-node's write reaching a device's allocation,
+// so this leaves room.
+// -DFCDEPTH=1 and =2 build the controls, the halt HFCALL at the first call
+// nested one past the depth, and not before.
+#ifndef FCDEPTH
+#define FCDEPTH   010
+#endif
+
+// The kept i-node's test builds.
+// -DIKCHECK=1 compares the kept i-node with its block at each call's exit
+// when the cache holds it, a difference the halt HIKEEP.
+// -DIKNODROP=n builds the controls, each leaving one drop out, 1 at error,
+// 2 at swap, 3 at umount, 4 at wblk, 5 at a special file's write.
+#ifndef IKCHECK
+#define IKCHECK   0
+#endif
+#ifndef IKNODROP
+#define IKNODROP  0
+#endif
+
+// A full mounted device.
+// -DNOFULLFIX=1 builds the control, a refused block plain error, and mkdir
+// setting no trap.
+#ifndef NOFULLFIX
+#define NOFULLFIX 0
+#endif
+
+// kill's mark.
+// -DKILLCTL=1 builds the control, kchk ignoring KILLED, so kill marks a
+// process and it goes on.
+#ifndef KILLCTL
+#define KILLCTL   0
+#endif
+
+#endif

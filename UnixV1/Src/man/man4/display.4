@@ -1,0 +1,81 @@
+.pa 1
+.he '12/6/26''DISPLAY (IV)'
+.ti 0
+NAME		display  --  Type 340 display
+.sp
+.ti 0
+SYNOPSIS	--
+.sp
+.ti 0
+DESCRIPTION	display
+is 1970's name for the screen of the GRAPHIC-2 display's
+own terminal.
+That terminal is now terminal 1, a DCS2 line,
+and display is another file for it:
+like tty1, it is read for the terminal's input
+and written for its output,
+and behaves as tty1 in every way (tty0 (IV)).
+It belongs to the super-user, and others may only read it.
+.sp
+The display itself is a Type 340, and is not reached
+through any file.
+A process takes it with capt, giving in AC the address
+of a 340 display list in its own bank,
+and gives it back with rele.
+One process holds the display at a time:
+a capt takes it from any process that held it,
+and the holder's exit, or the core image a quit or save makes,
+releases it, as does an exec.
+The system draws nothing on the display;
+a program that wants text draws it in its own list,
+in the 340's character mode.
+.sp
+The list is started at once.
+It should end with a stop (a halt);
+at each stop the list waits, and at the next tick of the clock,
+each 32 milliseconds, the system starts it again
+at its first word.
+So a list is shown at most 31 times a second.
+.sp
+While a process holds the display,
+words 4 to 7 of its bank are the display's words.
+Word 4 holds, in bits 12 to 17,
+sense switches 1 to 6 (switch 1 040, switch 6 01),
+renewed at each tick.
+A light pen hit on a word that its parameter word
+made pen-sensitive sets bit 0 of word 4
+and puts in word 5 the address of the word hit,
+in 6 and 7 the hit's x and y on the screen;
+then the list goes on, the pen off until its next
+parameter word.
+The program clears bit 0 when it has taken the hit;
+a later hit before then overwrites words 5 to 7.
+sysloc's index 13, 1970's push buttons' flags,
+gives the address 4.
+.sp
+The programs that use the display are st, psych, dttt, p
+and bas's draw.
+.sp
+.ti 0
+FILES		/dev/tty1
+.sp
+.ti 0
+SEE ALSO	capt, rele, sysloc (II), tty0 (IV), keyboard (IV),
+st (VI), psych (VI), ttt (VI), p (VI), bas (I)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		The 340's jump, save and deposit take 13-bit
+addresses, which reach only the system's banks 0 and 1,
+so a list may not use them; nothing checks.
+.sp
+An edge violation is taken as a stop:
+the rest of the list is not drawn in that frame.
+.sp
+display is not V1's: V1 had no display.
+The file is kept, under 1970's name, beside tty0 to tty3.
+.sp
+.ti 0
+OWNER		ken, dmr

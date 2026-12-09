@@ -1,0 +1,157 @@
+more
+// more -- copy its standard input to its standard output a screenful at a
+// time, as in "man ls | more".
+// V1 had no more, so this is a departure.
+// When the output is a terminal's special file, found as tty finds it
+// (ttyn.ac, on descriptor 1), that terminal is opened by name for reading,
+// since the standard input is the pipe.
+// After each MORELN lines, and only when more input follows, "--More--" is
+// typed and a line read from the terminal.
+// An empty line, Return alone, goes on, and a line with "q" in it ends more.
+// The end of the terminal's input ends it too.
+// With the output not a terminal, or the terminal not opened, the input is
+// copied whole.
+// A line counts as one however long, since roff's are at most 65 columns.
+// The input is read IBN bytes a read, not one as bio.ac's getc reads.
+// The arguments are not looked at.
+// A byte-unit program (FRUNIT, unixsys.ah), in /usr/bin.
+//
+// 06-Dec-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+#define MORELN  027             // the lines of a screenful, 23, the prompt the 24th
+#define IBN     0200            // the input's bytes a read, 128
+        octal
+        bank 2
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The terminal the output goes to, opened for reading.
+// kfd stays negative when there is none.
+go,     law 1
+        jda ttyn
+        sad ['x']               // skip unless not a terminal's
+        jmp m1
+        ral 9s
+        dac ttxt+4              // N, then the NUL
+        cal SYSOPEN
+        tslot
+        0
+        spa                     // skip unless refused
+        jmp m1
+        dac kfd
+
+// A character copied, with a screenful's prompt before it when the output
+// stops.
+m1,     jda getb
+        jmp fin
+        dac ch
+        lac kfd
+        spa                     // skip if the output stops
+        jmp m3
+        lac nl
+        sas [MORELN]            // skip at a screenful's end
+        jmp m3
+        dzm nl
+        law mmore
+        jda puts
+        jda flush
+// The answer's line read to the end, "q" anywhere in it marked.
+        dzm kq
+m2,     lac kfd
+        cal SYSREAD
+        kw
+        1
+        sma sza i               // skip if a character came
+        jmp quit
+        lac kw
+        rar 9s
+        and [0777]
+        sad [012]               // skip unless the line's end
+        jmp m2e
+        sas ['q']               // skip if "q"
+        jmp m2
+        law 1
+        dac kq
+        jmp m2
+m2e,    lac kq
+        sza                     // skip unless "q"
+        jmp quit
+m3,     lac ch
+        jda putc
+        lac ch
+        sas [012]               // skip at a line's end
+        jmp m1
+        idx nl
+        jmp m1
+
+fin,    jda flush
+quit,   cal SYSEXIT
+
+// getb -- the next character of the standard input, read IBN bytes a read,
+// two a word, the high half first.
+// Exit: a skip with AC = the character, no skip at the end or an error.
+// IO is clobbered.  Called via jda.
+getb,   0
+        dap gbX
+        lac ibc
+        sza                     // skip when none is left
+        jmp gb2
+        cla
+        cal SYSREAD
+        ibuf
+        IBN
+        sma sza i               // skip if bytes came
+        jmp gbX
+        dac ibc
+        law ibuf
+        dac ibp
+        dzm ibh
+gb2,    lac ibh
+        sza                     // skip for a word's high half
+        jmp gb3
+        lac i ibp
+        rar 9s
+        and [0777]
+        dac gbc
+        law 1
+        dac ibh
+        jmp gb4
+gb3,    lac i ibp
+        and [0777]
+        dac gbc
+        dzm ibh
+        idx ibp
+gb4,    lac ibc
+        sub [1]
+        dac ibc
+        idx gbX
+        lac gbc
+gbX,    jmp .
+
+#include "ttyn.ac"
+#include "bio.ac"
+
+ch,     0                       // the character being copied
+nl,     0                       // the lines since the last prompt
+kfd,    0777777                 // the terminal, read for the answers, negative when none
+kq,     0                       // 1 when the answer holds "q"
+kw,     0                       // an answer's character, in the word's high half
+ibc,    0                       // the input's bytes left in ibuf
+ibp,    0                       // the word of ibuf holding the next
+ibh,    0                       // 1 when the next is its low half
+gbc,    0
+tslot,  0400000+ttxt            // the terminal's long slot, as open takes a path
+ttxt,   0057144; 0145166; 0057164; 0164171; 0   // "/dev/tty", N and NUL
+mmore,  ascii "--More--"
+        0                       // the NUL, whatever ascii ends an even string with
+        constants
+ibuf,
+        .+0100/                 // IBN bytes, two a word
+moreE,
+assert IBN == 0200, "ibuf holds IBN bytes"
+assert moreE <= 07570, "below the argument block"
+start 020000

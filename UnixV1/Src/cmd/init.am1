@@ -1,0 +1,190 @@
+init
+// init -- V1's /etc/init, init (VII), the first process, which the cold
+// start reads from directory 3, /etc.
+// It makes /tmp/utmp empty, then forks a child for each of the NTTY
+// terminals.
+// Each child gives the terminal's special file, /dev/tty0 to /dev/tty5, to
+// the super-user with V1's mode 015, opens it for its standard input and
+// output (the first terminal it opens becoming its control terminal) and
+// runs /etc/getty, which reads the login name and runs /bin/login.
+// When a child ends, its terminal's slot in /tmp/utmp, 16 bytes at 16 times
+// the terminal's number, is cleared and a new child made.
+// A process ended whose pid is no terminal's, an orphan given to init, is
+// passed over.
+// init ignores DEL and FS, and its children keep that until getty's exec.
+// Before its first fork it mounts IBM 1301 module 0, /dev/dsk0, on /usr, as
+// V1's init mounted the RK disk there, and does not test the result, as
+// V1's init does not.
+// With no module, /usr stays the drum's empty directory.
+// Left out from V1's are the console's single-user shell by the switches,
+// the tapes' modes and /tmp/wtmp.
+// A byte-unit program (FRUNIT, unixsys.ah).
+//
+// 27-Nov-2026, Claude: written, replacing 1970's translated init.
+// 02-Dec-2026, Claude: /usr mounted.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+// The terminals init logs users in on, the kernel's NTERM (unix.ah), at
+// most six.
+#ifndef NTTY
+#define NTTY 4
+#endif
+
+// NOUSRMOUNT 1 leaves /usr unmounted, for testing.
+#ifndef NOUSRMOUNT
+#define NOUSRMOUNT 0
+#endif
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+go,     cal SYSINTR
+        0
+        cal SYSQUIT
+        0
+// /tmp/utmp made empty, V1's mode 016.
+        law 016
+        cal SYSCREAT
+        utmpn
+        sma                     // skip if refused
+        cal SYSCLOSE
+#if NOUSRMOUNT == 0
+// /usr on module 0.
+// A refusal leaves the drum's /usr.
+        cal SYSMOUNT
+        dnm
+        unm
+#endif
+
+// A child for each terminal.
+        dzm k
+i1,     lac k
+        jda dfork
+        lac k
+        add [pids]
+        dac p
+        lac dfork               // the child's pid, dfork's word
+        dac i p
+        idx k
+        sas [NTTY]              // skip once each has its child
+        jmp i1
+
+// A child ended, its terminal's slot cleared and a new child made.
+pw,     cal SYSWAIT
+        spa                     // skip unless none is left, which cannot be
+        jmp pw
+        dac pid
+        dzm k
+pw1,    lac k
+        add [pids]
+        dac p
+        lac i p
+        sad pid                 // skip unless this terminal's
+        jmp pw2
+        idx k
+        sas [NTTY]
+        jmp pw1
+        jmp pw                  // an orphan's
+pw2,    lac k
+        jda uclr
+        lac k
+        jda dfork
+        lac dfork
+        dac i p
+        jmp pw
+
+// dfork -- make a terminal's child, its pid left in dfork.
+// A fork refused is tried again, as V1's.
+// Entry: AC = the terminal, 0 to NTTY-1.
+// Exit: dfork = the child's pid.
+// AC and IO are clobbered.  Called via jda.
+// The child does not return.
+dfork,  0
+        dap dfX
+        lac dfork
+        add ['0']
+        ral 9s
+        dac tpath+4             // "/dev/ttyN"'s fifth word, "N" and the NUL
+df1,    cal SYSFORK
+        jmp df2
+        jmp child
+df2,    spa                     // skip unless refused
+        jmp df1
+        dac dfork
+dfX,    jmp .
+
+// The child makes the terminal's file the super-user's, mode 015, opens it
+// for 0 and 1, then runs /etc/getty.
+// A file that cannot be opened ends the child, and init makes another.
+child,  cla
+        cal SYSCHOWN
+        tnm
+        law 015
+        cal SYSCHMOD
+        tnm
+        cal SYSOPEN
+        tnm
+        0
+        spa                     // skip unless refused
+        jmp cx
+        cal SYSOPEN
+        tnm
+        1
+        cal SYSEXEC
+        gnm
+        gblk
+cx,     cal SYSEXIT
+
+// uclr -- clear a terminal's slot in /tmp/utmp, 16 bytes of zeros at 16
+// times its number.
+// Entry: AC = the terminal.
+// AC and IO are clobbered.  Called via jda.
+uclr,   0
+        dap ucX
+        cal SYSOPEN
+        utmpn
+        1
+        spa                     // skip unless refused
+        jmp ucX
+        dac ufd
+        lac uclr
+        ral 4s
+        dac uoff
+        lac ufd
+        cal SYSSEEK
+uoff,   0
+        0
+        lac ufd
+        cal SYSWRITE
+        zero
+        020
+        lac ufd
+        cal SYSCLOSE
+ucX,    jmp .
+
+k,      0                       // a terminal
+p,      0
+pid,    0
+ufd,    0
+pids,   0; 0; 0; 0; 0; 0        // each terminal's child, by pid
+zero,   0; 0; 0; 0; 0; 0; 0; 0  // an empty utmp slot
+utmpn,  0400000+utmpt           // the paths' long forms
+tnm,    0400000+tpath
+gnm,    0400000+gpath
+dnm,    0400000+dpath
+unm,    0400000+upath
+utmpt,  ascii "/tmp/utmp"
+tpath,  ascii "/dev/tty0"       // its fifth word's high half set to the terminal
+gpath,  ascii "/etc/getty"
+dpath,  ascii "/dev/dsk0"
+upath,  ascii "/usr"
+gblk,   4; 0147145; 0164164; 0171040; 0040040   // the block of one slot, "getty"
+        constants
+initE,
+assert initE <= 07570, "below the argument block"
+start 020000

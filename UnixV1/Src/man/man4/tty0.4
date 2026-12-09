@@ -1,0 +1,146 @@
+.pa 1
+.he '11/3/71''/DEV/TTY0 ... TTY5 (IV)'
+.tr |
+.ti 0
+NAME		tty0 ... tty5 -- communications interfaces
+.sp
+.ti 0
+SYNOPSIS	--
+.sp
+.ti 0
+DESCRIPTION	These files
+refer to
+the DCS2 lines, each reached by telnet.
+At the moment there are four of them, tty0 to tty3;
+the system may be built with five or six.
+
+Opening one of these files does not wait for a connection;
+a read waits until a line has been typed.
+(In practice, however, user's programs seldom open these
+files; they are opened by init and become a user's standard
+input and output file.)
+The very first typewriter file open in a process becomes
+the control typewriter
+for that process.  The control typewriter plays a special
+role in the handling quit or interrupt signals, as discussed
+below.
+The control typewriter is inherited by a child process during a fork.
+
+A terminal associated with one of these files ordinarily
+operates in full-duplex mode.  Characters may be typed at any time,
+even while output is occurring, and are only lost when the
+system's character input buffers become completely
+choked, which is rare.
+
+When first opened, the interface expects the terminal to use
+ASCII characters and to have the new-line function.
+Some of this can be changed
+by a special system call:
+upper case letters can be mapped into lower case letters;
+echoing can be turned off so the terminal operates in half duplex.
+See the system call stty.
+
+Normally, a typewriter operates in units of lines.
+This means that a program attempting
+to read will be suspended until an entire line has been
+typed.  Also, no matter how many characters are requested
+in the read call, at most one line will be returned.
+It is not however necessary to read a whole line at
+once; any number of characters may be
+requested in a read, even one, without losing information.
+
+The EOT character may be used to generate an end of file
+from a typewriter.
+When an EOT is received, all the characters
+waiting to be read are immediately passed to
+the program, without waiting for a new-line.
+Thus if there are no characters waiting, which
+is to say the EOT occurred at the beginning of a line,
+zero characters will be passed back, and this is
+the standard end-of-file signal.
+
+When the connection is closed (usually
+because the user has hung up his terminal) any read
+returns with an end-of-file indication.
+Thus programs which read a typewriter and are sensitive to
+end-of-file on their inputs
+(which all programs would be)
+will terminate appropriately when
+hung up on.
+
+Three characters have a special meaning when typed.
+The ASCII DEL character (sometimes called "rubout")
+is the interrupt signal, and so is ctrl-C (ETX).
+When this character is received from a given typewriter,
+a search is made for all processes which have this typewriter
+as their control typewriter,
+and which have not informed the system that they wish
+to ignore interrupts.
+Each of these processes receives the signal:
+it is either forced to exit
+or a trap is simulated to an agreed-upon location
+in the process.
+See sys intr for more information.
+
+The ASCII character FS is the quit signal.
+Its treatment is identical to the interrupt signal
+except that unless the receiving process has
+made other arrangements it will not only be terminated
+but a core image file will be written.
+(See sys quit for more information.)
+
+During input, erase and kill processing is normally
+done.
+The character "#" erases the
+last character typed, except that it will not erase
+beyond the beginning of a line or an EOT.
+The character "@" kills the entire
+line up to the point where it was typed, but not beyond an EOT.  Both these
+characters operate on a keystroke basis independently
+of any backspacing or tabbing that may have been done.
+Either "@" or "#" may be entered literally by preceding
+it by "\\";
+the erase or kill character remains, but the
+"\\" disappears.
+
+It is also possible (again by sys stty) to put
+the typewriter into raw mode.
+In this mode, the program
+reading is awakened on each character,
+and when a program reads, it waits only until at least
+one character has been typed.
+In raw mode, no erase or kill processing is done;
+and the EOT, quit and interrupt characters
+are not treated specially.
+
+Output is prosaic compared to input.
+It should be noted, however, that when one or more
+characters are written, they are actually transmitted
+to the terminal as soon as previously-written characters
+have finished typing.
+When a program produces characters too rapidly to be typed,
+as is very common,
+it may be suspended for a time.
+
+.sp
+.in 16
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	tty
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		The typewriter is the operator's console, not a user's
+terminal; there is no /dev/tty.
+An interrupt or quit cannot empty the output
+already given to the DCS2 lines.
+Characters typed past the 64 waiting to be read are lost.
+V1 gave an interrupt or quit to one of the processes,
+at random, where every one of them receives it here.
+.sp
+.ti 0
+OWNER		ken, dmr

@@ -1,0 +1,49 @@
+.pa 1
+.he '12/6/26''SYS CHMOD (II)'
+.ti 0
+NAME		chmod  --  change mode of file
+.sp
+.ti 0
+SYNOPSIS	(mode in AC)
+.br
+sys	chmode; name	" chmod = 18
+.sp
+.ti 0
+DESCRIPTION	The file whose name
+is name, a path name, short or long, as in open,
+has its mode changed to mode.
+Modes are constructed by oring together some
+combination of the following:
+.sp
+.in +3
+ 01 write, non-owner
+ 02 read, non-owner
+ 04 write, owner
+ 10 read, owner
+ 20 executable
+ 40 set user ID on execution
+.in -3
+.sp
+On a directory 20 and 40 are cleared.
+status and fstat give the mode as the i-node holds it,
+20 as 0100 and 40 as 0200,
+since 20 and 40 there mark a directory and a special file.
+.sp
+Only the owner of a file (or the super-user) may change the mode.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	chmod (I), status
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776)
+if name cannot be found or if current user
+is neither the owner of the file nor the super-user.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

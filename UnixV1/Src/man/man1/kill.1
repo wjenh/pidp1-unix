@@ -1,0 +1,49 @@
+.pa 1
+.he '12/7/26''KILL (I)'
+.ti 0
+NAME		kill  --  terminate processes
+.sp
+.ti 0
+SYNOPSIS	kill pid ...
+.sp
+.ti 0
+DESCRIPTION	kill
+ends each process whose process ID is given,
+in decimal as ps types it.
+The process ends as the interrupt's default ends it,
+with no core image, and it cannot catch or ignore the end.
+A process waiting for a terminal, a pipe or a child is woken
+to end; one swapped out ends when it next runs.
+A child it forks before it ends is ended too.
+.sp
+A user may end the processes that have the user's own user ID;
+the super-user may end any.
+No one may end process 1, init.
+.sp
+kill is the way to stop a command run with "&",
+which ignores the interrupt and quit keys;
+ps gives its process ID.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	ps, sh, kill (II), intr (II)
+.sp
+.ti 0
+DIAGNOSTICS	Each
+argument kill cannot end (no such process, init,
+another user's process, or not a number)
+is typed back followed by "?"; the others are ended.
+With no argument, "?".
+.sp
+.ti 0
+BUGS		V1
+had no kill: it is this system's.
+A process ended by kill does not clean up:
+an ed, roff or bas so ended leaves its temporary file in /tmp,
+and roff leaves its terminal closed to write
+until the next login.
+.sp
+.ti 0
+OWNER		--

@@ -1,0 +1,47 @@
+.pa 1
+.he '12/7/26''SYS KILL (II)'
+.ti 0
+NAME		kill  --  terminate a process
+.sp
+.ti 0
+SYNOPSIS	(process ID in AC)
+.br
+sys	47		" kill = 47
+.sp
+.ti 0
+DESCRIPTION	The
+process whose ID is in AC is made to end
+as the interrupt's default ends a process:
+no core image, whatever its intr or quit says.
+It ends at its next look at the interrupt keys:
+at once if it is asleep reading a terminal, on a pipe,
+in wait or in rmes, from which it is woken;
+otherwise at the end of its current system call
+or at its next clock interrupt;
+a process swapped out ends when it next runs.
+A child it forks before then is ended too.
+.sp
+The caller may end a process whose real user ID is its own;
+the super-user (effective user ID 0) may end any.
+Process 1, init, is never ended.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	kill (I), pstat, intr, fork
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776)
+if there is no such process,
+if it is init, or if it is another user's.
+.sp
+.ti 0
+BUGS		V1
+had no kill call: it is this system's,
+taking the process ID in AC as V6's did.
+A process waiting in smes is not woken;
+it ends when its message is taken.
+.sp
+.ti 0
+OWNER		--

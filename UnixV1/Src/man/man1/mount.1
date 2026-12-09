@@ -1,0 +1,40 @@
+.pa 1
+.he '11/3/71''MOUNT (I)'
+.ti 0
+NAME		mount  --  mount file system
+.sp
+.ti 0
+SYNOPSIS	mount special dir
+.sp
+.ti 0
+DESCRIPTION	mount
+announces to the system that a removable file system
+has been mounted on the device
+corresponding to special
+file special.
+Directory dir (which must exist already)
+becomes the name of the root of the newly mounted
+file system.
+Only the super-user may issue this command.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	umount
+.sp
+.ti 0
+DIAGNOSTICS	"?",
+if the special file is already mounted, cannot be read,
+or holds no file system, if dir does not exist,
+is not a directory or is mounted on already,
+if four file systems are mounted already,
+or if the user is not the super-user.
+.sp
+.ti 0
+BUGS		At the mounted root, ".." names the parent of dir,
+where V1's named the root itself.
+"?" is also typed for a wrong number of arguments.
+.sp
+.ti 0
+OWNER		ken, dmr

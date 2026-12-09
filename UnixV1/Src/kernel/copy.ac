@@ -1,0 +1,77 @@
+// The kernel's copy, included by s4.ac in bank 0.
+// Needs cpSrc, cpDst and cpCnt, which s8.ac defines.
+
+// copy -- copy words from any bank to any bank.
+// The loop is unrolled by eight words, 10.4 cycles a word.
+// The first turn is a partial one, entered at its (count mod 8)th word
+// from the end.
+// A count under eight is that turn alone.
+// A count of eight, whose count - 8 may be -0, is right either way, as
+// one whole turn.
+// Entry: AC = the count, 1 to 4096; cpSrc and cpDst = 16-bit addresses.
+// Exit: cpSrc and cpDst one past the last word.
+// AC and IO are clobbered.  Called via jda.
+copy,   0
+        dap cyX
+#if CALLCOUNT
+        jsp i [cccopy:016]  // counted in ccTag's class (k4.ac)
+#endif
+        law i 1
+        dac cpCnt           // one turn, unless the count is eight or more
+        lac copy
+        sub [010]
+        sma                 // skip if under eight words
+        jmp cy1
+        cma                 // 8 - count, the words the one turn skips
+        jmp cy2
+cy1,    lac copy
+        add [7]
+        sar 3s              // the turns, the first a part one
+        cma
+        dac cpCnt           // a negated positive, never -0
+        lac copy
+        and [7]
+        sza i               // skip unless a multiple of eight
+        jmp cyL
+        cma
+        add [010]           // 8 - (count mod 8), the words the first turn skips
+cy2,    ral 2s              // four instructions a word
+        add [cyL]
+        dap cyJ
+cyJ,    jmp .
+cyL,    lac i cpSrc
+        dac i cpDst
+        idx cpSrc
+        idx cpDst
+        lac i cpSrc
+        dac i cpDst
+        idx cpSrc
+        idx cpDst
+        lac i cpSrc
+        dac i cpDst
+        idx cpSrc
+        idx cpDst
+        lac i cpSrc
+        dac i cpDst
+        idx cpSrc
+        idx cpDst
+        lac i cpSrc
+        dac i cpDst
+        idx cpSrc
+        idx cpDst
+        lac i cpSrc
+        dac i cpDst
+        idx cpSrc
+        idx cpDst
+        lac i cpSrc
+        dac i cpDst
+        idx cpSrc
+        idx cpDst
+        lac i cpSrc
+        dac i cpDst
+        idx cpSrc
+        idx cpDst
+cyE,    isp cpCnt
+        jmp cyL
+cyX,    jmp .
+assert cyE-cyL == 040, "copy's turn is eight words of four instructions"

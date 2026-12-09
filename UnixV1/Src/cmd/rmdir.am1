@@ -1,0 +1,144 @@
+rmdir
+// rmdir dir ... -- remove each argument, an empty directory, by sys rmdir,
+// as V1's rmdir (I).
+// The messages are the manual's.
+// A directory that holds an entry other than "." and ".." is typed
+// "dir -- directory not empty".
+// One not found, not a directory, or not removable (".", "..", the root, or
+// in a directory the caller may not write) is typed "dir?", where V1's
+// binary typed "dir ?".
+// The rest are still removed.
+// The name is typed as given, a long path whole.
+// A byte-unit program (FRUNIT, unixsys.ah).
+//
+// 24-Nov-2026, Claude: written.
+// 28-Nov-2026, Claude: the manual's "dir?"; bytes, bio.ac's output.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define NAMEC   0101            // an argument's characters, a word each, and the NUL
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four words each after the count word 07777 names, the
+// command's name first.
+// The count is four times theirs.
+go,
+        lac 07777
+        dac ap
+        lac i ap
+        dac an
+        lac ap
+        add [1]
+        dac ap              // the command's name
+nx,     lac an
+        sad [4]             // skip if an argument is left
+        cal SYSEXIT
+        sub [4]
+        dac an
+        lac ap
+        add [4]
+        dac ap
+        dac rs1
+        dac ro1
+        dac rm1
+
+// A directory, by its status from the current directory.
+        law sbuf
+        cal SYSSTATUS
+        dot
+rs1,    0
+        spa                 // skip unless not found
+        jmp bad
+        lac sbuf
+        and [IFDIR]
+        sza i               // skip if a directory
+        jmp bad
+
+// Empty, no entry in use but its . and its ..
+        cal SYSOPEN
+ro1,    0
+        0
+        spa                 // skip unless it cannot be read
+        jmp bad
+        dac fd
+rr,     lac fd
+        cal SYSREAD
+        ent
+        020                 // an entry, 16 bytes
+        sza i               // skip unless the end
+        jmp rm
+        lac ent
+        sza i               // skip if the entry is in use
+        jmp rr
+        lac ent+2
+        sas [0040040]       // skip if spaces
+        jmp full
+        lac ent+3
+        sas [0040040]
+        jmp full
+        lac ent+4
+        sas [0040040]
+        jmp full
+        lac ent+1
+        sad [0056040]       // skip unless "."
+        jmp rr
+        sad [0056056]       // skip unless ".."
+        jmp rr
+full,   lac fd
+        cal SYSCLOSE
+        law mfull
+        jmp type
+
+// Removed, or refused by the call.
+rm,     lac fd
+        cal SYSCLOSE
+        cal SYSRMDIR
+rm1,    0
+        sma                 // skip on an error
+        jmp nx
+bad,    law mq
+
+// The name as typed, then the message at AC.
+type,   dac tm
+        law name
+        dac argo
+        lac ap
+        jda argp
+        law name
+        dac tp
+ty1,    lac i tp
+        sza i               // skip unless the name's NUL
+        jmp ty2
+        jda putc
+        idx tp
+        jmp ty1
+ty2,    lac tm
+        jda puts
+        jda flush
+        jmp nx
+
+dot,    0056040; 0040040; 0040040; 0040040  // "."
+mq,     ascii "?\n"
+mfull,  ascii " -- directory not empty\n"
+ap,     0                   // the argument
+an,     0                   // four times the arguments left, the command's included
+fd,     0
+tm,     0                   // the message
+tp,     0
+ent,    0; 0; 0; 0; 0; 0; 0; 0      // a directory entry, its i-number, name and unique number
+sbuf,   0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0  // status's i-node and i-number
+
+#include "bio.ac"
+
+        constants
+name,                           // an argument, a character a word, and its NUL
+        .+NAMEC/
+rmE,
+assert rmE <= 07700, "below the argument block"
+start 020000

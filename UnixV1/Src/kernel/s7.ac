@@ -1,0 +1,478 @@
+// The kernel's seventh part, after 1970's s7.s, the sequence break
+// routine, the clock, the terminals' side of DCS2, and the break to the
+// kernel.
+// Bank 0.
+// Needs unix.ah and chrono.ac.
+
+// brk -- a sequence break, from 0:3.
+// SBS256 has one channel, its frame at 0:0-2 (AC, the PC word with the
+// window and the overflow flag, IO), and no break can enter the routine
+// before its jmp i 1.
+// In order:
+// 0. The asynchronous transfers, first, since the tape's block mark must be
+//    answered within 400 us (bank 2's rsbrk, in dsk.ac), the tape's search
+//    and its block's words, the 1301's operation stepped on its signal, and
+//    a restart's drum transfer seen to its end.
+// 1. The clock.
+//    Whatever broke, the BBN clock's counter is read, and the milliseconds
+//    since the last break are added to the time, three sixtieths for each
+//    50, and to the ticks, one for each 32, each tick also spending the
+//    running process's quantum (uquant).
+//    The clock's 32 ms break sees that this happens at least that often.
+//    The drum's end of transfer needs nothing more, since dskio polls the
+//    busy bit.
+// 2. DCS2.
+//    When ric names a channel, every terminal's channel is polled (tpoll),
+//    since ric names only one of those that broke.
+//    Each channel breaks on characters, on room again in a full transmit
+//    buffer and on the connection made or lost (the request block's r and C
+//    bits), and holds what happens while its break is served until its rci.
+//    So no poll is needed at the ticks, where one would cost about 230 drum
+//    words a tick, more than the interleave has.
+// 3. The 340, while a process holds it (dybrk, in dsp.ac), pen hits, stops,
+//    the sense switches and the restart at each tick.
+//    With none captured the step is two words, since every drum transfer
+//    pays for it.
+// 4. The break to the kernel (kbrk, in s1.ac).
+//    When the running process has spent its quantum (if PREEMPT) or an
+//    interrupt key has come since it last looked (kGen past its uKgen), and
+//    the break came from its bank, outside its frame, with the window
+//    closed, its AC, IO, PC and overflow flag go to userdata and 0:1 is
+//    rewritten to resume at kbrk, window open.
+// The window is opened for bank 1's rings and closed before the jmp i 1,
+// which restores it from 0:1 with the flag.
+// The routine shares with the code it breaks only the words that code
+// changes with breaks off (lsm ... esm), the time, the terminals' words,
+// the process table's status words, the sleep words, kGen.
+brk,    eem
+        lac i [asyRun:2]
+        sza                 // skip unless one runs
+        jmp i [rsbrk:2]
+bkT,    cli
+        rck                 // IO = the counter, 0 to 59999 ms
+        dio bkNow
+        lac bkNow
+        sub ckLast
+        spa                 // skip unless the counter wrapped since
+        add [CLKWRAP]
+        dac bkD             // the milliseconds since the last break
+        lac bkNow
+        dac ckLast
+        idx nBrk
+// the time
+        lac ckMs
+        add bkD
+        dac ckMs
+        dzm bkN
+bk1,    lac ckMs
+        sub [MS3]
+        spa                 // skip if 50 ms or more are left
+        jmp bk2
+        dac ckMs
+        lac bkN
+        add [3]
+        dac bkN
+        jmp bk1
+bk2,    lac bkN
+        jda tmadd
+// the ticks
+        lac tkMs
+        add bkD
+        dac tkMs
+bk3,    lac tkMs
+        sub [TICKMS]
+        spa                 // skip if 32 ms or more are left
+        jmp bk4
+        dac tkMs
+        idx nTick
+        idx uquant
+        idx lquant          // a light process's (hold.ac)
+        jmp bk3
+// DCS2
+bk4,    ric
+        dio bkC
+        lac bkC
+        sad [0100]          // skip if a channel broke
+        jmp bk7
+        dzm bkK
+bk6,    lac bkK
+        jda tpoll
+        idx bkK
+        sas [NTERM]
+        jmp bk6
+// the 340
+bk7,    lac dyBnk
+        sza                 // skip unless a list is captured
+        jda dybrk
+// During a hold, with a light process running in its code, the holder is
+// resumed once the drum is done, else the next light process is run once
+// this one has spent its quantum (hold.ac).
+        lac rRun
+        sza i               // skip if a light process runs
+        jmp bkKn
+        lac 1
+        and [BANKBITS]
+        sas rBank           // skip if from its bank
+        jmp bkR
+        lac 1
+        and [0200000]
+        sza                 // skip if the window was closed
+        jmp bkR
+        lac 1
+        and [07770]
+        sad [FRAME]         // skip unless in the frame, 0100-0107
+        jmp bkR
+        cks
+        dio hwT
+        lac i twA
+        and [CKSDRM]
+        sza i               // skip if the holder's wait goes on (hold.ac, twait)
+        jmp bkH
+        lac lquant
+        sub [QUANT]
+        spa                 // skip if its quantum is spent
+        jmp bkR
+        jda lpick
+        sza i               // skip if one can run
+        jmp bkR
+        sad rRun
+        jmp bkR             // itself, so no other
+        dac bkN
+        jda lsave
+        lac bkN
+        dac rRun
+        jda lset
+        lac i rUd
+        dac 0
+        lac rUd
+        add [uMq-userdata]
+        dac bkP
+        lac i bkP
+        dac 2
+        lac rUd
+        add [uOv-userdata]
+        dac bkP
+        lac i bkP
+        and [0400000]
+        ior [0200000]       // the window open, for its frame's 0104
+        ior rBank
+        ior [FRLEM]
+        dac 1
+        jmp bkR
+bkH,    jda lsave           // the holder, at twDone
+        lac [0200000+twDone]
+        dac 1
+        jmp bkR
+// the break to the kernel
+bkKn,
+#if PREEMPT
+        lac uquant
+        sub [QUANT]
+        sma                 // skip if the quantum is not spent
+        jmp bk9
+#endif
+        lac kGen
+        sad uKgen           // skip if a key has come since the process looked
+        jmp bkR
+// a key, which chkint, at kbrk, looks at once
+bk9,    lac 1
+        and [BANKBITS]
+        sas uBank           // skip if from the running process's bank
+        jmp bkR
+        lac 1
+        and [0200000]
+        sza                 // skip if the window was closed
+        jmp bkR
+        lac 1
+        and [07770]
+        sad [FRAME]         // skip unless in the frame, 0100-0107
+        jmp bkR
+        lac 0
+        dac uAc
+        lac 2
+        dac uMq
+        lac 1
+        and [07777]
+        dac uPc
+        lac 1
+        and [0400000]
+        dac uOv
+        lac [0200000+kbrk]
+        dac 1
+bkR,    lem
+        lio 2
+        lac 0
+        jmp i 1
+
+// tpoll -- serve one terminal's DCS2 channel, by its status (rcs).
+// - The connection.
+//   A new caller clears the end of file and empties the input ring, so a
+//   key typed before it reaches no process of the new login (users.ac,
+//   ofopen).
+//   A hang-up sets the end of file and empties the ring.
+//   Either wakes the terminal's readers and writers, and gives the terminal
+//   mode 0 and an empty line (tty.ac, tlhup).
+// - Characters waiting, read with rch.
+//   Each is echoed then by tcb on the terminal's channel unless its mode
+//   turns echo off (TTNOECHO), an EOT and the keys DEL, ctrl-C and FS not
+//   echoed unless the terminal is raw, as V1's.
+//   DCS2's echo, which echoes every character it is set for, is off
+//   (DCMODE).
+//   Unless the terminal is raw, DEL and ctrl-C, the interrupt, and FS, the
+//   quit, are counted in kGen, modulo 2^17, the count kept as the
+//   terminal's (tInt, for chkint) with the key's kind (tty.ac, tKind).
+//   They wake its readers and writers, as 1970's intrp1, and every process
+//   asleep on a pipe or in wait (tty.ac, kwake), leaving what was typed
+//   before in the ring, as V1's.
+//   The rest go into the ring, 7 bits, dropped when it is full as 1970
+//   dropped them with no queue element free, and wake its readers.
+// - Room again in the transmit buffer wakes its writers.
+// - rci re-arms the channel's break last, as DCS2 requires.
+// Break routine only, or the cold start with breaks still off.
+// Entry: AC = the terminal, which is also its channel.
+// AC and IO are clobbered.  Called via jda.
+tpoll,  0
+        dap tpX
+        lac tpoll
+        dac tpK
+        lio tpK
+        rcs
+        dio tpS
+        lac tpS
+        and [dsfopn]
+        sza i               // skip if the channel is open
+        jmp tpX
+// the connection
+        lac tpK
+        add [tCon]
+        dac tpP
+        lac tpK
+        add [tEof]
+        dac tpQ
+        lac tpS
+        and [dsfcon]
+        sza i               // skip if connected
+        jmp tp1
+        lac i tpP
+        sza                 // skip if a new caller
+        jmp tp3
+        law 1
+        dac i tpP
+        dzm i tpQ
+        jmp tp2
+tp1,    lac i tpP
+        sza i               // skip if the caller has hung up
+        jmp tp3
+        dzm i tpP
+        law 1
+        dac i tpQ
+tp2,    jda tdrain
+        jsp i [tlhup:016]   // mode 0, so echo on, the line emptied (tty.ac)
+        jda twake
+// characters
+tp3,    lac tpS
+        and [dsfrdy]
+        sza i               // skip if characters are waiting
+        jmp tp6
+        dzm tpW
+        lio tpK
+        roc
+tp4,    rch rchclr
+        dio tpC
+        lac tpC
+        spa                 // skip if a character came
+        jmp tp5
+        lac tpK
+        add [tMode:016]
+        dac tpP
+        lac i tpP
+        dac tpN             // the terminal's mode, until the ring's tpN
+        and [TTNOECHO]
+        sza                 // skip unless its echo is off
+        jmp tp4b
+        lac tpN
+        and [TTRAW]
+        sza                 // skip unless raw, where EOT is echoed too
+        jmp tp4c
+        lac tpC
+        and [0177]
+        sad [CHEOT]         // skip unless EOT, which V1 does not echo
+        jmp tp4b
+        sad [CHDEL]         // skip unless DEL, which V1 does not echo
+        jmp tp4b
+        sad [CHETX]         // nor ctrl-C
+        jmp tp4b
+        sad [CHFS]          // nor FS
+        jmp tp4b
+tp4c,   lio tpK             // echoed as typed, 8 bits, as DCS2's echo would
+        ssb
+        lio tpC
+        tcb                 // dropped if the transmit buffer is full
+tp4b,   lac tpC
+        and [0177]
+        dac tpC
+        lac tpN
+        and [TTRAW]
+        sza                 // skip unless raw, where no key is special
+        jmp tp4a
+        lac tpC
+        sad [CHDEL]
+        jmp tpI
+        sad [CHETX]
+        jmp tpI
+        sad [CHFS]
+        jmp tpQu
+tp4a,   lac tpK
+        add [tCnt]
+        dac tpP
+        lac i tpP
+        sub [QLEN]
+        sma                 // skip if the ring has room
+        jmp tp4
+        lac i tpP
+        add [1]
+        dac i tpP
+        lac tpK
+        add [tIn]
+        dac tpP
+        lac i tpP
+        dac tpN
+        add [1]
+        and [QMASK]
+        dac i tpP
+        lac tpK
+        ral 6s              // QLEN words a terminal
+        add [TQBASE]
+        add tpN
+        dac tpP
+        lac tpC
+        dac i tpP
+        law 1
+        dac tpW
+        jmp tp4
+tpQu,   law 1               // the quit key
+        jmp tpI0
+tpI,    cla                 // an interrupt key
+tpI0,   dac tpN
+        lac tpK
+        add [tKind:016]
+        dac tpP
+        lac tpN
+        dac i tpP
+        idx kGen
+        and [0377777]       // modulo 2^17 (tty.ac, kchk)
+        dac kGen
+        lac tpK
+        add [tInt]
+        dac tpP
+        lac kGen
+        dac i tpP           // the terminal's last key
+        jsp i [kwake:016]   // those asleep on a pipe, a terminal or in wait (tty.ac)
+        jda twake
+        jmp tp4
+tp5,    rsc
+        lac tpW
+        sza i               // skip if a character went into the ring
+        jmp tp6
+        lac tpK
+        add [tRsl]
+        jda wakeup
+// room again for a writer
+tp6,    lac tpK
+        add [tWsl]
+        dac tpP
+        lac i tpP
+        sza i               // skip if a writer sleeps
+        jmp tp7
+        lac tpS
+        and [dsfful]
+        sza                 // skip if there is room
+        jmp tp7
+        lac tpS
+        and [dsfcon]
+        sza i               // skip if connected, else it waits for a caller
+        jmp tp7
+        lac tpP
+        jda wakeup
+tp7,    lac tpS
+        and [dsfior+dsfioc+dsfioe]
+        sza i               // skip if the channel broke
+        jmp tpX
+        lio tpK
+        rci
+tpX,    jmp .
+
+// tdrain -- empty terminal tpK's input ring.
+// Break routine only.
+// AC is clobbered, IO is preserved.  Called via jda.
+tdrain, 0
+        dap tdX
+        lac tpK
+        add [tCnt]
+        dac tdP
+        dzm i tdP
+        lac tpK
+        add [tIn]
+        dac tdP
+        lac i tdP
+        dac tdN
+        lac tpK
+        add [tOut]
+        dac tdP
+        lac tdN
+        dac i tdP
+tdX,    jmp .
+
+// twake -- wake terminal tpK's readers and writers.
+// Break routine only.
+// AC is clobbered, IO is preserved.  Called via jda.
+twake,  0
+        dap twkX
+        lac tpK
+        add [tRsl]
+        jda wakeup
+        lac tpK
+        add [tWsl]
+        jda wakeup
+twkX,   jmp .
+
+// wakeup -- wake the processes asleep on a wait channel, after 1970's
+// wakeup.
+// Each not ready whose wait channel (its entry's PWCH) is the sleep word's
+// address is made ready, its channel cleared.
+// The word only says that some process may sleep on it (s3.ac, sleep, sets
+// it), and a wakeup with none costs three words.
+// Break routine, or breaks off.
+// Entry: AC = the sleep word's address.
+// Exit: the word cleared.
+// AC is clobbered, IO is preserved.  Called via jda.
+wakeup, 0
+        dap wkX
+        lac i wakeup
+        sza i               // skip if some process may sleep on it
+        jmp wkX
+        dzm i wakeup
+        lac [ulist]
+        dac wkP
+        law i NPROC
+        dac wkN
+wk1,    lac i wkP
+        and [PSTAT]
+        sas [PNREADY]       // skip if not ready
+        jmp wk2
+        lac wkP
+        add [PWCH]
+        dac wkW
+        lac i wkW
+        sas wakeup          // skip if asleep on this channel
+        jmp wk2
+        dzm i wkW
+        lac i wkP
+        sub [PNREADY-PREADY]
+        dac i wkP
+wk2,    lac wkP
+        add [PENT]
+        dac wkP
+        isp wkN
+        jmp wk1
+wkX,    jmp .

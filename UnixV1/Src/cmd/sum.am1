@@ -1,0 +1,184 @@
+sum
+// sum name ... -- type each file's sum and the reads made so far, in
+// decimal, a line a file, as V1's sum (I).
+// The sum is V1's binary's.
+// Each byte, sign-extended from its top bit, is added into 16 bits with the
+// carry out added back in (the PDP-11's add and adc).
+// A text file's bytes are V1's, so its sum is too.
+// A byte here is 9 bits, so a binary image's sum is this system's, a
+// departure from V1.
+// The second number counts the reads of 512 bytes that brought any, and,
+// as in V1's binary, is never reset between files.
+// A file that cannot be opened types the manual's "?" (V1's binary typed
+// "oprd").
+// A read refused types "? " before the line.
+// No name, nothing.
+// A byte-unit program (FRUNIT, unixsys.ah), in /usr/bin.
+//
+// 28-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define IBYTES  01000           // a read, 512 bytes, as V1's
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times theirs.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [1]
+        sza i                   // skip if any name
+        jmp done
+        cma
+        dac cnt
+        lac ap
+        add [1]
+        dac ap                  // the command's slot
+a1,     lac ap
+        add [4]
+        dac ap
+        dac o1
+        cal SYSOPEN
+o1,     0
+        0
+        spa                     // skip if it opened
+        jmp a8
+        dac fd
+        dzm sm
+s1,     lac fd
+        cal SYSREAD
+        ibuf
+        IBYTES
+        sma                     // skip if refused
+        jmp s2
+        law mrd                 // "? ", and the line as it stands
+        jda puts
+        jmp s8
+s2,     sza i                   // skip if any byte came
+        jmp s8
+        cma
+        dac k                   // the bytes, negative
+        idx nrd
+        law ibuf
+        dac p
+s3,     lac i p                 // a word's high half
+        rar 9s
+        and [0777]
+        jda addb
+        isp k
+        jmp s4
+        jmp s1
+s4,     lac i p                 // its low half
+        and [0777]
+        jda addb
+        idx p
+        isp k
+        jmp s3
+        jmp s1
+s8,     lac sm
+        jda pnum
+        law 040
+        jda putc
+        lac nrd
+        jda pnum
+        law 012
+        jda putc
+        lac fd
+        cal SYSCLOSE
+        jmp a2
+a8,     law mop                 // the manual's "?"
+        jda puts
+a2,     isp cnt
+        jmp a1
+done,   jda flush
+        cal SYSEXIT
+
+// addb -- add a byte into the sum sm, sign-extended from its top bit (0400)
+// to 16 bits, and a carry out of the 16 bits added back in.
+// The sum and the byte are each at most 0177777, so their total fits 18
+// bits, positive.
+// Entry: AC = the byte, 9 bits.
+// Exit: sm = the new sum.
+// AC is clobbered, IO is preserved.  Called via jda.
+addb,   0
+        dap abX
+        lac addb
+        and [0400]
+        sza i                   // skip if the byte is negative
+        jmp ab1
+        lac addb
+        ior [0177000]           // its sign carried up to bit 15
+        jmp ab2
+ab1,    lac addb
+ab2,    add sm
+        dac sm
+        and [0200000]
+        sza i                   // skip if it carried out of 16 bits
+        jmp abX
+        lac sm
+        sub [0177777]           // the carry out taken off and added back in
+        dac sm
+abX,    jmp .
+
+// pnum -- type a number in decimal, its digits found from the lowest, kept,
+// and typed from the highest, as du.am1's.
+// Entry: AC = the number, positive.
+// AC and IO are clobbered.  Called via jda.
+pnum,   0
+        dap pnX
+        law dstk
+        dac dp
+        lac pnum
+pn1,    dac pq
+        lio pq
+        cla
+        scl 1s                  // div wants the dividend doubled
+        div [012]
+        hlt                     // never, as the quotient fits
+        dac pq                  // the quotient in AC, the remainder in IO
+        dio i dp                // a digit
+        idx dp
+        lac pq
+        sza                     // skip at the highest digit
+        jmp pn1
+pn2,    lac dp
+        sub [1]
+        dac dp
+        lac i dp
+        add [060]
+        jda putc
+        lac dp
+        sad [dstk]              // skip unless every digit is typed
+        jmp pnX
+        jmp pn2
+pnX,    jmp .
+dp,     0
+pq,     0
+dstk,   0; 0; 0; 0; 0; 0; 0     // the digits, the lowest first
+
+ap,     0                       // the argument's slot
+cnt,    0                       // the names left, negative
+fd,     0
+k,      0                       // the bytes of the read left, negative
+p,      0
+sm,     0                       // the file's sum, 16 bits
+nrd,    0                       // the reads that brought bytes, every file's
+mop,    ascii "?\n"
+mrd,    ascii "? "
+
+#include "bio.ac"
+        constants
+ibuf,                           // a read, IBYTES/2 words
+        .+(IBYTES/2)/
+sumE,
+assert sumE <= 07570, "below the argument block"
+start 020000

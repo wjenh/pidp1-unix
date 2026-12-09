@@ -1,0 +1,855 @@
+check
+// check [filesystem [blockno ...]] -- V1's check (I), its 1972 binary's
+// rules and output, on this system's file systems, read through a device's
+// special file.
+// An argument beginning with a digit is a block number, decimal; any other
+// names the file system, the last such one.
+// With none, each fixed device is checked under a heading, as V1's checked
+// /dev/rf0 under "RF:" and /dev/rk0 under "RK:".
+// Here /dev/drum is checked under "DRUM:", then /dev/dsk0 and /dev/dsk1,
+// the 1301's first two modules, under "DSK0:" and "DSK1:", each after an
+// empty line, as df's fixed devices are.
+//
+// A file system's layout is read from its system block, block 0.
+// It gives the map's first block, its blocks, the first i-node block, the
+// i-node blocks and the last block, which must describe a file system, its
+// i-nodes before its map and its map just long enough.
+// Each i-node in use, 1 to the last the i-node blocks hold, is a file.
+// A large one's indirect blocks are read and each block they name is
+// checked as class x, each block the i-node names as class i.
+// A special file's words name a device, not blocks, and are not checked,
+// as 1970's check passed them over.
+// A block is used each time it is named.
+// One below the first data block or past the last is "bad", one named
+// twice "dup", one of the arguments "arg", each typed with its i-number and
+// class, as
+//      100 arg; i =  59x
+// Then come the counts of files, large files, indirect blocks and used
+// blocks; then the free map's set bits, each a block of class f and
+// i-number 0, checked the same way, and their count; then the data blocks
+// neither used nor free, "missing".
+// Every number is typed right-aligned in four columns, a wider one whole,
+// where V1's dropped its high digits.
+//
+// "Cannot open file system" is typed when the special file does not open.
+// "Not a file system" is typed when its system block does not read or
+// describe one.
+// " can't read" is typed after an indirect block's number when it does not
+// read.
+// V1's ended at the first two; with no argument this one goes on to the
+// next device.
+// Added to V1's is an i-node in use with no links, a file unlinked while it
+// was open when the system stopped, typed "   n unlinked" with its
+// i-number.
+//
+// A block is kept as a bit in core, in a table of CKMAPW words, 46,080
+// blocks.
+// A file system with more data blocks than that, a large 1301 module, is
+// checked a range of blocks at a time.
+// Its i-nodes are read once for each range to find the doubly named blocks,
+// then the counts are typed, then for each range its i-nodes are read again
+// and the free map walked.
+// The lines for the blocks of the first range then come before the
+// second's, where V1's came in the order its one walk met them; with one
+// range the output is V1's order.
+// Any user may run it, as /dev's files are read and write for every user.
+// A byte-unit program, a block 128 bytes to a read.
+//
+// 21-Nov-2026, Claude: 1970's check.s translated, with hand fixes.
+// 28-Nov-2026, Claude: rewritten as V1's, any device through its special file.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#ifndef CKMAPW
+#define CKMAPW  05000           // the bit table's words, 2,560, 46,080 blocks a range
+#endif
+#define BLKB    0200            // a block in bytes, a read's count
+#define NBARG   024             // the block numbers kept, 20
+#define NAMEC   0101            // an argument's characters, a word each, and the NUL
+#define IFUSED  0400000         // the i-node's flags, in use
+#define IFLARGE 0200000         // large, its words naming indirect blocks
+#define INLKS   011             // the i-node's links word, kept negative
+#define INODEW  020             // an i-node's words, 16
+#define MAPBITS 022             // the blocks a map word covers, 18
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word that 07777 names,
+// the command's first; the count is four times theirs.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [1]
+        dac an                  // the arguments
+        idx ap
+        law blist
+        dac blp
+g1,     lac an
+        sza i                   // skip if an argument is left
+        jmp g3
+        sub [1]
+        dac an
+        lac ap
+        add [4]
+        dac ap
+        law name
+        dac argo
+        lac ap
+        jda argp
+        lac name
+        sub [060]
+        spa                     // skip if "0" or above
+        jmp g2
+        sub [012]
+        sma                     // skip if "9" or below
+        jmp g2
+        jda bnum                // a block number
+        jmp g1
+g2,     lac ap                  // the file system's name, the last one given
+        dac fsa
+        jmp g1
+g3,     lac [0777777]           // the block numbers' end
+        dac i blp
+        lac fsa
+        sza i                   // skip if a file system is named
+        jmp g4
+        jda ckdev
+        jmp g9
+
+// With no file system named, the fixed devices are checked, each under its
+// heading.
+g4,     law hdrum
+        jda puts
+        jda flush
+        law ndrum
+        jda ckdev
+        law hdsk0
+        jda puts
+        jda flush
+        law ndsk0
+        jda ckdev
+        law hdsk1
+        jda puts
+        jda flush
+        law ndsk1
+        jda ckdev
+g9,     cal SYSEXIT
+
+// bnum -- keep the block number in name, its digits to the first that is
+// not one, in blist while there is room.
+// AC and IO are clobbered.  Called via jda.
+bnum,   0
+        dap bnX
+        dzm bv
+        law name
+        dac bp
+bn1,    lac i bp
+        sub [060]
+        spa                     // skip if "0" or above
+        jmp bn2
+        dac bd
+        sub [012]
+        sma                     // skip if "9" or below
+        jmp bn2
+        lac bv
+        mul [012]
+        scr 1s
+        dio bv
+        lac bv
+        add bd
+        dac bv
+        idx bp
+        jmp bn1
+bn2,    lac blp
+        sad [blist+NBARG]       // skip unless the list is full
+        jmp bnX
+        lac bv
+        dac i blp
+        idx blp
+bnX,    jmp .
+
+// ckdev -- check the file system whose special file's slot is at AC.
+// Entry: AC = the slot's address.
+// AC and IO are clobbered.  Called via jda.
+ckdev,  0
+        dap ckX
+        lac ckdev
+        dac co1
+        cal SYSOPEN
+co1,    0
+        0
+        spa                     // skip if it opened
+        jmp ckno
+        dac fd
+
+// The system block, and the layout it must describe.
+        cla
+        jda rdblk
+        sblk
+        jmp cknf
+        lac sblk+2              // the first i-node block, 2 or past
+        sub [2]
+        spa
+        jmp cknf
+        lac sblk+3              // the i-node blocks, one or more
+        sma sza i
+        jmp cknf
+        add sblk+2
+        sas sblk                // skip if the map follows them
+        jmp cknf
+        lac sblk+4              // the last block, past the map's first
+        sub sblk
+        sma sza i
+        jmp cknf
+        lac sblk+4
+        add [1]
+        dac fsend               // the first block past the file system
+        add [MAPBITS-1]
+        jda div18
+        dac mapw                // the map's words
+        add [077]
+        sar 6s
+        sas sblk+1              // skip if its blocks are those it needs
+        jmp cknf
+        lac sblk
+        add sblk+1
+        dac fdb                 // the first data block
+        sub fsend
+        sma                     // skip if before the end
+        jmp cknf
+        lac sblk+3
+        sal 2s
+        dac nino                // the i-node slots, four a block
+        dzm nfile
+        dzm nlarg
+        dzm nind
+        dzm nused
+        dzm nmiss
+
+// There is one range when the data blocks fit the bit table, else more.
+        dzm one
+        lac fsend
+        sub fdb
+        sub [CKMAPW*MAPBITS+1]
+        spa                     // skip if more than a range
+        idx one
+
+// The i-nodes are read once a range, the counts made in the first, the
+// doubly named blocks and the arguments typed in each.
+        lac fdb
+        dac lo
+        law 1
+        dac pcnt
+        dac pout
+c1,     jda rng
+        jda scan
+        dzm pcnt
+        lac hi
+        dac lo
+        sas fsend               // skip once the last range is done
+        jmp c1
+        lac nfile
+        jda count
+        mfile
+        lac nlarg
+        jda count
+        mlarg
+        lac nind
+        jda count
+        mind
+        lac nused
+        jda count
+        mused
+
+// The free map is walked once a range, each range's i-nodes read again
+// first, quietly, when there is more than one; with one, its bits are the
+// first pass's.
+// The free blocks are counted in the first range.
+        dzm nused
+        lac fdb
+        dac lo
+        law 1
+        dac pcnt
+c2,     lac one
+        sza                     // skip unless one range
+        jmp c4
+        jda rng
+        dzm pout
+        lac pcnt
+        dac sv
+        dzm pcnt
+        jda scan
+        lac sv
+        dac pcnt
+c4,     law 1
+        dac pout
+        jda fwalk
+        jda miss
+        dzm pcnt
+        lac hi
+        dac lo
+        sas fsend
+        jmp c2
+        lac nused
+        jda count
+        mfree
+        lac nmiss
+        jda count
+        mmiss
+        jmp ckc
+ckno,   law mopen
+        jda puts
+        jda flush
+        jmp ckX
+cknf,   law mnfs
+        jda puts
+        jda flush
+ckc,    lac fd
+        cal SYSCLOSE
+ckX,    jmp .
+
+// rng -- set the range from lo, hi the lesser of lo + CKMAPW x 18 and
+// fsend, and clear the bit table.
+// AC is clobbered, IO is preserved.  Called via jda.
+rng,    0
+        dap rgX
+        lac fsend
+        sub lo
+        sub [CKMAPW*MAPBITS]
+        sma                     // skip if the rest fits
+        jmp rg1
+        lac fsend
+        jmp rg2
+rg1,    lac lo
+        add [CKMAPW*MAPBITS]
+rg2,    dac hi
+        law btab
+        dac rp
+        law i CKMAPW
+        dac rk
+rg3,    dzm i rp
+        idx rp
+        isp rk
+        jmp rg3
+rgX,    jmp .
+
+// scan -- check the blocks of each file, the i-nodes in use.
+// AC and IO are clobbered.  Called via jda.
+scan,   0
+        dap scX
+        dzm cur
+        lac [0777777]
+        dac iblkc               // no i-node block read
+s1,     idx cur
+        sad nino                // skip unless past the last
+        jmp scX
+        jda iget
+        lac i ip
+        sma                     // skip if in use
+        jmp s1
+        lac pcnt
+        sza i                   // skip if counting
+        jmp s2
+        idx nfile
+        lac ip
+        add [INLKS]
+        dac sp
+        lac i sp
+        sza                     // skip if no links
+        jmp s2
+        lac cur
+        jda pn4
+        law munl
+        jda puts
+        jda flush
+s2,     lac i ip
+        and [IFSPEC]
+        sza                     // skip unless special
+        jmp s1
+        lac i ip
+        dac flg
+        law 0151                // "i"
+        dac cls
+        jda addrs
+        lac flg
+        and [IFLARGE]
+        sza i                   // skip if large
+        jmp s1
+        lac pcnt
+        sza
+        idx nlarg
+
+// A large file's indirect blocks, each one named read and its words
+// checked.
+        lac ip
+        dac sp0
+        law i 7
+        dac sk0
+s3,     idx sp0
+        lac i sp0
+        sza i                   // skip if a block is named
+        jmp s5
+        dac ib
+        lac pcnt
+        sza
+        idx nind
+        lac ib
+        jda rdblk
+        xblk
+        jmp s6
+        law 0170                // "x"
+        dac cls
+        law xblk-1
+        dac ap0
+        law i 0100
+        dac ak0
+s4,     idx ap0
+        lac i ap0
+        jda blk
+        isp ak0
+        jmp s4
+        jmp s5
+s6,     lac pcnt
+        sza i                   // skip if counting, typed once
+        jmp s5
+        lac ib
+        jda pn4
+        law mcant
+        jda puts
+        jda flush
+s5,     isp sk0
+        jmp s3
+        jmp s1
+scX,    jmp .
+
+// addrs -- check the i-node's seven block words, class cls.
+// AC and IO are clobbered.  Called via jda.
+addrs,  0
+        dap adX
+        lac ip
+        dac ap0
+        law i 7
+        dac ak0
+ad1,    idx ap0
+        lac i ap0
+        jda blk
+        isp ak0
+        jmp ad1
+adX,    jmp .
+
+// blk -- check block AC, named by i-node cur as class cls, as V1's func2.
+// When pcnt is set, it is counted, and a bad one typed.
+// Then, in the range, a doubly named one is typed and a first one marked,
+// and an argument typed, when pout is set.
+// 0 names no block.
+// Entry: AC = the block.
+// AC and IO are clobbered.  Called via jda.
+blk,    0
+        dap blX
+        lac blk
+        sza i                   // skip unless 0
+        jmp blX
+        lac pcnt
+        sza i                   // skip if counting
+        jmp bk2
+        idx nused
+        lac blk
+        sub fdb
+        spa                     // skip unless below the data
+        jmp bk1
+        lac blk
+        sub fsend
+        spa                     // skip if past the end
+        jmp bk3
+bk1,    law mbad
+        jmp bk9
+bk2,    lac blk
+        sub fdb
+        spa
+        jmp blX
+        lac blk
+        sub fsend
+        sma
+        jmp blX
+bk3,    lac blk                 // in the range?
+        sub lo
+        spa
+        jmp blX
+        lac blk
+        sub hi
+        sma
+        jmp blX
+        lac blk
+        sub lo
+        jda bit
+        lac i bw
+        and bm
+        sza i                   // skip if marked already
+        jmp bk4
+        lac pout
+        sza i
+        jmp blX
+        law mdup
+        jmp bk9
+bk4,    lac i bw
+        ior bm
+        dac i bw
+        lac pout
+        sza i                   // skip if typing
+        jmp blX
+        law blist
+        dac bp
+bk5,    lac i bp
+        sad [0777777]           // skip unless the list's end
+        jmp blX
+        sad blk                 // skip unless an argument
+        jmp bk6
+        idx bp
+        jmp bk5
+bk6,    law marg
+bk9,    dac bmsg
+        lac blk
+        jda pn4
+        lac bmsg
+        jda puts
+        lac cur
+        jda pn4
+        lac cls
+        jda putc
+        law 012
+        jda putc
+        jda flush
+blX,    jmp .
+
+// bit -- the bit for range offset AC, bw its word's address, bm its mask.
+// Entry: AC = the offset.
+// AC and IO are clobbered.  Called via jda.
+bit,    0
+        dap btX
+        lio bit
+        cla
+        scl 1s                  // div wants the dividend shifted left one
+        div [MAPBITS]
+        hlt                     // never, the divisor not 0
+        add [btab]
+        dac bw
+        dio bm
+        lac bm
+        add [bits]
+        dac bm
+        lac i bm
+        dac bm
+btX,    jmp .
+
+// fwalk -- walk the free map, checking each set bit's block, class f,
+// i-number 0.
+// AC and IO are clobbered.  Called via jda.
+fwalk,  0
+        dap fwX
+        dzm cur
+        law 0146                // "f"
+        dac cls
+        lac sblk
+        dac fmb                 // the map block to read
+        dzm fb                  // the block the next bit stands for
+        lac mapw
+        cma
+        dac fk                  // the map's words, counting up
+        law xblk+0100
+        dac fp                  // past the block read, so the next is read
+f1,     lac fp
+        sas [xblk+0100]         // skip if a block is to be read
+        jmp f2
+        lac fmb
+        jda rdblk
+        xblk
+        jmp f9                  // a map block that does not read ends it
+        idx fmb
+        law xblk
+        dac fp
+f2,     lac i fp
+        dac fw
+        law i MAPBITS
+        dac fc
+f3,     lac fw
+        sma                     // skip if the leftmost bit is set, free
+        jmp f4
+        lac fb
+        jda blk
+f4,     lac fw
+        ral 1s
+        dac fw
+        idx fb
+        isp fc
+        jmp f3
+        idx fp
+        isp fk
+        jmp f1
+f9,
+fwX,    jmp .
+
+// miss -- count the data blocks of the range neither used nor free.
+// AC and IO are clobbered.  Called via jda.
+miss,   0
+        dap msX
+        lac lo
+        dac mb
+ms1,    lac mb
+        sad hi                  // skip unless the range's end
+        jmp msX
+        sub lo
+        jda bit
+        lac i bw
+        and bm
+        sza                     // skip unless marked
+        jmp ms2
+        idx nmiss
+ms2,    idx mb
+        jmp ms1
+msX,    jmp .
+
+// iget -- i-node cur into ip, its block read unless it is the one read
+// last.
+// Exit: ip names its sixteen words.
+// AC and IO are clobbered.  Called via jda.
+iget,   0
+        dap igX
+        lio cur
+        cla
+        scl 1s
+        div [4]
+        hlt
+        dio igo                 // its place in the block
+        add sblk+2
+        sad iblkc               // skip unless read already
+        jmp ig1
+        dac iblkc
+        jda rdblk
+        iblk
+        jmp ig2
+ig1,    lac igo
+        sal 4s
+        add [iblk]
+        dac ip
+        jmp igX
+ig2,    jda clrib               // a block that does not read is no i-nodes
+        jmp ig1
+igX,    jmp .
+
+// clrib -- clear iblk.
+// AC is clobbered, IO is preserved.  Called via jda.
+clrib,  0
+        dap clX
+        law iblk
+        dac rp
+        law i 0100
+        dac rk
+cl1,    dzm i rp
+        idx rp
+        isp rk
+        jmp cl1
+clX,    jmp .
+
+// rdblk -- read block AC of the file system into the buffer the call's
+// next word names.
+// Entry: AC = the block number.
+// Exit: to the word after the buffer's, with a skip if the block read
+// whole.
+// AC and IO are clobbered.  Called via jda.
+rdblk,  0
+        dap rbp
+        lac rdblk
+        dac rbs
+        lac i rbp
+        dac rbb
+        idx rbp
+        dap rbX
+        lac fd
+        cal SYSSEEK
+rbs,    0
+        3                       // in blocks
+        spa                     // skip unless refused
+        jmp rbX
+        lac fd
+        cal SYSREAD
+rbb,    0
+        BLKB
+        sad [BLKB]              // skip unless the block read
+        idx rbX
+rbX,    jmp .
+rbp,    0
+
+// count -- type a count's line, the number right-aligned in four, then the
+// words whose address is the call's next word.
+// Entry: AC = the number.
+// Exit: to the word after the call's.
+// AC and IO are clobbered.  Called via jda.
+count,  0
+        dap cnp
+        lac i cnp
+        dac cnm
+        idx cnp
+        dap cnX
+        lac count
+        jda pn4
+        lac cnm
+        jda puts
+        jda flush
+cnX,    jmp .
+cnp,    0
+cnm,    0
+
+// pn4 -- type a number in decimal, right-aligned in four columns, a wider
+// one whole.
+// Entry: AC = the number, positive.
+// AC and IO are clobbered.  Called via jda.
+pn4,    0
+        dap p4X
+        law dstk
+        dac dp
+        lac pn4
+p41,    dac pq
+        lio pq
+        cla
+        scl 1s
+        div [012]
+        hlt                     // never, the divisor not 0
+        dac pq
+        dio i dp                // a digit, the lowest first
+        idx dp
+        lac pq
+        sza                     // skip at the highest digit
+        jmp p41
+        lac dp
+        sub [dstk+4]
+        sma                     // skip if fewer than four digits
+        jmp p43
+        dac pq                  // minus the spaces before
+p42,    law 040
+        jda putc
+        isp pq
+        jmp p42
+p43,    lac dp
+        sub [1]
+        dac dp
+        lac i dp
+        add [060]
+        jda putc
+        lac dp
+        sas [dstk]              // skip once the lowest is typed
+        jmp p43
+p4X,    jmp .
+
+// div18 -- AC divided by 18.
+// Exit: AC = the quotient.
+// IO is clobbered.  Called via jda.
+div18,  0
+        dap dvX
+        lio div18
+        cla
+        scl 1s
+        div [MAPBITS]
+        hlt                     // never, the divisor not 0
+dvX,    jmp .
+
+hdrum,  ascii "DRUM:\n"
+hdsk0,  ascii "\nDSK0:\n"
+hdsk1,  ascii "\nDSK1:\n"
+mopen,  ascii "Cannot open file system\n"
+mnfs,   ascii "Not a file system\n"
+mfile,  ascii " files\n"
+mlarg,  ascii " large\n"
+mind,   ascii " indirect\n"
+mused,  ascii " used\n"
+mfree,  ascii " free\n"
+mmiss,  ascii " missing\n"
+mbad,   ascii " bad; i ="
+mdup,   ascii " dup; i ="
+marg,   ascii " arg; i ="
+mcant,  ascii " can't read\n"
+munl,   ascii " unlinked\n"
+// The fixed devices' special files, long slots (unixsys.ah, ARGPW).
+ndrum,  0400000+pdrum
+pdrum,  ascii "/dev/drum"
+ndsk0,  0400000+pdsk0
+pdsk0,  ascii "/dev/dsk0"
+ndsk1,  0400000+pdsk1
+pdsk1,  ascii "/dev/dsk1"
+// 1 shifted right 0 to 17 places from the leftmost bit, block b's bit.
+bits,   0400000; 0200000; 0100000; 040000; 020000; 010000; 04000; 02000; 01000
+        0400; 0200; 0100; 040; 020; 010; 4; 2; 1
+ap,     0
+an,     0
+fsa,    0                       // the file system's slot, 0 when none is named
+blp,    0
+bp,     0
+bv,     0
+bd,     0
+fd,     0
+fsend,  0                       // the first block past the file system
+fdb,    0                       // the first data block
+mapw,   0                       // the map's words
+nino,   0                       // the i-node slots
+lo,     0                       // the range's first block
+hi,     0                       // and the first past it
+pcnt,   0                       // 1 when counting, and the bad blocks typed
+pout,   0                       // 1 when the doubly named blocks and the arguments are typed
+sv,     0
+one,    0                       // 1 when the data blocks are one range
+nfile,  0
+nlarg,  0
+nind,   0
+nused,  0
+nmiss,  0
+cur,    0                       // the i-number, 0 for the free map
+cls,    0                       // the class, i, x or f
+flg,    0
+ip,     0                       // the i-node's words
+iblkc,  0                       // the i-node block in iblk
+igo,    0
+ib,     0
+sp,     0
+sp0,    0
+sk0,    0
+ap0,    0
+ak0,    0
+bw,     0
+bm,     0
+bmsg,   0
+fmb,    0
+fb,     0
+fk,     0
+fp,     0
+fw,     0
+fc,     0
+mb,     0
+rp,     0
+rk,     0
+dp,     0
+pq,     0
+dstk,   0; 0; 0; 0; 0; 0; 0     // the digits, the lowest first
+
+#include "bio.ac"
+
+        constants
+blist,                          // the block numbers, ended by -0
+        .+(NBARG+1)/
+name,                           // an argument, a character a word, and its NUL
+        .+NAMEC/
+sblk,                           // the system block
+        .+0100/
+iblk,                           // an i-node block
+        .+0100/
+xblk,                           // an indirect block, or a map block
+        .+0100/
+btab,                           // the range's bits, one a block
+        .+CKMAPW/
+checkE,
+assert checkE <= 07700, "below the argument block"
+start 020000

@@ -1,0 +1,177 @@
+su
+// su password -- run the shell as the super-user, as V1's su (I), so that
+// an end of file typed to it returns to the caller's shell.
+// The password is compared with the password field of the first entry of
+// /etc/passwd whose uid is 0, as it stands, in plain text.
+// V1's su had the password built in, and its binary names no file, only
+// "/bin/sh", "-" and "Sorry".
+// An entry with no password refuses every argument, as V1's su refused
+// "su \"\"" with root's field empty.
+// The super-user with no password is reached by logging in.
+// On a match, the uid and the real uid are set to 0, and /bin/sh is run as
+// "-", a login shell, as V1's binary ran it, so it ignores DEL and FS and
+// prompts "# ".
+// "Sorry" is typed for no argument, a wrong password, and a password file
+// that cannot be read.
+// Set-uid, the super-user's (Src/proto), so that it can read the password
+// file and set the uid.
+// A byte-unit program (FRUNIT, unixsys.ah), in /bin.
+//
+// 30-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define LMX     0200            // a line's characters kept, 128
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times theirs.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [2]
+        spa                     // skip if a password is given
+        jmp sorry
+        law abuf
+        dac argo
+        lac ap
+        add [5]
+        jda argp
+        cal SYSOPEN
+        pwnm
+        0
+        spa                     // skip unless refused
+        jmp sorry
+        dac bifd
+
+// Each line of the password file, "name:password:uid:directory:shell", is
+// read until the first whose uid is 0, every digit "0", or none, as login
+// reads an empty uid.
+// A line without the password's and the uid's ":" is passed over.
+s1,     jda rdln
+        jmp sorry               // the file's end, no super-user
+        law lbuf
+        dac p
+s2,     lac i p                 // the name, to its ":"
+        sad [':']               // skip unless the name's end
+        jmp s3
+        sza i                   // skip unless the line's end
+        jmp s1
+        idx p
+        jmp s2
+s3,     idx p
+        dac pw
+s4,     lac i p                 // the password, to its ":"
+        sad [':']
+        jmp s5
+        sza i
+        jmp s1
+        idx p
+        jmp s4
+s5,     dzm i p                 // the password's ":" made its NUL
+        idx p
+s6,     lac i p                 // the uid, to its ":" or the line's end
+        sad [':']
+        jmp s7
+        sza i
+        jmp s7
+        sas ['0']               // skip if a "0"
+        jmp s1
+        idx p
+        jmp s6
+
+// The super-user's entry, its password against the argument.
+s7,     lac i pw
+        sza i                   // skip unless the entry has none
+        jmp sorry
+        law abuf
+        dac q
+s8,     lac i q
+        sas i pw                // skip if the same character
+        jmp sorry
+        sza i                   // skip unless both have ended
+        jmp s9
+        idx q
+        idx pw
+        jmp s8
+
+// A match, so the super-user's uid, and the shell as a login shell.
+s9,     cla
+        cal SYSSETUID
+        cal SYSEXEC
+        shnm
+        shblk
+        cal SYSEXIT
+
+sorry,  law msorry
+        jda puts
+        jda flush
+        cal SYSEXIT
+
+// rdln -- read a line of bifd into lbuf, a character a word, at most LMX
+// kept, then a NUL.
+// The new line is not kept.
+// Exit: a skip when a line came, the file's last one without its new line
+// too, no skip at the file's end.
+// AC and IO are clobbered.  Called via jda.
+rdln,   0
+        dap rlX
+        law lbuf
+        dac rlp
+        dzm rln
+        dzm rlany
+rl1,    jda getc
+        jmp rl3
+        dac rlc
+        law 1
+        dac rlany
+        lac rlc
+        sad [012]               // skip unless the line's end
+        jmp rl2
+        lac rln
+        sad [LMX]               // skip unless full
+        jmp rl1
+        lac rlc
+        dac i rlp
+        idx rlp
+        idx rln
+        jmp rl1
+rl3,    lac rlany
+        sza i                   // skip if a last line had no new line
+        jmp rl4
+rl2,    idx rlX
+rl4,    dzm i rlp
+rlX,    jmp .
+rlp,    0
+rln,    0
+rlc,    0
+rlany,  0                       // 1 once a character of the line came
+
+ap,     0
+p,      0
+q,      0
+pw,     0                       // the entry's password, in lbuf
+pwnm,   0400000+pwtxt
+shnm,   0400000+shtxt
+shblk,  4; 0055040; 0040040; 0040040; 0040040  // the block of one slot, "-"
+pwtxt,  ascii "/etc/passwd"
+shtxt,  ascii "/bin/sh"
+msorry, ascii "Sorry\n"
+
+#include "bio.ac"
+        constants
+abuf,                           // the argument, a character a word, and its NUL
+        .+(2*ARGPW+1)/
+lbuf,                           // a line of the password file, and its NUL
+        .+(LMX+1)/
+suE,
+assert suE <= 07570, "below the argument block"
+start 020000

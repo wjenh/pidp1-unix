@@ -1,0 +1,35 @@
+.pa 1
+.he '12/6/26''PWD (I)'
+.ti 0
+NAME		pwd  --  type the current directory's name
+.sp
+.ti 0
+SYNOPSIS	pwd
+.sp
+.ti 0
+DESCRIPTION	pwd
+types the path name of the current directory from the root:
+each directory's name after a "/", or "/" alone at the root.
+It climbs from the current directory through ".." to the
+root, finding each directory's name among its parent's
+entries, and crosses back from a device mounted on a
+directory as ".." does, so the name is the one that leads
+to the directory from the root.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	chdir, mount
+.sp
+.ti 0
+DIAGNOSTICS	"?"
+alone, when a directory on the way cannot be read,
+or the path is more than 32 directories deep.
+.sp
+.ti 0
+BUGS		pwd
+is not V1's, which had none; it is this system's.
+.sp
+.ti 0
+OWNER		--

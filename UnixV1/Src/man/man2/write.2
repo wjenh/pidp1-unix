@@ -1,0 +1,69 @@
+.pa 1
+.he '12/7/26''SYS WRITE (II)'
+.ti 0
+NAME		write  --  write on file
+.sp
+.ti 0
+SYNOPSIS	(file descriptor in AC)
+.br
+sys	write; buffer; nchars	" write = 5
+.br
+(number written in AC)
+.sp
+.ti 0
+DESCRIPTION	A file descriptor is a word returned from a
+successful open or creat call.
+.sp
+buffer is the address of nchars contiguous
+bytes which are written on the output file,
+two bytes a word, the first in the left half
+of buffer's first word.
+The number of characters actually written is returned in AC.
+It should be regarded as an error
+if this is not the same as requested.
+A file grows to 57,344 bytes at most:
+a write that would pass that writes what fits.
+.sp
+A program as1 makes counts in words:
+nchars is a count of words, and so is the number written.
+.sp
+Writes which begin at an even byte of the file
+are more efficient than any others:
+their words go straight from buffer to the file.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	creat, open, sync
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) on an error:
+bad descriptor (not open, or open for reading),
+buffer address (one not ending within the caller's bank),
+or count (a negative one).
+On a 1301 module (dsk (IV)) or a tape (tap (IV))
+with no free block, AC is -1 too;
+the file keeps what was written before the device filled,
+and its size counts it.
+The drum full halts the system.
+.sp
+.ti 0
+BUGS		On a device's special file (drum (IV), dsk (IV), tap (IV))
+an odd nchars is an error, where V1's devices took any count.
+.sp
+A file still open on a device unmounted since
+writes as an error.
+.sp
+Writes to a 1301 module (dsk (IV)) or a tape (tap (IV))
+are held in core across calls, where V1's went to the disk:
+a halt while a program runs loses that program's writes
+since the last flush, up to 30 seconds of them.
+Whenever every user waits at a prompt
+the disks and tapes are current;
+sync makes them current at once.
+.sp
+V1 halted the system when any device filled.
+.sp
+.ti 0
+OWNER		ken, dmr

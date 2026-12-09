@@ -1,0 +1,36 @@
+.pa 1
+.he '12/6/26''SYS EXIT (II)'
+.ti 0
+NAME		exit  --  terminate process
+.sp
+.ti 0
+SYNOPSIS	sys	exit	" exit = 14
+.sp
+.ti 0
+DESCRIPTION	exit
+is the normal means of terminating a process.
+All files are closed and the parent process is notified
+if it is executing a wait.
+A display the process holds (capt) is stopped.
+.sp
+This call can never return.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	wait, save
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		The process's children, running or exited,
+are given to init, which waits for them.
+Its own exit is kept for its parent's wait
+as a record, 32 records in all:
+with all of them in use the exit is not recorded,
+and the parent's wait never returns it.
+.sp
+.ti 0
+OWNER		ken, dmr

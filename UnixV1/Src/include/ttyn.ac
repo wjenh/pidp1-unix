@@ -1,0 +1,78 @@
+// ttyn.ac finds the terminal whose special file a descriptor is, as V1's
+// ttyn (III) did, for tty, mesg and write.
+// The terminal is the entry of /dev named "ttyN", N one character, whose
+// i-number is the descriptor's by fstat, on the drum, where /dev's files
+// are.
+// login.am1 keeps a separate copy.
+// Provides:
+//     ttyn    AC = a descriptor.
+//             Exit: AC = the terminal's character, N, or "x" when the
+//             descriptor is not a terminal's special file.
+// Needs unixsys.ah, and the program's "constants" after the include for
+// the literals.
+//
+// 30-Nov-2026, Claude: written, from login.am1's ttyn.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+
+#ifndef TTYN_AC
+#define TTYN_AC
+
+// ttyn -- the terminal of the descriptor in AC.
+// Exit: AC = its character, or "x".
+// IO is clobbered.  Called via jda.
+ttyn,   0
+        dap tnX
+        law 'x'
+        dac tnch
+        lac ttyn
+        cal SYSFSTAT
+        tnstb
+        spa                     // skip unless refused
+        jmp tn9
+        dio tndev
+        lac tndev
+        sza                     // skip if on the drum
+        jmp tn9
+        cal SYSOPEN
+        tndevn
+        0
+        spa                     // skip unless refused
+        jmp tn9
+        dac tnfd
+tn1,    lac tnfd
+        cal SYSREAD
+        tnent
+        020
+        sma sza i               // skip while there are entries
+        jmp tn8
+        lac tnent
+        sas tnstb+014           // skip if the descriptor's i-number
+        jmp tn1
+        lac tnent+1
+        sas [0164164]           // skip if "tt"
+        jmp tn1
+        lac tnent+2
+        rar 9s
+        and [0777]
+        sas ['y']               // skip if "y"
+        jmp tn1
+        lac tnent+3
+        sas [0040040]           // skip if the name ends after its fourth
+        jmp tn1
+        lac tnent+2
+        and [0777]
+        sad [040]               // skip unless "tty" alone
+        jmp tn1
+        dac tnch
+tn8,    lac tnfd
+        cal SYSCLOSE
+tn9,    lac tnch
+tnX,    jmp .
+tnch,   0                       // the terminal's character
+tndev,  0                       // the descriptor's device
+tnfd,   0                       // /dev
+tnent,  0; 0; 0; 0; 0; 0; 0; 0  // a directory entry of /dev
+tnstb,  0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0   // fstat's 13 words
+tndevn, 0057144; 0145166; 0040040; 0040040  // "/dev"
+
+#endif

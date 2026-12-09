@@ -1,0 +1,280 @@
+pwd
+// pwd -- type the current directory's path from the root.
+// V1 had no pwd, so this is a departure.
+// It climbs, as later Unix did, taking at each level the pair (device,
+// i-number) of "." and of "..", by sys status, which gives the device in
+// IO.
+// The pairs the same is the root.
+// Otherwise the directory's name is found among the parent's entries, the
+// parent's . and .. passed over.
+// On the same device, the name is the entry with this directory's
+// i-number.
+// Across a mount, it is the entry whose status, which crosses into the
+// device mounted there, gives this directory's pair.
+// Then sys chdir to the parent.
+// The names are typed from the top, each after a "/", or "/" alone at the
+// root.
+// A directory it cannot read, or a path deeper than MAXD, is typed as "?".
+// The process's current directory moves, the shell's does not.
+// A byte-unit program (FRUNIT, unixsys.ah).
+//
+// 24-Nov-2026, Claude: written.
+// 01-Dec-2026, Claude: bytes.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define MAXD    040             // the directories climbed at most, 32
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+go,
+        dzm nd
+        law obuf
+        dac op
+        dzm oh
+
+// This directory's pair and its parent's.
+// The root is its own parent.
+up,     law sbuf
+        cal SYSSTATUS
+        dot
+        dot
+        spa                 // skip unless an error
+        jmp fail
+        dio cdev            // the device, from IO
+        lac sbuf+014        // the i-number, after the i-node's twelve words
+        dac cur
+        law sbuf
+        cal SYSSTATUS
+        dot
+        dotdot
+        spa
+        jmp fail
+        dio pdev
+        lac sbuf+014
+        sas cur             // skip if the same i-number
+        jmp nm0
+        lac pdev
+        sad cdev            // skip unless the same device too, the root
+        jmp out
+
+// Its name in the parent, the first entry, not the parent's . or .., that
+// names this directory.
+nm0,    cal SYSOPEN
+        dotdot
+        0
+        spa
+        jmp fail
+        dac fd
+rd,     lac fd
+        cal SYSREAD
+        ent
+        020                 // an entry's 16 bytes
+        sza i               // skip unless the end, where no entry names it
+        jmp fail
+        lac ent
+        sza i               // skip if the entry is in use
+        jmp rd
+        law dot
+        jda eqn
+        sma spa             // not the parent's ., always skips (am1's skp never skips)
+        jmp rd
+        law dotdot
+        jda eqn
+        sma spa             // nor its ..
+        jmp rd
+        lac pdev
+        sas cdev            // skip if on the same device
+        jmp rx
+        lac ent
+        sas cur             // skip if it names this directory
+        jmp rd
+        jmp found
+
+// Across a mount, the entry's pair, its status crossing a directory mounted
+// on.
+// An entry that cannot be read is passed over.
+rx,     law sbuf
+        cal SYSSTATUS
+        dotdot
+        ent+1
+        spa                 // skip unless an error
+        jmp rd
+        dio xdev
+        lac sbuf+014
+        sas cur             // skip if this directory's i-number
+        jmp rd
+        lac xdev
+        sas cdev            // skip if its device too
+        jmp rd
+found,  lac fd
+        cal SYSCLOSE
+
+// The name kept, four words, and up to the parent.
+        lac nd
+        sad [MAXD]          // skip unless too deep
+        jmp fail
+        ral 2s
+        add [stk]
+        dac sp
+        law ent+1
+        dac sq
+        law i 4
+        dac sk
+nm1,    lac i sq
+        dac i sp
+        idx sq
+        idx sp
+        isp sk
+        jmp nm1
+        idx nd
+        cal SYSCHDIR
+        dotdot
+        spa
+        jmp fail
+        jmp up
+
+// The path, the last name kept first.
+out,    lac nd
+        sza                 // skip at the root itself
+        jmp ou1
+        law 057
+        jda putc
+        jmp ou3
+ou1,    lac nd
+        sza i               // skip unless all are typed
+        jmp ou3
+        sub [1]
+        dac nd
+        law 057
+        jda putc
+        lac nd
+        ral 2s
+        add [stk]
+        jda pname
+        jmp ou1
+ou3,    law 012
+        jda putc
+        lac op              // the characters, two a full word, and a half-filled last one's
+        sub [obuf]
+        dac ow
+        add ow
+        add oh
+        dac ow
+        law 1
+        cal SYSWRITE
+        obuf
+ow,     0
+        cal SYSEXIT
+
+fail,   law 1
+        cal SYSWRITE
+        mq
+        2
+        cal SYSEXIT
+
+// eqn -- test whether the entry's name, ent+1 to ent+4, is the four words
+// at AC.
+// Entry: AC = the name's address.
+// Exit: a skip if the same, no skip if not.
+// AC is clobbered, IO is preserved.  Called via jda.
+eqn,    0
+        dap eqx
+        lac eqn
+        dac pp
+        law ent+1
+        dac sq
+        law i 4
+        dac pk
+eq1,    lac i pp
+        sas i sq            // skip if the same
+        jmp eqx
+        idx pp
+        idx sq
+        isp pk
+        jmp eq1
+        idx eqx
+eqx,    jmp .
+
+// pname -- put a name's characters out, to its first space or NUL, at most
+// eight.
+// Entry: AC = the name's address.
+// AC is clobbered, IO is preserved.  Called via jda.
+pname,  0
+        dap pnx
+        lac pname
+        dac pp
+        law i 4
+        dac pk
+pn1,    lac i pp
+        rar 9s
+        and [0777]
+        sza i               // skip unless a NUL
+        jmp pnx
+        sad [040]           // skip unless a space
+        jmp pnx
+        jda putc
+        lac i pp
+        and [0777]
+        sza i
+        jmp pnx
+        sad [040]
+        jmp pnx
+        jda putc
+        idx pp
+        isp pk
+        jmp pn1
+pnx,    jmp .
+pp,     0
+pk,     0
+
+// putc -- put one character into obuf, two a word, high half first.
+// op is the word being filled, oh 1 when its high half is.
+// Entry: AC = the character.
+// AC is clobbered, IO is preserved.  Called via jda.
+putc,   0
+        dap pcx
+        lac oh
+        sza                 // skip for a word's high half
+        jmp pc1
+        lac putc
+        ral 9s
+        dac i op
+        idx oh
+        jmp pcx
+pc1,    lac i op
+        ior putc
+        dac i op
+        idx op
+        dzm oh
+pcx,    jmp .
+
+dot,    0056040; 0040040; 0040040; 0040040  // "."
+dotdot, 0056056; 0040040; 0040040; 0040040  // ".."
+mq,     0077012             // "?" and a new line
+nd,     0                   // the names kept
+cur,    0                   // this directory's i-number
+cdev,   0                   // and its device
+pdev,   0                   // the parent's device
+xdev,   0                   // an entry's device, across a mount
+fd,     0
+sp,     0
+sq,     0
+sk,     0
+op,     0
+oh,     0
+ent,    0; 0; 0; 0; 0; 0; 0; 0      // a directory entry, its i-number, name and unique number
+sbuf,   0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0  // status's i-node and i-number
+        constants
+stk,                        // the names, four words each, the lowest first
+        .+(MAXD*4)/
+obuf,                       // the path, at most MAXD names of nine characters and a new line
+        .+(((MAXD*011)+2)/2)/
+pwE,
+assert pwE <= 07700, "below the argument block"
+start 020000

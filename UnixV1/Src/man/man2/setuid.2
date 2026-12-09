@@ -1,0 +1,31 @@
+.pa 1
+.he '12/6/26''SYS SETUID (II)'
+.ti 0
+NAME		setuid  --  set user ID
+.sp
+.ti 0
+SYNOPSIS	(user ID in AC)
+.br
+sys	setuid	" setuid = 12
+.sp
+.ti 0
+DESCRIPTION	The user ID of the current process is set to
+the argument in AC.
+Both the effective and the real user ID are set.
+This call is only permitted to the super-user.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	getuid
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) if the current user ID
+is not that of the super-user.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

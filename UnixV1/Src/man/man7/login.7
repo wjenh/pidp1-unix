@@ -1,0 +1,59 @@
+.pa 1
+.he '11/3/71''LOGIN, LOGOUT (VII)'
+.ti 0
+NAME		logging in and logging out
+.sp
+.ti 0
+SYNOPSIS	--
+.sp
+.ti 0
+DESCRIPTION	UNIX
+must be called from an appropriate terminal.
+The terminals are the DCS2 lines, each reached by telnet;
+any terminal using the ASCII character set will serve.
+
+It is also necessary to have
+a valid UNIX user ID and (if desired) password.  These
+may be obtained from the system administrators.
+
+When a connection is established
+UNIX types out "PDP-1 login:"; you respond with
+your user name, and, if "Password:" is typed, with a password.
+If the login was successful, the "@" character
+is typed by the Shell to indicate
+login is complete and commands may be issued.
+A message of the day may be typed if there are any announcements.
+Also, if there is a file called "mailbox", you are notified
+that someone has sent you mail.
+(See the mail command.)
+
+Logging out is simple by comparison (in fact, sometimes too simple).
+Simply generate an end-of-file at Shell level by using
+the EOT character; the "PDP-1 login:" message will appear again to
+indicate that you may log in again.
+
+It is also possible to log out simply by hanging up the terminal;
+this simulates an end-of-file on the typewriter.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	init
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		Hanging up
+on programs which never read
+the typewriter or which ignore end-of-files
+is very dangerous; in the worst cases,
+the programs can only be halted by restarting the system.
+.sp
+The prompt is "PDP-1 login:", where V1's was "login:".
+Passwords are kept in /etc/passwd as plain text.
+There is no /tmp/wtmp.
+.sp
+.ti 0
+OWNER		ken, dmr

@@ -1,0 +1,672 @@
+// The kernel's fourth part, after 1970's s4.s, the free map, copying, the
+// cache, the drum driver, the halt and the far call.
+// Bank 0, the window open.
+// Needs unix.ah.
+// Unless its header says otherwise, a routine here is called via jda and
+// returns by a dap-form jmp, and none is re-entered.
+
+// alloc -- allocate a block, the first free one in the free map, as V1's
+// alloc.
+// The search starts at alMw, below which no word holds a free bit.
+// The block is zeroed on the drum, and dskbuf holds its zeros.
+// The block is on dkDev, the loaded i-node's device.
+// Another device's map is searched through the cache, and its writes and
+// the zeros' are deferred (dev.ac, aldev).
+// Exit: AC = the block number.
+// IO is clobbered.  Called via jda.
+// Halts HDISK when no block is free on the drum, and is error on another
+// device.
+alloc,  0
+        dap alX
+        idx uKch            // the call changes the file system
+        lac dkDev
+        sza                 // skip on the drum
+        jmp i [aldev:1]
+        lac alMw
+        dac alI
+al1,    lac alI
+        sas [FMAPW]         // skip when past the map's last word
+        jmp al2
+        law HDISK
+        jmp halt
+al2,    add [FMAP]
+        dac alP
+        lac i alP
+        sza                 // skip if none is free here (-0 is all free)
+        jmp al3
+        idx alI
+        jmp al1
+al3,    dac alW             // the leftmost bit set, the lowest block
+        dzm alK
+        lac [0400000]
+        dac alM
+al4,    lac alW
+        and alM
+        sza                 // skip unless found
+        jmp al5
+        lac alM
+        rar 1s
+        dac alM
+        idx alK
+        jmp al4
+al5,    lac alW
+        xor alM             // the block taken
+        dac i alP
+        dzm savblk          // the map is written at the call's exit
+        lac alI
+        dac alMw
+        mul [MAPBITS]
+        scr 1s
+        dio alB             // alI x MAPBITS, from IO
+        lac alB
+        add alK
+        dac alB
+        lac [dskbuf]
+        dac cpDst
+        law BLKW
+        jda copyz
+        lac alB
+        jda dskwr
+        lac alB
+alX,    jmp .
+
+// free -- free a block, its bit in the free map set, as V1's free.
+// A block below the map's end is never free, and halts HBLOCK, as one past
+// FSLAST does.
+// On another device than the drum, dkDev, its map's word is set through the
+// cache (dev.ac, frdev).
+// Entry: AC = the block number.
+// AC and IO are clobbered.  Called via jda.
+free,   0
+        dap frX
+        idx uKch
+        lac dkDev
+        sza                 // skip on the drum
+        jmp i [frdev:1]
+        lac free
+        jda chkblk
+        sub [FMAPB+FMAPN]
+        sma                 // skip if below the data
+        jmp fr1
+        law HBLOCK
+        jmp halt
+fr1,    lio free
+        cla
+        scl 1s              // div wants the dividend shifted left one
+        div [MAPBITS]
+        hlt                 // never, the divisor not being 0
+        dac alI             // its word
+        dio alK             // its bit, from the left
+        dzm alJ
+        lac [0400000]
+        dac alM
+fr2,    lac alJ
+        sad alK             // skip unless the bit is reached
+        jmp fr3
+        lac alM
+        rar 1s
+        dac alM
+        idx alJ
+        jmp fr2
+fr3,    lac alI
+        add [FMAP]
+        dac alP
+        lac i alP
+        ior alM
+        dac i alP
+        dzm savblk          // the map is written at the call's exit
+        lac alI
+        sub alMw
+        sma                 // skip if below where alloc's search starts
+        jmp frX
+        lac alI
+        dac alMw
+frX,    jmp .
+
+#include "copy.ac"
+
+// copyz -- clear words in any bank.
+// Entry: AC = the count, 1 or more; cpDst = a 16-bit address.
+// Exit: cpDst one past the last word.
+// AC is clobbered, IO is preserved.  Called via jda.
+copyz,  0
+        dap czX
+        lac copyz
+        cma
+        dac cpCnt
+czL,    dzm i cpDst
+        idx cpDst
+        isp cpCnt
+        jmp czL
+czX,    jmp .
+#if CALLCOUNT
+ccTag,  0                   // the class copy counts in, CCTOTHER but where set
+#endif
+
+// srcdbs -- find a block of dkDev in the cache.
+// A buffer is its block number, 0 while free, its device, and its 64 words.
+// The device is compared only where the block number matches, so the
+// drum's search costs little.
+// Most searches ask for a block one of the last two found, a directory read
+// an entry at a time, an i-node fetched twice, and a read's i-node block
+// and data block in turn.
+// So the buffers the last two searches found, sdM then sdM2, are tried
+// first.
+// Their block and device words decide, so nothing that reuses or frees a
+// buffer has to forget them.
+// Entry: AC = the block number, 0 finding a free buffer, of any device.
+// Exit: found, no skip, dbP at its buffer; not found, a skip.
+// AC is clobbered, IO is preserved.  Called via jda.
+srcdbs, 0
+        dap sdX
+        lac srcdbs
+        sza i               // skip unless a free buffer is sought
+        jmp sd0
+        sas i sdM           // skip if the memo's buffer holds this block number
+        jmp sdm1
+        lac sdM
+        jmp sdm2
+sdm1,   lac srcdbs
+        sas i sdM2          // skip if the second memo's does
+        jmp sd0
+        lac sdM2
+sdm2,   dac dbP
+        add [1]
+        dac dbQ
+        lac i dbQ
+        sas dkDev           // skip if of this device too
+        jmp sd0
+        jmp sdX
+sd0,    law i NDSKBS
+        dac dbN
+        lac [DSKBS]
+        dac dbP
+sd1,    lac srcdbs
+        sad i dbP           // skip if not this buffer's block
+        jmp sd3
+sd2,    lac dbP
+        add [DSKBW]
+        dac dbP
+        isp dbN
+        jmp sd1
+        idx sdX
+sdX,    jmp .
+sd3,    sza i               // skip unless a free buffer is sought
+        jmp sdX
+        lac dbP
+        add [1]
+        dac dbQ
+        lac i dbQ
+        sas dkDev           // skip if this device's
+        jmp sd2
+        lac sdM
+        dac sdM2
+        lac dbP
+        dac sdM
+        jmp sdX
+
+// The cache's order, dbOrd, and dbuse, which makes a buffer the most recent,
+// are in bank 016 (k4.ac), for bank 0's room.
+
+// dbtake -- a buffer for a block not in the cache, a free one, else the
+// least recent.
+// While a write may be held, it is the least recent clean one, or with
+// none, the least recent once every held write is made.
+// Exit: dbP = the buffer.
+// AC and IO are clobbered.  Called via jda.
+dbtake, 0
+        dap dtX
+        cla
+        jda srcdbs
+        jmp dtX             // a free buffer, at dbP
+        lac i [dbOrd:016]
+        dac dbP
+#if DRUMRESTART
+        lac pinAny
+        sza                 // skip unless a buffer is pinned
+        jsp i [dbpick:1]    // the least recent not pinned (k1.ac)
+#endif
+        lac i [dbDty:2]
+        sza                 // skip unless a held write may wait
+        jsp i [dbclean:016] // a clean one (k4.ac)
+dtX,    jmp .
+
+// collapse -- put dskbuf in the cache as block dskaddr of dskdev, which is
+// dkDev, the most recent.
+// It goes in its buffer when it is there already, else a free one or the
+// least recent.
+// Block 0, a mounted device's system block (dev.ac, sysMount and mstore),
+// is left out, since 0 marks a buffer free, so srcdbs would take any free
+// buffer for it, and dskbuf keeps it anyway.
+// AC and IO are clobbered.  Called via jda.
+collapse, 0
+        dap clX
+        lac dskaddr
+        sza i               // skip unless block 0
+        jmp clX
+        jda srcdbs
+        jmp cl1             // there already, at dbP
+        jda dbtake
+cl1,    lac dskaddr
+        dac i dbP
+        jsp i [dbuse:016]   // (k4.ac)
+        lac dbP
+        add [1]
+        dac cpDst
+        lac dskdev
+        dac i cpDst
+        idx cpDst
+        lac [dskbuf]
+        dac cpSrc
+        law BLKW
+        jda copy
+clX,    jmp .
+
+// dskrd -- read a block of dkDev into dskbuf, from the cache when it is
+// there.
+// Entry: AC = the block number, 2 to FSLAST on the drum, else the halt
+//        HBLOCK; on another device within its blocks, else error (chkblk).
+// AC and IO are clobbered.  Called via jda.
+dskrd,  0
+        dap drX
+        lac dskrd
+        jda chkblk
+        sad dskaddr         // skip if not in dskbuf already
+        jmp dr2
+dr3,    dac dskaddr
+        lac dkDev
+        dac dskdev
+        lac dskaddr
+        sza i               // skip unless block 0, never in the cache (collapse)
+        jmp dr4
+        jda srcdbs
+        jmp dr1             // in the cache
+dr4,    dzm dioWr
+        lac [dskbuf]
+        dac dsCore
+        lac dskaddr
+        jda dskio
+        jda collapse
+        jmp drX
+dr2,    lac dskdev
+        sad dkDev           // skip unless the same device's
+        jmp drX
+        lac dskrd
+        jmp dr3
+dr1,    jsp i [dbuse:016]   // its words to dskbuf
+        lac dbP
+        add [2]
+        dac cpSrc
+        lac [dskbuf]
+        dac cpDst
+        law BLKW
+        jda copy
+drX,    jmp .
+
+// dskget, dskput -- a block's words where they lie, for the kernel's
+// reading.
+// They are dskbuf's when it holds the block (what dskrd would give), else
+// its buffer's in the cache, read from the drum into a free or the least
+// recent buffer when it is not there.
+// dskbuf, dskaddr and dskdev are left alone.
+// The words are good until the next routine here, and nothing may be
+// written to them.
+// A block readi reads in, a file's data, used once, is left the least
+// recent, the next to go.
+// So a long read does not push out the i-node and indirect blocks every
+// call wants, which on a tape cost a search each.
+// readi's call is known by its return.
+// dskput is its entry for writing, the block's words in its buffer, to be
+// changed there and written by dskpw (k4.ac), so that a write moves only
+// its words, not the whole block to dskbuf and back.
+// The buffer is then the most recent, as collapse makes it, and dbP names
+// it.
+// dskbuf, when it holds the block, is forgotten, as mount forgets it, since
+// it will not hold the words written.
+// The cache holds every block dskbuf may (collapse).
+// A miss is read as a read's is, but never as the drum's restart, which a
+// write's dskrd never is.
+// Entry: AC = the block number of dkDev, checked as dskrd checks it.
+// Exit: AC = a 16-bit pointer to the block's first word.
+// IO is clobbered.  Called via jda.
+dskput, 0
+        dap dgtX
+        lac dskput
+        dac dskget
+        law 1
+        dac dgPut
+        lac dskget
+        jmp dgt0
+dskget, 0
+        dap dgtX
+        dzm dgPut
+        lac dskget
+dgt0,   jda chkblk
+        sas dskaddr         // skip if in dskbuf
+        jmp dgt1
+        lac dskdev
+        sad dkDev           // skip unless the same device's
+        jmp dgt4
+        lac dskget
+dgt1,   jda srcdbs
+        jmp dgt2            // in the cache
+#if DRUMRESTART
+        lac dgPut
+        sza                 // skip for a read
+        jmp dgt3            // a write's, with no restart
+        jmp i [rsmiss:1]    // a restart, unless it declines to dgt3 (k1.ac)
+dgt3,
+#endif
+        jda dbtake
+        dzm i dbP           // free while it fills, in case the transfer fails
+        lac dbP
+        add [1]
+        dac dsCore
+        lac dkDev
+        dac i dsCore        // its device
+        idx dsCore
+        dzm dioWr
+        lac dskget
+        jda dskio
+        lac dskget
+        dac i dbP
+        lac dgtX
+        sas [jmp rwget]     // skip if readi's, left the least recent
+dgt2,   jsp i [dbuse:016]
+        lac dbP
+        add [2]
+dgtX,   jmp .
+dgt4,   lac dgPut
+        sza                 // skip for a read, dskbuf's words
+        jmp dgt5
+        lac [dskbuf]
+        jmp dgtX
+dgt5,   dzm dskaddr         // a write's, dskbuf forgotten, the cache's words taken
+        dzm dskdev
+        lac dskget
+        jmp dgt1
+dgPut,  0                   // nonzero when dskput's
+#if DRUMRESTART
+// rswt -- the restart's hold (k1.ac, rsmiss), the restart's transfer
+// waited out, and the cache searched again, since that block may be this
+// one.
+// It is here, so that bank 1 code that called dskget by K0 is not entered
+// by K0 a second time.
+// Reached by jmp, going on in dskget.
+rswt,   jda twait
+        lac dskget
+        jmp dgt1
+#endif
+
+// dskwr -- write dskbuf to a block of dkDev, and through to the cache.
+// dskbuf holds that block after.
+// With dwCls set, a 1301 module's or a tape's write is held, its buffer
+// marked with dwCls's class and written later (k4.ac, dbmark; dsk.ac,
+// dbflush).
+// The drum's is made now.
+// dwCls is cleared.
+// Entry: AC = the block number, checked as dskrd checks it.
+// AC and IO are clobbered.  Called via jda.
+dskwr,  0
+        dap dwX
+        idx uKch
+        lac dskwr
+        jda chkblk
+        dac dskaddr
+        lac dkDev
+        dac dskdev
+        law 1
+        dac dioWr
+        lac [dskbuf]
+        dac dsCore
+        lac dskwr
+        jda dskio
+        jda collapse
+        lac dskaddr
+        sza i               // skip unless block 0, which has no buffer (collapse)
+        jmp dw1
+        jsp i [dbmark:016]  // its buffer's class (k4.ac)
+        jmp dwX
+dw1,    dzm dwCls           // as dbmark clears it, block 0's write never deferred
+dwX,    jmp .
+
+// chkblk -- a block number checked against the file system, as 1970's
+// betwen d2 d7999 before each transfer.
+// On the drum it must be 2 to FSLAST, on another device, dkDev, within its
+// blocks from 2 (dev.ac, ckdev).
+// Entry: AC = the block number.
+// Exit: AC unchanged.
+// Outside the drum's, the halt HBLOCK, and outside another device's, error.
+// IO is preserved.  Called via jda.
+chkblk, 0
+        dap ckX
+        lac dkDev
+        sza                 // skip on the drum
+        jmp i [ckdev:1]
+        lac chkblk
+        sub [FSFIRST]
+        spa                 // skip if 2 or more
+        jmp ck1
+        lac chkblk
+        sub [FSLAST+1]
+        spa                 // skip if past the last
+        jmp ck2
+ck1,    law HBLOCK
+        jmp halt
+ck2,    lac chkblk
+ckX,    jmp .
+
+// dskio -- move a block between core and dkDev, one transfer.
+// On the drum it is by drgo, block b being slot b mod 64 of field b / 64,
+// at word 64 x ((slot x INTERLEAVE) mod 64) of its field.
+// Another device's goes to its driver (dev.ac, devio), which fails it while
+// there is none.
+// dskaddr and dskdev, what dskbuf holds, are the callers'.
+// Entry: AC = the block number; dioWr = 0 to read, else to write; dsCore =
+//        the 16-bit core address, dskbuf or a buffer in the cache.
+// AC and IO are clobbered.  Called via jda.
+dskio,  0
+        dap dsX
+#if CALLCOUNT
+        jsp i [ccdsk:016]   // counted (k4.ac)
+#endif
+        lac dkDev
+        sza                 // skip on the drum
+        jmp i [devio:1]
+        lac dskio
+dsdrum, dac dsB             // the drum's block
+        and [077]           // the slot
+        mul [INTERLEAVE]
+        scr 1s
+        dio dsT             // slot x INTERLEAVE, from IO
+        lac dsT
+        and [077]
+        ral 6s              // its first word in the field
+        dac dsFa
+        lac dsB
+        and [07700]
+        ral 6s              // the field, in bits 1-5
+        ior dsFa
+        dac dsFa
+        law BLKW
+        dac dsN
+dsgo,   jda drgo            // a driver's drum transfer too (dev.ac, devio)
+dsX,    jmp .
+
+// drgo -- one drum transfer, the busy bit polled, ten tries on an error,
+// then the halt HDRUM.
+// The transfer's end break is taken by brk, which does nothing for it.
+// At the cold start, with breaks off, it waits, and the cold start clears
+// it.
+// dskio's blocks and the swap area's images (k1.ac) both come here.
+// Entry: dsFa = the field in bits 1-5 and the first word in bits 6-17; dsN =
+//        the words, 1 to 07777, or 0 for the whole field; dioWr = 0 to
+//        read, else to write; dsCore = the 16-bit core address.
+// AC and IO are clobbered.  Called via jda.
+drgo,   0
+        dap dgoX
+#if DRUMRESTART
+dg0,    lac asyBuf
+        sza i               // skip while a restart's transfer runs
+        jmp dg1
+        jda twait           // one transfer at a time, so wait for its end
+        jmp dg0
+dg1,
+#endif
+        law i DRTRIES
+        dac dsTry
+ds1,    lac dsFa
+        dac dsT
+        lac dioWr
+        sza                 // skip for a read
+        jmp ds2
+        lac dsFa
+        ior [DRMRD]
+        dac dsT
+ds2,    lio dsT
+        dia
+        lac dsN
+        dac dsT
+        lac dioWr
+        sza i               // skip for a write
+        jmp ds3
+        lac dsFa
+        and [FIELDBITS]
+        ior [DRMWRT]
+        ior dsN
+        dac dsT
+ds3,    lio dsT
+        dwc
+        lio dsCore
+        dcl
+#if DRUMHOLD
+#if DRUMHOLD == 1
+        lac dsN
+        sas [BLKW]          // skip if a block, which spins, the interleave leaving no time for the hold
+#endif
+        jda twait           // other processes run meanwhile (hold.ac)
+#endif
+ds4,    cks                 // busy until the last word has moved
+        dio dsT
+        lac dsT
+        and [CKSDRM]
+        sza
+        jmp ds4
+        cli
+        t23dra
+        dio dsT
+        lac dsT
+        and [DRERR]
+        sza i               // skip on an error
+        jmp dgoX
+        isp dsTry
+        jmp ds1
+        law HDRUM
+        jmp halt
+dgoX,   jmp .
+
+// syssav -- write the system block and the free map if a call changed
+// them.
+// First each mounted device's system block that changed is written
+// (dev.ac, svdev).
+// Then the drum's, sysdata, then zeros, to block 0, and FMAP to its blocks,
+// past the cache.
+// sysdata is copied with breaks off, since the break routine adds to its
+// time.
+// dskaddr and dskdev are cleared after, since dskbuf holds the system block
+// and no block dskrd may take.
+// AC and IO are clobbered.  Called via jda.
+syssav, 0
+        dap ssX
+        lac nDirty
+        sza                 // skip unless another device's system block changed
+        jsp i [svdev:1]     // written (dev.ac)
+        lac savblk
+        sza                 // skip if the map or the system block changed
+        jmp ssX
+        dzm dkDev           // the drum's
+        lac [dskbuf]
+        dac cpDst
+        law BLKW
+        jda copyz
+        lac [sysdata]
+        dac cpSrc
+        lac [dskbuf]
+        dac cpDst
+        lsm
+        law SYSDLEN
+        jda copy
+        esm
+        law 1
+        dac dioWr
+        dac savblk
+        lac [dskbuf]
+        dac dsCore
+        cla
+        jda dskio
+        lac [FMAP]
+        dac dsCore
+        law FMAPB
+        jda dskio
+        lac [FMAP+BLKW]
+        dac dsCore
+        law FMAPB+1
+        jda dskio
+assert FMAPN == 2, "syssav writes two map blocks"
+        dzm dskaddr
+        dzm dskdev          // no device's block 0 either
+ssX,    jmp .
+
+// halt -- stop the machine, the kernel unable to go on.
+// The reason is typed on the operator's console by halt1 in bank 1 (k1.ac),
+// then kept in hltwhy.
+// Entry: AC = the reason, an H define of unix.ah; the window open.
+// Reached by jmp, and never returns.
+halt,   dac hltRsn
+        jmp i [halt1:1]
+
+// fcall -- a bank 0 routine called from another bank (k1.ac's K0), since
+// jda cannot reach another bank.
+// The routine is one called by jda that returns by its dap-form jmp, with
+// or without a skip.
+// That return comes back here and goes on to the caller through the return
+// kept on fcStk.
+// Calls nest, FCDEPTH deep, since code reached this way may use K0 itself
+// (alloc's aldev and free's frdev on a device, dev.ac; tmdir, time.ac).
+// A deeper nesting halts HFCALL.
+// sysent empties the stack, since error and a restart leave a call from
+// any depth.
+// A routine called this way must not swap, which would resume another
+// process's K0 over this one's.
+// Every far call comes through here, so it is kept short.
+// The return is stored before the depth is checked, a call one too deep
+// storing it in fcStk's guard word, and the return is taken off inline on
+// each path.
+// Entry: AC = the 16-bit return; IO = jda the routine (K0); fcA = its AC.
+// Exit: AC and IO as the routine left them, with its skip.
+// Called via jsp i.
+fcall,  dio fcI
+        dac i fcSp          // the return, kept
+        idx fcSp
+        sad [fcStE]         // skip unless it went in the guard word
+        jmp fcFull
+        lac fcA
+fcI,    0                   // jda the routine
+        jmp fc1
+        dac fcA             // a skip, AC kept
+        law i 1             // the return taken off fcStk, IO kept
+        add fcSp
+        dac fcSp
+        lac i fcSp
+        add [1]
+        jmp fc2
+fc1,    dac fcA
+        law i 1             // the return taken off fcStk, IO kept
+        add fcSp
+        dac fcSp
+        lac i fcSp
+fc2,    dac fcR
+        lac fcA
+        jmp i fcR
+fcFull, law HFCALL
+        jmp halt

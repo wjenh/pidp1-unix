@@ -1,0 +1,2127 @@
+ed
+// ed [name] -- V1's text editor, as V1's manual, ed (I), describes it.
+// Where the manual is silent it does as V1's ed binary of 1972 does.
+// The addresses, the regular expressions and the temporary file follow V1's
+// ed.
+// The commands are a c d e g i l p q r s w = ! and a new line, any of them
+// but e, r, w, g and ! taking a "p" after it.
+// Every error types "?" and drops the rest of the line typed.
+// A name given is read as e reads it.
+// The text is kept in /tmp/etma (etmb ... etmz when it is taken), a line's
+// characters stored there once and never moved.
+// The bank keeps one word a line, its offset in the file, the sign marking a
+// line for g.
+// The lines are as many as the bank's room past the program (insln), each at
+// most LMAX characters, and the file's text TMAX characters, each a departure
+// from the manual's 1,500 lines of 256 characters.
+// Where the manual and the binary differ, ed does as the manual says.
+// Numbers are decimal, k and f are not commands, and a and c are not taken
+// in g's list.
+// The interrupt key types "?" and returns to the commands, the lines already
+// typed kept; the quit key is ignored, as the binary does.
+// ! runs the rest of its line through /etc/msh, which reads it from the
+// terminal, and types "!" when it ends.
+// A byte-unit program, in /bin.
+//
+// 01-Dec-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define LMAX    0400            // a line's characters, 256 (V1's manual), its new line after them
+#define RMAX    0200            // the replacement's characters, 128
+#define EMAX    0100            // the expression's words
+#define GMAX    0100            // g's command list, with its NUL, 64, the binary's
+#define FMAX    077             // a file name's characters, 63, the kernel's PATHMAX
+#define STKW    077             // the matcher's 21 frames, three words each
+#define TMAX    0160000         // the temporary file's bytes, 57,344, a file's largest
+#define TBLK    0200            // the temporary file's block, 128 bytes
+#define FOLD    062             // l's characters on a line, 50, the binary's
+#define MARK    0400000         // a line marked by g, in its table word
+
+// The expression's words.
+// An element is its kind times 01000 and its character; a class's kind word
+// is followed by its characters, a word each, and a 0.
+// STAR is added to a starred element's kind.
+// A word of 0 ends the expression.
+// exprbuf's first word is 1 for one beginning "^", 2 for any other, 0 for
+// none kept.
+#define CCHR    01000
+#define CDOT    02000
+#define CCCL    03000
+#define CNCL    04000
+#define CDOL    05000
+#define STAR    010000
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The keys, the temporary file, and a name given read as e reads it.
+go,     cal SYSINTR             // the key caught only when not ignored, as
+        0                       // by &, V6's idiom
+        sza i                   // skip unless it was ignored
+        jmp gok
+        cal SYSINTR
+        onintr
+gok,    cal SYSQUIT
+        0
+        jda tinit
+        law 012
+        dac lastc
+// The arguments are four-word slots after the count word 07777 names, the
+// command's name first; the count is four times theirs.
+        lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [2]
+        spa                     // skip if a name is given
+        jmp cmd
+        law rhsbuf
+        dac argo
+        lac ap
+        add [5]
+        jda argp
+        law filebuf
+        dac fpto
+        law rhsbuf
+        jda fpack
+        law filebuf
+        jda fsave
+        jmp eread
+
+// The command loop reads the addresses, then the command.
+cmd,    dzm pflag
+        jda addrs
+        sad [012]
+        jmp cnl
+        sad ['p']
+        jmp cp
+        sad ['l']
+        jmp cl
+        sad ['a']
+        jmp ca
+        sad ['i']
+        jmp ci
+        sad ['c']
+        jmp cc
+        sad ['d']
+        jmp cd
+        sad ['s']
+        jmp cs
+        sad ['g']
+        jmp cg
+        sad ['=']
+        jmp ceq
+        sad ['e']
+        jmp ce
+        sad ['r']
+        jmp cr
+        sad ['w']
+        jmp cw
+        sad ['q']
+        jmp cq
+        sad ['!']
+        jmp cbang
+        jmp err
+
+// A command done types the current line when a "p" followed it.
+done,   lac pflag
+        sza i                   // skip if "p" was typed
+        jmp cmd
+        lac dot
+        sza i                   // skip unless no line
+        jmp err
+        jda pline
+        jmp cmd
+
+// Any error types "?", closes a file being read or written, and drops the
+// rest of the line typed, unless g's list was running, whose line is all
+// read.
+err,    law qmark
+        jda puts
+        jda fclose
+        lac gflag
+        sza                     // skip unless g's list ran
+        jmp er2
+        lac lastc
+er1,    sad [012]
+        jmp er2
+        jda tgetc
+        jmp er1
+er2,    dzm gflag
+        dzm peekc
+        jmp cmd
+
+// The interrupt key drops what is kept to type, closes a file being read or
+// written, types "?", and goes back to the commands.
+// The kernel enters here with the call in progress abandoned.
+onintr, cal SYSINTR
+        onintr
+        jda fclose
+        dzm bocnt
+        law bobuf
+        dac bowp
+        dzm bohf
+        dzm gflag
+        dzm peekc
+        law 012
+        dac lastc
+        law qmark
+        jda puts
+        jmp cmd
+
+// A new line alone types the line after the current one, or the last line
+// addressed, and makes it current.
+cnl,    lac adrflg
+        sza                     // skip unless an address was typed
+        jmp cn1
+        lac dot
+        add [1]
+        dac addr1
+        dac addr2
+cn1,    jda testa
+        lac addr2
+        sza i                   // skip unless line 0
+        jmp err
+        dac dot
+        jda pline
+        jmp cmd
+
+// (.,.)p and (.,.)l type each line, the last made current.
+cl,     law 1
+        jmp cp0
+cp,     cla
+cp0,    dac lflag
+        jda setdot
+        jda nonzero
+        jda newline
+        lac addr1
+        dac wl
+cp1,    lac wl
+        dac pl
+        lac lflag
+        sza                     // skip for p
+        jmp cp2
+        lac pl
+        jda pline
+        jmp cp3
+cp2,    lac pl
+        jda lline
+cp3,    lac wl
+        sad addr2
+        jmp cp4
+        idx wl
+        jmp cp1
+cp4,    lac addr2
+        dac dot
+        jmp done
+
+// ($)= types the line's number, nothing changed; an empty buffer is "?".
+ceq,    jda setall
+        jda newline
+        lac addr2
+        jda pnum
+        jmp done
+
+// (.,.)d takes the lines out; the current line is the one after them, or
+// the last.
+cd,     jda setdot
+        jda nonzero
+        jda newline
+        jda delln
+        lac addr1
+        dac dot
+        lac dol
+        sub dot
+        sma                     // skip if past the last line
+        jmp done
+        lac dol
+        dac dot
+        jmp done
+
+// (.)a, (.)i and (.,.)c put the text typed after the line, before it, or in
+// place of the lines.
+// Inside g's list only i is taken, and it reads its text from the list, so
+// it takes none (the binary's way).
+ca,     lac gflag
+        sza                     // skip unless in g's list
+        jmp err
+        jda setdot
+        jda newline
+        lac addr2
+        dac dot
+        jmp input
+ci,     jda setdot
+        jda nonzero
+        jda newline
+        lac addr2
+        sub [1]
+        dac dot
+        jmp input
+cc,     lac gflag
+        sza                     // skip unless in g's list
+        jmp err
+        jda setdot
+        jda nonzero
+        jda newline
+        jda delln
+        lac addr1
+        sub [1]
+        dac dot
+// The lines typed, each put after the current line and made current, to a
+// line of "." alone.
+input,  law linebuf
+        dac rfp
+in1,    jda tgetc
+        dac i rfp
+        sad [012]
+        jmp in2
+        idx rfp
+        sad [linebuf+LMAX+1]    // skip unless too long
+        jmp err
+        jmp in1
+in2,    lac rfp
+        sas [linebuf+1]         // skip for one character and the new line
+        jmp in3
+        lac linebuf
+        sad ['.']
+        jmp done
+in3,    jda putln
+        jda insln
+        jmp input
+
+// e name empties the buffer and reads the file; the name typed is
+// remembered.
+// A blank must follow the e, as the binary has it.
+ce,     jda setna
+        jda tgetc
+        sas [040]               // skip for a blank
+        jmp err
+        dac peekc
+        jda eclear
+        law 1
+        jda filnam
+        jmp rdf
+eread,  jda eclear
+        jmp rdf
+
+// ($)r [name] reads the file after the line, the last line read made
+// current, and types its characters' count.
+cr,     jda setdol
+        cla
+        jda filnam
+        lac addr2
+        dac dot
+// The file named in filebuf is read after the current line, each line put
+// in, its characters counted, NULs passed over, a last line with no new
+// line dropped (V1's rdfile and fchar).
+// ibuf holds its blocks meanwhile.
+rdf,    cal SYSOPEN
+        fslot
+        0
+        spa                     // skip if opened
+        jmp err
+        dac ffd
+        dzm count
+        dzm fcnt
+        law 1
+        dac iblk
+rf1,    law linebuf
+        dac rfp
+rf2,    jda fchar
+        jmp rf9
+        dac i rfp
+        sad [012]
+        jmp rf3
+        idx rfp
+        sad [linebuf+LMAX+1]    // skip unless too long
+        jmp err
+        jmp rf2
+rf3,    jda putln
+        jda insln
+        jmp rf1
+rf9,    jda fclose
+        law 1
+        dac iblk
+        lac count
+        jda pnum
+        jmp cmd
+
+// (1,$)w [name] writes the lines to the file, made with mode 017, and types
+// its characters' count; the current line is unchanged.
+cw,     jda setall
+        cla
+        jda filnam
+        law 017
+        cal SYSCREAT
+        fslot
+        spa                     // skip if made
+        jmp err
+        dac ffd
+        jda flush
+        lac ffd
+        dac bofd
+        dzm count
+        lac addr1
+        dac wl
+w1,     lac wl
+        jda getline
+        law linebuf
+        dac plp
+w2,     lac i plp
+        dac wc
+        jda putc
+        idx count
+        lac wc
+        sad [012]
+        jmp w3
+        idx plp
+        jmp w2
+w3,     lac wl
+        sad addr2
+        jmp w4
+        idx wl
+        jmp w1
+w4,     jda flush
+        law 1
+        dac bofd
+        jda fclose
+        lac count
+        jda pnum
+        jmp cmd
+
+// q removes the temporary file and ends ed.
+cq,     jda setna
+        jda newline
+        jmp quit
+
+// (.,.)s/expression/replacement/ replaces the first match on each line the
+// expression matches, "&" by the text matched, "\&" a "&"; the last line
+// changed is made current.
+// Any delimiter but a blank or a new line is taken, blanks before it passed
+// over.
+// It is "?" when no line matches.
+cs,     jda setdot
+        jda nonzero
+cs1,    jda tgetc
+        sad [040]
+        jmp cs1
+        sad [012]
+        jmp err
+        dac sdl
+        jda compile
+        law rhsbuf
+        dac rfp
+// The replacement, a quoted character marked by 01000 above it.
+cs2,    jda tgetc
+        sas ['\\']              // skip for a "\"
+        jmp cs3
+        jda tgetc
+        sad [012]
+        jmp err
+        ior [01000]
+        jmp cs4
+cs3,    sad [012]
+        jmp err
+        sad sdl
+        jmp cs5
+cs4,    dac i rfp
+        idx rfp
+        sad [rhsbuf+RMAX]       // skip unless full
+        jmp err
+        jmp cs2
+cs5,    dzm i rfp
+        jda newline
+        dzm sfnd
+        lac addr1
+        dac wl
+cs6,    lac wl
+        jda execute
+        jmp cs7
+        jda dosub
+        law 1
+        dac sfnd
+        lac wl
+        dac dot
+cs7,    lac wl
+        sad addr2
+        jmp cs8
+        idx wl
+        jmp cs6
+cs8,    lac sfnd
+        sza i                   // skip if a line was changed
+        jmp err
+        jmp done
+
+// (1,$)g/expression/commands marks every line the expression matches, then
+// for each marked line in turn, made current, runs the commands, read from
+// gbuf by tgetc.
+// "\" and a new line keep the new line in the list.
+// g inside g, and a and c in its list, are "?" (V1's manual).
+cg,     lac gflag
+        sza                     // skip unless in g's list
+        jmp err
+        jda setall
+cg1,    jda tgetc
+        sad [040]
+        jmp cg1
+        sad [012]
+        jmp err
+        jda compile
+        law gbuf
+        dac rfp
+        dzm gbs
+cg2,    jda tgetc
+        dac gc
+        sas [012]               // skip for a new line
+        jmp cg3
+        lac gbs
+        sza i                   // skip after a "\"
+        jmp cg6
+        lac rfp
+        sub [1]
+        dac rfp
+        dzm gbs
+        jmp cg4
+cg3,    dzm gbs
+        sas ['\\']              // skip for a "\"
+        jmp cg4
+        law 1
+        dac gbs
+cg4,    lac gc
+        dac i rfp
+        idx rfp
+        sad [gbuf+GMAX-1]       // skip unless full
+        jmp err
+        jmp cg2
+cg6,    lac gc
+        dac i rfp
+        idx rfp
+        dzm i rfp
+// Every mark off, then the lines matching marked.
+        law 1
+        dac wl
+cg7,    lac dol
+        sub wl
+        spa                     // skip while wl is a line
+        jmp cg8
+        lac wl
+        add [lt]
+        dac gnt
+        lac i gnt
+        and [0377777]
+        dac i gnt
+        idx wl
+        jmp cg7
+cg8,    lac addr1
+        dac wl
+        dac glo
+cg9,    lac wl
+        jda execute
+        jmp cg10
+        lac wl
+        add [lt]
+        dac gnt
+        lac i gnt
+        ior [MARK]
+        dac i gnt
+cg10,   lac wl
+        sad addr2
+        jmp cg11
+        idx wl
+        jmp cg9
+cg11,   law 1
+        dac gflag
+        law gnul
+        dac gbufp
+        jmp cmd
+
+// At g's list's end the next marked line from glo on is unmarked and made
+// current, and the list run again; none left ends g.
+// Entered from tgetc, whose caller is abandoned.
+// glo is lowered by delln, so a marked line moved down by a deletion is
+// still found.
+gnext,  lac glo
+        dac gn
+gn1,    lac dol
+        sub gn
+        spa                     // skip while gn is a line
+        jmp gn9
+        lac gn
+        add [lt]
+        dac gnt
+        lac i gnt
+        sma                     // skip if marked
+        jmp gn3
+        and [0377777]
+        dac i gnt
+        lac gn
+        dac dot
+        dac glo
+        law gbuf
+        dac gbufp
+        jmp cmd
+gn3,    idx gn
+        jmp gn1
+gn9,    dzm gflag
+        jmp cmd
+
+// !command runs the rest of the line by /etc/msh, which reads it from the
+// terminal, then types "!".
+// While it runs, ed ignores the interrupt, as V6's ed does, so DEL ends the
+// command and not ed's wait.
+// The child takes the handler, which exec makes the default.
+// The value found is put back after, 0 in a & command.
+cbang,  jda setna
+        jda flush
+        cal SYSFORK
+        jmp cb1
+        jmp cb2
+cb1,    spa                     // skip unless refused
+        jmp err
+        cal SYSINTR
+        0
+        dac cbi
+        cal SYSWAIT
+        cal SYSINTR             // and back, a DEL typed meanwhile dropped
+cbi,    onintr
+        law bangt
+        jda puts
+        jmp cmd
+cb2,    lac tfi
+        cal SYSCLOSE
+        lac tfo
+        cal SYSCLOSE
+        cal SYSEXEC
+        mshsl
+        mshblk
+        cal SYSEXIT
+
+// The end closes the temporary file and removes it.
+quit,   jda flush
+        lac tfo
+        cal SYSCLOSE
+        lac tfi
+        cal SYSCLOSE
+        cal SYSUNLINK
+        tslot
+        cal SYSEXIT
+
+// addrs -- read the addresses, none, one, or several separated by "," or
+// ";", as V1's.
+// The last two are kept in addr1 and addr2; ";" makes the one before it
+// current first.
+// adrflg is 1 when any was typed.
+// Exit: AC = the command's character.
+// IO is clobbered.  Called via jda.
+addrs,  0
+        dap asX
+        dzm adrflg
+        jda getadr
+        jmp as8
+        dac addr1
+        dac addr2
+        law 1
+        dac adrflg
+as1,    jda tgetc
+        sad [',']
+        jmp as2
+        sas [';']               // skip for ";"
+        jmp asX
+        lac addr2
+        spa                     // skip unless below line 0
+        jmp err
+        lac dol
+        sub addr2
+        spa                     // skip unless past the last line
+        jmp err
+        lac addr2
+        dac dot
+as2,    jda getadr
+        jmp err
+        dac astmp
+        lac addr2
+        dac addr1
+        lac astmp
+        dac addr2
+        jmp as1
+as8,    jda tgetc
+asX,    jmp .
+
+// getadr -- read one address, as V1's.
+// An address is ".", "$", a decimal number, /expression/ or ?expression?,
+// each perhaps followed by "-" or "+" and a number (the "+" may be left
+// out).
+// A number with nothing before it counts from line 0.
+// Blanks and tabs are passed over.
+// Two of ".", "$" and the searches together, or a "-" with no number, are
+// "?".
+// Exit: a skip with AC = the line; no skip when none was typed.
+// IO is clobbered.  Called via jda.
+getadr, 0
+        dap gaX
+        dzm hadr
+        dzm adr
+        dzm minflg
+ga1,    jda tgetc
+        sad [040]
+        jmp ga1
+        sad [011]
+        jmp ga1
+        sad ['+']
+        jmp ga1
+        sad ['/']
+        jmp ga2
+        sad ['?']
+        jmp ga3
+        sad ['-']
+        jmp ga4
+        sad ['.']
+        jmp ga5
+        sad ['$']
+        jmp ga6
+        dac gach
+        sub ['0']
+        spa                     // skip if "0" or above
+        jmp ga8
+        sub [012]
+        sma                     // skip if a digit
+        jmp ga8
+// A number, added to the address, or taken away after a "-".
+        lac gach
+        dac peekc
+        jda numb
+        dac gan
+        lac hadr
+        sza                     // skip unless an address is there
+        jmp ga7
+        law 1
+        dac hadr
+        dzm adr
+ga7,    lac minflg
+        sza i                   // skip after a "-"
+        jmp ga7a
+        lac gan
+        cma
+        dac gan
+        dzm minflg
+ga7a,   lac adr
+        add gan
+        dac adr
+        jmp ga1
+ga2,    law '/'
+        jda fsrch
+        jmp garel
+ga3,    law '?'
+        jda bsrch
+        jmp garel
+ga4,    lac minflg
+        sza                     // skip unless a second "-"
+        jmp err
+        law 1
+        dac minflg
+        jmp ga1
+ga5,    lac dot
+        jmp garel
+ga6,    lac dol
+// An address where none may be yet (V1's addrel).
+garel,  dac gan
+        lac hadr
+        ior minflg
+        sza                     // skip if none yet and no "-"
+        jmp err
+        law 1
+        dac hadr
+        lac gan
+        dac adr
+        jmp ga1
+// A character not part of an address is put back for the command.
+ga8,    lac gach
+        dac peekc
+        lac minflg
+        sza                     // skip unless a "-" is left over
+        jmp err
+        lac hadr
+        sza i                   // skip if an address was typed
+        jmp gaX
+        idx gaX
+        lac adr
+gaX,    jmp .
+
+// numb -- read a decimal number, its first digit put back by the caller.
+// The character after it is put back.
+// Exit: AC = the number.
+// IO is clobbered.  Called via jda.
+numb,   0
+        dap nbX
+        dzm nbn
+nb1,    jda tgetc
+        dac nbc
+        sub ['0']
+        spa                     // skip if "0" or above
+        jmp nb2
+        sub [012]
+        sma                     // skip if a digit
+        jmp nb2
+        lac nbn
+        add nbn
+        dac nbt
+        add nbt
+        add nbn
+        dac nbt
+        add nbt
+        add nbc
+        sub ['0']
+        dac nbn
+        jmp nb1
+nb2,    lac nbc
+        dac peekc
+        lac nbn
+nbX,    jmp .
+
+// fsrch -- find the line /expression/ names, the next line on from the
+// current one that matches, wrapping past the last to line 1, the current
+// line tried last.
+// None is "?".
+// Entry: AC = the delimiter.
+// Exit: AC = the line.
+// IO is clobbered.  Called via jda.
+fsrch,  0
+        dap fsX
+        lac fsrch
+        jda compile
+        lac dot
+        dac sl
+fs1,    idx sl
+        lac dol
+        sub sl
+        sma                     // skip if past the last line
+        jmp fs2
+        dzm sl
+fs2,    lac sl
+        sza i                   // skip unless line 0
+        jmp fs3
+        jda execute
+        jmp fs3
+        lac sl
+        jmp fsX
+fs3,    lac sl
+        sas dot                 // skip when round to the current line
+        jmp fs1
+        jmp err
+fsX,    jmp .
+
+// bsrch -- find the line ?expression? names, as fsrch, toward line 1,
+// wrapping past it to the last.
+// Entry: AC = the delimiter.
+// Exit: AC = the line.
+// IO is clobbered.  Called via jda.
+bsrch,  0
+        dap bsX
+        lac bsrch
+        jda compile
+        lac dot
+        dac sl
+bs1,    lac sl
+        sub [1]
+        dac sl
+        sma                     // skip if below line 0
+        jmp bs2
+        lac dol
+        dac sl
+bs2,    lac sl
+        sza i                   // skip unless line 0
+        jmp bs3
+        jda execute
+        jmp bs3
+        lac sl
+        jmp bsX
+bs3,    lac sl
+        sas dot                 // skip when round to the current line
+        jmp bs1
+        jmp err
+bsX,    jmp .
+
+// compile -- read an expression to its delimiter into exprbuf, as V1's
+// compile.
+// It takes "^" first, ".", "*" after an element, "$" last, "[...]" and
+// "[^...]" (the first character after the "[" or "[^" always a member, so
+// "[]]" holds "]"), and "\" quoting the next character.
+// The delimiter at once takes the expression kept.
+// A "*" first, a new line inside, or no room is "?", and leaves none kept;
+// a "*" just after the "^" is passed over.
+// Entry: AC = the delimiter.
+// AC and IO are clobbered.  Called via jda.
+compile,0
+        dap cpX
+        lac compile
+        dac cdl
+        jda tgetc
+        sas cdl                 // skip for the delimiter at once
+        jmp co1
+        lac exprbuf
+        sza i                   // skip if an expression is kept
+        jmp cerr
+        jmp cpX
+co1,    dac cpc
+        dzm exprbuf
+        dzm clast
+        law exprbuf+1
+        dac cpp
+        law 2
+        dac ccirc
+        lac cpc
+        sas ['^']               // skip for "^"
+        jmp co3
+        law 1
+        dac ccirc
+        jda tgetc
+        jmp co4
+co3,    sad ['*']
+        jmp cerr
+co4,    sad cdl
+        jmp cp9
+        sad ['\\']
+        jmp cpesc
+        sad [012]
+        jmp cerr
+        sad ['.']
+        jmp cpdot
+        sad ['*']
+        jmp cpst
+        sad ['$']
+        jmp cpdol
+        sad ['[']
+        jmp cpccl
+cpch,   and [0777]
+        ior [CCHR]
+        jda emit
+cpnx,   jda tgetc
+        jmp co4
+cpesc,  jda tgetc
+        sad [012]
+        jmp cerr
+        jmp cpch
+cpdot,  law CDOT
+        jda emit
+        jmp cpnx
+// A "*" with no element before it, after the "^", is passed over (the binary's).
+cpst,   lac clast
+        sza i                   // skip after an element
+        jmp cpnx
+        lac i clast
+        ior [STAR]
+        dac i clast
+        jmp cpnx
+// "$" is the line's end only before the delimiter.
+cpdol,  jda tgetc
+        dac peekc
+        sas cdl                 // skip if the delimiter follows
+        jmp cpd1
+        law CDOL
+        jda emit
+        jmp cpnx
+cpd1,   law '$'
+        jmp cpch
+cpccl,  law CCCL
+        dac cpc
+        jda tgetc
+        sas ['^']               // skip for "^"
+        jmp cpc1
+        law CNCL
+        dac cpc
+        jda tgetc
+cpc1,   dac cpm
+        lac cpc
+        jda emit
+        lac cpm
+cpc2,   sad [012]
+        jmp cerr
+        jda emitw
+        jda tgetc
+        sas [']']               // skip for "]"
+        jmp cpc2
+        cla
+        jda emitw
+        jmp cpnx
+cp9,    cla
+        jda emitw
+        lac ccirc
+        dac exprbuf
+cpX,    jmp .
+cerr,   dzm exprbuf
+        jmp err
+
+// emit, emitw -- put a word at cpp in exprbuf.
+// emit makes it the element a "*" stars, emitw does not.
+// No room is "?".
+// Entry: AC = the word.
+// AC is clobbered, IO is preserved.  Called via jda.
+emit,   0
+        dap emX
+        lac cpp
+        dac clast
+        lac emit
+        jda emitw
+emX,    jmp .
+emitw,  0
+        dap ewX
+        lac cpp
+        sad [exprbuf+EMAX]      // skip unless full
+        jmp cerr
+        lac emitw
+        dac i cpp
+        idx cpp
+ewX,    jmp .
+
+// execute -- test whether the expression matches a line, as V1's execute.
+// It tries from the line's first character only when the expression begins
+// "^", else from each in turn, its new line's place too.
+// linebuf holds the line after.
+// Entry: AC = the line.
+// Exit: a skip when it matches, loc1 and loc2 the match's first character
+// and the one after it in linebuf.
+// AC and IO are clobbered.  Called via jda.
+execute,0
+        dap exX
+        lac execute
+        jda getline
+        law linebuf
+        dac exs
+        lac exprbuf
+        sad [1]
+        jmp ex2
+ex1,    lac exs
+        jda match
+        jmp ex3
+        jmp ex8
+ex3,    lac i exs
+        sad [012]
+        jmp exX
+        idx exs
+        jmp ex1
+ex2,    law linebuf
+        jda match
+        jmp exX
+ex8,    lac exs
+        dac loc1
+        idx exX
+exX,    jmp .
+
+// match -- match the expression's elements from a character of linebuf on.
+// Each starred element takes all it can and gives back one at a time, its
+// place kept on stk as three words (the element after it, the character it
+// took to, the one it began at), as V1's east without the recursion.
+// Entry: AC = the character's address.
+// Exit: a skip when it matches, loc2 the character after the match.
+// AC is clobbered, IO is preserved.  Called via jda.
+match,  0
+        dap maX
+        lac match
+        dac ms
+        law exprbuf+1
+        dac mp
+        law stk
+        dac msp
+m0,     lac i mp
+        sza i                   // skip unless the end
+        jmp m9
+        dac mw
+        and [0777]
+        dac mc
+        lac mw
+        rar 9s
+        and [017]
+        sad [1]
+        jmp mchr
+        sad [2]
+        jmp mdot
+        sad [3]
+        jmp mccl
+        sad [4]
+        jmp mncl
+        sad [5]
+        jmp mdol
+        sad [011]
+        jmp mchrs
+        sad [012]
+        jmp mdots
+        sad [013]
+        jmp mccls
+        jmp mncls
+mchr,   lac i ms
+        sas mc                  // skip if the character
+        jmp mfail
+mnext,  idx ms
+        idx mp
+        jmp m0
+mdot,   lac i ms
+        sad [012]
+        jmp mfail
+        jmp mnext
+mdol,   lac i ms
+        sas [012]               // skip at the line's end
+        jmp mfail
+        idx mp
+        jmp m0
+mccl,   lac i ms
+        sad [012]
+        jmp mfail
+        jda ccl
+        jmp mfail
+        jmp mcc1
+mncl,   lac i ms
+        sad [012]
+        jmp mfail
+        jda ccl
+        jmp mcc1
+        jmp mfail
+mcc1,   idx ms
+        lac mpn
+        dac mp
+        jmp m0
+// A starred element takes as many characters as match, then pushes a frame.
+mchrs,  lac ms
+        dac mst
+mcs1,   lac i ms
+        sas mc                  // skip if the character
+        jmp mpush1
+        idx ms
+        jmp mcs1
+mdots,  lac ms
+        dac mst
+mds1,   lac i ms
+        sad [012]
+        jmp mpush1
+        idx ms
+        jmp mds1
+mccls,  lac ms
+        dac mst
+        cla
+        jda ccl                 // mpn, past the class
+        nop
+mcl1,   lac i ms
+        sad [012]
+        jmp mpush
+        jda ccl
+        jmp mpush
+        idx ms
+        jmp mcl1
+mncls,  lac ms
+        dac mst
+        cla
+        jda ccl
+        nop
+mnl1,   lac i ms
+        sad [012]
+        jmp mpush
+        jda ccl
+        jmp mnl2
+        jmp mpush
+mnl2,   idx ms
+        jmp mnl1
+mpush1, lac mp
+        add [1]
+        dac mpn
+mpush,  lac msp
+        sad [stk+STKW]          // skip unless the frames are full
+        jmp err
+        lac mpn
+        dac i msp
+        idx msp
+        lac ms
+        dac i msp
+        idx msp
+        lac mst
+        dac i msp
+        idx msp
+        lac mpn
+        dac mp
+        jmp m0
+// With no match here the last frame gives back a character, or is dropped
+// when it has none left; no frame is no match.
+mfail,  lac msp
+        sad [stk]
+        jmp maX
+        sub [1]
+        dac mft                 // its first character's word
+        sub [1]
+        dac mfp                 // its present one's
+        lac i mfp
+        sad i mft
+        jmp mpop
+        sub [1]
+        dac i mfp
+        dac ms
+        lac mfp
+        sub [1]
+        dac mft
+        lac i mft
+        dac mp
+        jmp m0
+mpop,   lac msp
+        sub [3]
+        dac msp
+        jmp mfail
+m9,     lac ms
+        dac loc2
+        idx maX
+maX,    jmp .
+
+// ccl -- test whether a character is one of the class whose kind word mp
+// names.
+// Entry: AC = the character.
+// Exit: a skip when it is; mpn the word after the class's 0.
+// AC is clobbered, IO is preserved.  Called via jda.
+ccl,    0
+        dap ccX
+        dzm ccm
+        lac mp
+        dac cct
+cc1,    idx cct
+        lac i cct
+        sza i                   // skip unless the class's end
+        jmp cc9
+        sas ccl                 // skip if the character
+        jmp cc1
+        law 1
+        dac ccm
+cc2,    idx cct
+        lac i cct
+        sza                     // skip at the class's end
+        jmp cc2
+cc9,    lac cct
+        add [1]
+        dac mpn
+        lac ccm
+        sza i                   // skip if a member
+        jmp ccX
+        idx ccX
+ccX,    jmp .
+
+// dosub -- replace the match on line wl, as V1's dosub.
+// The line's characters before loc1, the replacement with "&" the text
+// matched, then those from loc2 through its new line are written to the
+// temporary file as the line's new text.
+// A line past LMAX characters is "?", nothing written.
+// AC and IO are clobbered.  Called via jda.
+dosub,  0
+        dap dsX
+        lac loc1
+        sub [linebuf]
+        dac dsn
+        law rhsbuf
+        dac dsp
+ds1,    lac i dsp
+        sza i                   // skip unless the replacement's end
+        jmp ds3
+        sas ['&']               // skip for "&"
+        jmp ds2
+        lac loc2
+        sub loc1
+        add dsn
+        dac dsn
+        jmp ds2a
+ds2,    idx dsn
+ds2a,   idx dsp
+        jmp ds1
+ds3,    lac loc2
+        dac dsq
+ds4,    idx dsn
+        lac i dsq
+        sad [012]
+        jmp ds5
+        idx dsq
+        jmp ds4
+ds5,    lac dsn
+        sub [LMAX+2]
+        sma                     // skip if LMAX characters or fewer, and the new line
+        jmp err
+        lac tsize
+        dac dst
+        law linebuf
+        dac dsq
+ds6,    lac dsq
+        sad loc1
+        jmp ds7
+        lac i dsq
+        jda tputc
+        idx dsq
+        jmp ds6
+ds7,    law rhsbuf
+        dac dsp
+ds8,    lac i dsp
+        sza i                   // skip unless the replacement's end
+        jmp ds11
+        sas ['&']               // skip for "&"
+        jmp ds10
+        lac loc1
+        dac dsq
+ds9,    lac dsq
+        sad loc2
+        jmp ds10a
+        lac i dsq
+        jda tputc
+        idx dsq
+        jmp ds9
+ds10,   and [0777]
+        jda tputc
+ds10a,  idx dsp
+        jmp ds8
+ds11,   lac loc2
+        dac dsq
+ds12,   lac i dsq
+        dac dsch
+        jda tputc
+        lac dsch
+        sad [012]
+        jmp ds13
+        idx dsq
+        jmp ds12
+ds13,   lac wl
+        add [lt]
+        dac dsq
+        lac dst
+        dac i dsq
+dsX,    jmp .
+
+// getline -- copy a line's text from the temporary file into linebuf, a
+// character a word, through its new line.
+// Entry: AC = the line.
+// AC and IO are clobbered.  Called via jda.
+getline,0
+        dap glX
+        lac getline
+        add [lt]
+        dac glp
+        lac i glp
+        and [0377777]
+        dac gpos
+        law linebuf
+        dac glp
+        law i LMAX
+        dac glk
+gl1,    lac gpos
+        jda tbyte
+        dac i glp
+        sad [012]
+        jmp glX
+        idx glp
+        idx gpos
+        isp glk
+        jmp gl1
+        law 012                 // never reached, lines being cut at LMAX
+        dac i glp
+glX,    jmp .
+
+// tbyte -- get the temporary file's byte at an offset.
+// It comes from obuf in the block being filled, else from ibuf, its block
+// read when not the one kept.
+// Entry: AC = the offset.
+// Exit: AC = the byte.
+// IO is clobbered.  Called via jda.
+tbyte,  0
+        dap tbX
+        lac tbyte
+        and [0777600]
+        dac tbb
+        lac tsize
+        and [0777600]
+        sas tbb                 // skip if the block being filled
+        jmp tb1
+        law obuf
+        jmp tb3
+tb1,    lac tbb
+        sad iblk
+        jmp tb2
+        dac iblk
+        dac tbo
+        lac tfi
+        cal SYSSEEK
+tbo,    0
+        0
+        lac tfi
+        cal SYSREAD
+        ibuf
+        TBLK
+tb2,    law ibuf
+tb3,    dac tbw
+        lac tbyte
+        and [0176]
+        sar 1s
+        add tbw
+        dac tbw
+        lac tbyte
+        and [1]
+        sza                     // skip for a word's high half
+        jmp tb4
+        lac i tbw
+        rar 9s
+        jmp tb5
+tb4,    lac i tbw
+tb5,    and [0377]
+tbX,    jmp .
+
+// tputc -- put a character at the temporary file's end, its block written
+// when full.
+// The file full is "?".
+// Entry: AC = the character.
+// AC and IO are clobbered.  Called via jda.
+tputc,  0
+        dap tpX
+        lac tsize
+        sad [TMAX]
+        jmp err
+        and [0176]
+        sar 1s
+        add [obuf]
+        dac tpw
+        lac tsize
+        and [1]
+        sza                     // skip for a word's high half
+        jmp tp1
+        lac tputc
+        and [0377]
+        ral 9s
+        dac i tpw
+        jmp tp2
+tp1,    lac tputc
+        and [0377]
+        ior i tpw
+        dac i tpw
+tp2,    idx tsize
+        and [0177]
+        sza                     // skip at a block's end
+        jmp tpX
+        lac tsize
+        sub [TBLK]
+        dac tpo
+        lac tfo
+        cal SYSSEEK
+tpo,    0
+        0
+        lac tfo
+        cal SYSWRITE
+        obuf
+        TBLK
+        spa                     // skip if written
+        jmp err
+tpX,    jmp .
+
+// putln -- write linebuf's line, through its new line, at the temporary
+// file's end.
+// Exit: AC = its offset.
+// IO is clobbered.  Called via jda.
+putln,  0
+        dap puX
+        lac tsize
+        dac pst
+        law linebuf
+        dac pup
+pu1,    lac i pup
+        dac puc
+        jda tputc
+        lac puc
+        sad [012]
+        jmp pu2
+        idx pup
+        jmp pu1
+pu2,    lac pst
+puX,    jmp .
+
+// insln -- put a line after the current one, which it becomes.
+// The table full is "?".
+// Entry: AC = the line's offset.
+// AC is clobbered, IO is preserved.  Called via jda.
+insln,  0
+        dap inX
+        lac dol
+        add [lt+1]
+        sad [07570]             // skip unless the table is full
+        jmp err
+        dac int1
+        lac dot
+        add [lt+1]
+        dac int2
+in4,    lac int1
+        sad int2
+        jmp in5
+        sub [1]
+        dac int3
+        lac i int3
+        dac i int1
+        lac int3
+        dac int1
+        jmp in4
+in5,    lac insln
+        dac i int2
+        idx dol
+        idx dot
+inX,    jmp .
+
+// delln -- take lines addr1 to addr2 out of the table.
+// glo is lowered to addr1 when above it, since the lines after them move
+// there.
+// AC is clobbered, IO is preserved.  Called via jda.
+delln,  0
+        dap dlX
+        lac addr1
+        add [lt]
+        dac dlt
+        lac addr2
+        add [lt+1]
+        dac dlf
+        lac dol
+        add [lt+1]
+        dac dle
+dl1,    lac dlf
+        sad dle
+        jmp dl2
+        lac i dlf
+        dac i dlt
+        idx dlt
+        idx dlf
+        jmp dl1
+dl2,    lac addr2
+        sub addr1
+        add [1]
+        dac dlt
+        lac dol
+        sub dlt
+        dac dol
+        lac addr1
+        sub glo
+        sma                     // skip if below glo
+        jmp dlX
+        lac addr1
+        dac glo
+dlX,    jmp .
+
+// pline -- type a line.
+// Entry: AC = the line.
+// AC and IO are clobbered.  Called via jda.
+pline,  0
+        dap plX
+        lac pline
+        jda getline
+        law linebuf
+        dac plp
+pl1,    lac i plp
+        dac plc
+        jda putc
+        lac plc
+        sad [012]
+        jmp plX
+        idx plp
+        jmp pl1
+plX,    jmp .
+
+// lline -- type a line as l types it, the binary's way.
+// A backspace, tab, return or shift-out is typed as "\", ">", "<" or "O"
+// overstruck with "-".
+// A character after an ESC is overstruck with "^", and the ESC left out.
+// A "\" and a new line follow each 50 characters of the line, so a line of
+// exactly 50 gives an empty line after them, as the binary's does.
+// Entry: AC = the line.
+// AC and IO are clobbered.  Called via jda.
+lline,  0
+        dap llX
+        lac lline
+        jda getline
+        law linebuf
+        dac plp
+ll0,    dzm lcol
+ll1,    idx lcol
+        sub [FOLD+1]
+        spa                     // skip past FOLD characters
+        jmp ll2
+        law '\\'
+        jda putc
+        law 012
+        jda putc
+        jmp ll0
+ll2,    lac i plp
+        dac plc
+        idx plp
+        lac plc
+        sad [012]
+        jmp ll9
+        sas [033]               // skip for an ESC
+        jmp ll3
+        lac i plp
+        dac plc
+        idx plp
+        lac plc
+        sad [012]
+        jmp ll9
+        jda putc
+        law 010
+        jda putc
+        law '^'
+        jda putc
+        jmp ll1
+ll3,    sad [010]
+        jmp ll4b
+        sad [011]
+        jmp ll4t
+        sad [015]
+        jmp ll4c
+        sad [016]
+        jmp ll4s
+        jda putc
+        jmp ll1
+ll4b,   law '\\'
+        jmp ll5
+ll4t,   law '>'
+        jmp ll5
+ll4c,   law '<'
+        jmp ll5
+ll4s,   law 'O'
+ll5,    jda putc
+        law 010
+        jda putc
+        law '-'
+        jda putc
+        jmp ll1
+ll9,    law 012
+        jda putc
+llX,    jmp .
+
+// pnum -- type a number in decimal, and a new line.
+// Entry: AC = the number.
+// AC and IO are clobbered.  Called via jda.
+pnum,   0
+        dap pnX
+        lac pnum
+        dac pnv
+        dzm pnz
+        law ptab
+        dac pnt
+pn1,    lac i pnt
+        sad [1]
+        jmp pn5
+        dzm pnd
+pn2,    lac pnv
+        sub i pnt
+        spa                     // skip if the power goes in again
+        jmp pn3
+        dac pnv
+        idx pnd
+        jmp pn2
+pn3,    lac pnd
+        ior pnz
+        sza i                   // skip unless a leading 0
+        jmp pn4
+        lac pnd
+        add ['0']
+        jda putc
+        law 1
+        dac pnz
+pn4,    idx pnt
+        jmp pn1
+pn5,    lac pnv
+        add ['0']
+        jda putc
+        law 012
+        jda putc
+pnX,    jmp .
+ptab,   0303240; 023420; 01750; 0144; 012; 1   // 100000 to 1
+
+// tgetc -- get the next character of the command or the text.
+// It is the one put back, else g's list's while it runs (at its end,
+// gnext), else the terminal's, what is kept to type written first.
+// At the terminal's end, ed ends as q does.
+// NULs are passed over, as V1's getc does.
+// Exit: AC = the character, kept in lastc.
+// IO is clobbered.  Called via jda.
+tgetc,  0
+        dap tgX
+        lac peekc
+        sza i                   // skip if one is put back
+        jmp tg1
+        dzm peekc
+        jmp tg9
+tg1,    lac gflag
+        sza i                   // skip while g's list runs
+        jmp tg2
+        lac i gbufp
+        sza i                   // skip unless the list's end
+        jmp gnext
+        dac tgc
+        idx gbufp
+        lac tgc
+        jmp tg9
+tg2,    jda flush
+tg3,    jda getc
+        jmp quit
+        sza i                   // skip unless a NUL
+        jmp tg3
+tg9,    dac lastc
+tgX,    jmp .
+
+// fchar -- get the next byte of the file ffd, read TBLK bytes at a time
+// into ibuf and counted in count.
+// NULs are passed over, as V1's fchar.
+// Exit: a skip with AC = the byte; no skip at the end of the file or an
+// error.
+// IO is clobbered.  Called via jda.
+fchar,  0
+        dap fcX
+fc0,    lac fcnt
+        sza                     // skip if the bytes read are used
+        jmp fc1
+        lac ffd
+        cal SYSREAD
+        ibuf
+        TBLK
+        sma sza i               // skip if any came
+        jmp fcX
+        dac fcnt
+        add count
+        dac count
+        dzm fpos
+fc1,    lac fpos
+        sar 1s
+        add [ibuf]
+        dac fcw
+        lac fpos
+        and [1]
+        sza                     // skip for a word's high half
+        jmp fc2
+        lac i fcw
+        rar 9s
+        jmp fc3
+fc2,    lac i fcw
+fc3,    and [0377]
+        dac fcw
+        idx fpos
+        lac fcnt
+        sub [1]
+        dac fcnt
+        lac fcw
+        sza i                   // skip unless a NUL
+        jmp fc0
+        idx fcX
+        lac fcw
+fcX,    jmp .
+
+// fclose -- close the file being read or written, if any.
+// The terminal is the output again, and what was kept for the file is
+// dropped.
+// AC and IO are clobbered.  Called via jda.
+fclose, 0
+        dap fxX
+        lac bofd
+        sad [1]
+        jmp fx1
+        dzm bocnt
+        law bobuf
+        dac bowp
+        dzm bohf
+        law 1
+        dac bofd
+fx1,    lac ffd
+        sza i                   // skip if a file is open
+        jmp fxX
+        cal SYSCLOSE
+        dzm ffd
+fxX,    jmp .
+
+// filnam -- read a file name after e, r or w into filebuf, as V1's filnam.
+// A blank comes first, then the name, blanks in it left out, to the new
+// line.
+// None typed takes the one remembered, which e and the first name typed
+// set.
+// Anything but a blank or the new line after the command is "?".
+// Entry: AC = 1 for e, whose name must be typed and is always remembered,
+// else 0.
+// AC and IO are clobbered.  Called via jda.
+filnam, 0
+        dap fnX
+        lac filnam
+        dac fne
+        law rhsbuf
+        dac fnp
+        jda tgetc
+        sad [012]
+        jmp fn4
+        sas [040]               // skip for a blank
+        jmp err
+fn1,    jda tgetc
+        sad [040]
+        jmp fn1
+        sad [012]
+        jmp fn2
+        dac i fnp
+        idx fnp
+        sad [rhsbuf+FMAX+1]     // skip unless too long
+        jmp err
+        jmp fn1
+fn2,    lac fnp
+        sad [rhsbuf]
+        jmp fn4
+        dzm i fnp
+        law filebuf
+        dac fpto
+        law rhsbuf
+        jda fpack
+        lac fne
+        sza                     // skip unless e
+        jmp fn3
+        lac filsav
+        sza                     // skip if no name is remembered
+        jmp fnX
+fn3,    law filebuf
+        jda fsave
+        jmp fnX
+fn4,    lac fne
+        sza                     // skip unless e
+        jmp err
+        lac filsav
+        sza i                   // skip if a name is remembered
+        jmp err
+        law filsav
+        dac fco
+        law filebuf
+        dac fcd
+        jda fcopy
+fnX,    jmp .
+
+// fsave -- remember a packed name in filsav.
+// Entry: AC = the name's address.
+// AC is clobbered, IO is preserved.  Called via jda.
+fsave,  0
+        dap fvX
+        lac fsave
+        dac fco
+        law filsav
+        dac fcd
+        jda fcopy
+fvX,    jmp .
+
+// fcopy -- copy ARGPW words from fco to fcd.
+// AC is clobbered, IO is preserved.  Called via jda.
+fcopy,  0
+        dap fyX
+        law i ARGPW
+        dac fck
+fy1,    lac i fco
+        dac i fcd
+        idx fco
+        idx fcd
+        isp fck
+        jmp fy1
+fyX,    jmp .
+
+// fpack -- pack a string, a character a word to its NUL, two a word, the
+// first in the high half, ending in a NUL, into fpto.
+// Entry: AC = the string.
+// AC is clobbered, IO is preserved.  Called via jda.
+fpack,  0
+        dap fkX
+        lac fpack
+        dac fkp
+        lac fpto
+        dac fkq
+fk1,    lac i fkp
+        ral 9s
+        dac i fkq
+        sza i                   // skip unless the NUL
+        jmp fkX
+        idx fkp
+        lac i fkp
+        ior i fkq
+        dac i fkq
+        lac i fkp
+        sza i                   // skip unless the NUL
+        jmp fkX
+        idx fkp
+        idx fkq
+        jmp fk1
+fkX,    jmp .
+
+// eclear -- empty the buffer for e.
+// AC is clobbered, IO is preserved.  Called via jda.
+eclear, 0
+        dap ecX
+        dzm dol
+        dzm dot
+        dzm tsize
+        law 1
+        dac iblk
+ecX,    jmp .
+
+// tinit -- make the temporary file, the first of /tmp/etma to /tmp/etmz not
+// there, with mode 010 (read by its user only, as V1's), for writing, and
+// open it again for reading.
+// None is "tmp file" and the end.
+// AC and IO are clobbered.  Called via jda.
+tinit,  0
+        dap tiX
+        law 'a'
+        dac tlet
+ti1,    lac tlet
+        ral 9s
+        dac tname+4
+        law sbuf
+        cal SYSSTATUS
+        dotsl
+        tslot
+        sma                     // skip unless there already
+        jmp ti2
+        law 010
+        cal SYSCREAT
+        tslot
+        sma                     // skip unless made
+        jmp ti3
+ti2,    idx tlet
+        sas ['z'+1]             // skip past "z"
+        jmp ti1
+ti9,    law tbad
+        jda puts
+        jda flush
+        cal SYSEXIT
+ti3,    dac tfo
+        cal SYSOPEN
+        tslot
+        0
+        spa                     // skip if opened
+        jmp ti9
+        dac tfi
+tiX,    jmp .
+
+// setdot, setall, setdol -- set the default lines, as V1's.
+// setdot takes the current line, setall the whole buffer (an empty one is
+// "?"), setdol the last line; any typed are checked by testa.
+// AC is clobbered, IO is preserved.  Called via jda.
+setdot, 0
+        dap sdX
+        lac adrflg
+        sza                     // skip unless typed
+        jmp sd1
+        lac dot
+        dac addr1
+        dac addr2
+        jmp sdX
+sd1,    jda testa
+sdX,    jmp .
+setall, 0
+        dap saX
+        lac adrflg
+        sza                     // skip unless typed
+        jmp sa1
+        lac dol
+        sza i                   // skip unless the buffer is empty
+        jmp err
+        dac addr2
+        law 1
+        dac addr1
+        jmp saX
+sa1,    jda testa
+saX,    jmp .
+setdol, 0
+        dap sbX
+        lac adrflg
+        sza                     // skip unless typed
+        jmp sb1
+        lac dol
+        dac addr1
+        dac addr2
+        jmp sbX
+sb1,    jda testa
+sbX,    jmp .
+
+// testa -- check that addr1 and addr2 are lines of the buffer, line 0
+// allowed, addr1 not after addr2; else "?".
+// AC is clobbered, IO is preserved.  Called via jda.
+testa,  0
+        dap taX
+        lac addr1
+        spa                     // skip unless below line 0
+        jmp err
+        lac addr2
+        sub addr1
+        spa                     // skip unless addr1 is after addr2
+        jmp err
+        lac dol
+        sub addr2
+        spa                     // skip unless past the last line
+        jmp err
+taX,    jmp .
+
+// nonzero -- check that addr1 is not line 0, else "?".
+// AC is clobbered, IO is preserved.  Called via jda.
+nonzero,0
+        dap nzX
+        lac addr1
+        sza i                   // skip unless line 0
+        jmp err
+nzX,    jmp .
+
+// setna -- check that no address was typed, else "?".
+// AC is clobbered, IO is preserved.  Called via jda.
+setna,  0
+        dap snX
+        lac adrflg
+        sza                     // skip unless one was typed
+        jmp err
+snX,    jmp .
+
+// newline -- read the command's end, a new line, perhaps after a "p",
+// which sets pflag; anything else is "?".
+// AC and IO are clobbered.  Called via jda.
+newline,0
+        dap nlX
+        jda tgetc
+        sas ['p']               // skip for "p"
+        jmp nl1
+        law 1
+        dac pflag
+        jda tgetc
+nl1,    sas [012]               // skip for the new line
+        jmp err
+nlX,    jmp .
+
+// The command's state.
+ap,     0                       // the arguments' count word
+dot,    0                       // the current line
+dol,    0                       // the last line
+addr1,  0
+addr2,  0
+adrflg, 0                       // an address was typed
+pflag,  0                       // "p" after the command
+lflag,  0                       // l, not p
+peekc,  0                       // a character put back, 0 for none
+lastc,  0                       // the last character read
+gflag,  0                       // g's list running
+gbufp,  0                       // g's list's next character
+gnul,   0                       // a list's end, where g starts
+glo,    0                       // the first line g's scan looks at
+gn,     0
+gnt,    0
+gbs,    0                       // the last character in the list was "\"
+gc,     0
+wl,     0                       // the line being worked on
+pl,     0
+sfnd,   0                       // s changed a line
+sdl,    0                       // s's delimiter
+rfp,    0
+astmp,  0
+hadr,   0                       // getadr's, an address is there
+adr,    0
+minflg, 0                       // getadr's, a "-" waits for its number
+gach,   0
+gan,    0
+nbn,    0
+nbc,    0
+nbt,    0
+sl,     0                       // the line a search tries
+cdl,    0                       // the expression's delimiter
+cpc,    0
+cpm,    0
+cpp,    0                       // exprbuf's next word
+clast,  0                       // the element a "*" stars
+ccirc,  0
+exs,    0
+loc1,   0                       // the match's first character in linebuf
+loc2,   0                       // the character after it
+ms,     0                       // the matcher's character
+mp,     0                       // its element
+mpn,    0
+mst,    0
+msp,    0                       // stk's next word
+mw,     0
+mc,     0
+mft,    0
+mfp,    0
+ccm,    0
+cct,    0
+dsn,    0
+dsp,    0
+dsq,    0
+dst,    0
+dsch,   0
+glp,    0
+gpos,   0
+glk,    0
+tbb,    0
+tbw,    0
+tpw,    0
+pst,    0
+pup,    0
+puc,    0
+int1,   0
+int2,   0
+int3,   0
+dlt,    0
+dlf,    0
+dle,    0
+plp,    0
+plc,    0
+lcol,   0
+pnv,    0
+pnd,    0
+pnz,    0
+pnt,    0
+tgc,    0
+wc,     0
+count,  0                       // the characters e, r and w counted
+ffd,    0                       // the file being read or written, 0 for none
+fcnt,   0                       // its bytes in ibuf not yet taken
+fpos,   0
+fcw,    0
+fne,    0
+fnp,    0
+fco,    0
+fcd,    0
+fck,    0
+fpto,   0
+fkp,    0
+fkq,    0
+tlet,   0
+// The temporary file's state.
+tfo,    0                       // written through
+tfi,    0                       // read through
+tsize,  0                       // its bytes, the last in obuf
+iblk,   1                       // the block in ibuf, 1 (never a block) for none
+
+qmark,  ascii "?\n"
+bangt,  ascii "!\n"
+tbad,   ascii "tmp file\n"
+tslot,  0400000+tname           // the temporary file's long slot
+tname,  ascii "/tmp/etma"
+dotsl,  0056040; 0040040; 0040040; 0040040  // ".", status's directory
+sbuf,   0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0  // status's i-node and i-number
+fslot,  0400000+filebuf         // the file e, r and w name
+mshsl,  0400000+mshtxt
+mshtxt, ascii "/etc/msh"
+mshblk, 4; 0155163; 0150040; 0040040; 0040040  // msh's exec block, "msh"
+
+#include "bio.ac"
+        constants
+linebuf,                        // a line, a character a word, and its new line
+        .+(LMAX+1)/
+rhsbuf,                         // s's replacement, or a file name typed
+        .+(RMAX+1)/
+exprbuf,                        // the expression
+        .+EMAX/
+gbuf,                           // g's list, a character a word
+        .+GMAX/
+filebuf,                        // the file name e, r and w use, packed
+        .+ARGPW/
+filsav,                         // the name remembered, packed
+        .+ARGPW/
+obuf,                           // the temporary file's last block
+        .+(TBLK/2)/
+ibuf,                           // a block of it read, or of a file e or r reads
+        .+(TBLK/2)/
+stk,                            // the matcher's frames
+        .+STKW/
+lt,                             // a word a line, line 0's unused, to 07567
+edE,
+assert lt <= 06000, "room for the lines"
+start 020000

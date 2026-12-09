@@ -1,0 +1,311 @@
+// The calendar time, seconds since 00:00, 1 January 2000, the Chrono-Log's
+// origin, in 36 bits.
+// It is not counted separately.
+// It is tmBase, the seconds from 2000 to 1 January of the year sTim counts
+// from, plus sTim / 60, worked out when asked.
+// Here are the calls gtime, stime and ftime, and the i-node's times.
+// A file's creation time is set when it is made, its modification time
+// when it is written or emptied, and a directory's when its entries are to
+// change.
+// Bank 1, after k1.ac and dev.ac, whose conventions hold here.
+// Needs unix.ah, and K0 and tmset (chrono.ac) from k1.ac.
+//
+// A 36-bit count is held two ways.
+// To a program and in an i-node, as 1970's time, it is the high word, then
+// the low 18 bits.
+// In the arithmetic here, as mul and div give and take it, it is a high and
+// a low digit of 17 bits each, so that two digits add to at most 0777776
+// and never to -0.
+// Seventeen bits of days hold the years to 2358; a time past that is
+// refused by stime.
+
+// sysTm -- sys gtime, stime and ftime, from sysTab (s1.ac) by the call
+// number.
+sysTm,  lac i [sysN:0]
+        sad [SYSGTIME]
+        jmp tg
+        sad [SYSSTIME]
+        jmp tst
+// sys ftime; name, AC = the caller's buffer, four words, the modification
+// time, then the creation time.
+// name is a path from the current directory.
+// As with status, no permission on the file is needed.
+        K0(arg)
+        K0(namep)
+        K0(iget)
+        lac i [uAc:0]
+        and [07777]
+        dac tnT
+        sub [07774]
+        sma                 // skip if it starts below 07774, as status's check
+        jmp i [error:0]
+        lac tnT
+        K0(uptr)
+        dac i [cpDst:0]
+        lac [iMtime:0]
+        dac i [cpSrc:0]
+        law 4
+        K0(copy)
+        jmp i [okexit:0]
+
+// tg -- sys gtime.
+// Exit: AC and IO = the calendar time, high word first.
+tg,     jsp tmnow
+        lac tnH
+        dac i [uAc:0]
+        lac tnL
+        dac i [uMq:0]
+        jmp i [sysexit:0]
+
+// tst -- sys stime, the calendar time set from AC and IO, high word first;
+// the super-user's only.
+// The year it falls in is found, tmBase set to that year's first second and
+// sTim to the sixtieths since, by tmset's arithmetic (chrono.ac), so that
+// sys time goes on counting from the start of the year, as 1970's.
+// The Chrono-Log is only read, so the time set lasts until the next cold
+// start.
+tst,    lac i [uUid:0]
+        sza                 // skip if the super-user, uid 0
+        jmp i [error:0]
+        lac i [uAc:0]
+        and [0600000]
+        sza                 // skip if the high word is under 2^16
+        jmp i [error:0]
+// The days since 2000 and the second of the day.
+// The time as two digits, the high word doubled with the low word's top
+// bit, is divided by 86400.
+        lac i [uMq:0]
+        ral 1s
+        and [1]
+        dac tnT
+        lac i [uAc:0]
+        ral 1s
+        ior tnT
+        dac tnT
+        lac i [uMq:0]
+        and [0377777]
+        ral 1s              // the low digit as div takes it
+        lia
+        lac tnT
+        div [0d86400]
+        jmp i [error:0]     // past 2358, the days need more than 17 bits
+        dac tnD
+        dio tnS
+// the year, tnB the days before it, while the days pass its end
+        dzm tnY
+        dzm tnB
+ty1,    jsp tmylen
+        dac tnT
+        lac tnD
+        sub tnB
+        sub tnT
+        spa                 // skip if past this year
+        jmp ty2
+        lac tnB
+        add tnT
+        dac tnB
+        idx tnY
+        jmp ty1
+// tmBase and sTim together, breaks off, since the break routine adds to sTim
+ty2,    lsm
+        jsp tmbase
+        law 1               // tmset from its days before the date, January's 0,
+        dac tsMon
+        dzm tsLeap          // no leap day added,
+        lac tnD
+        sub tnB
+        dac tsDay           // the days since the year began,
+        lac tnS
+        dac tsSod           // and the second of the day
+        lac [ty3:.]
+        dap tsX             // tmset's return, here
+        jmp ts2
+ty3,    esm
+        jmp i [okexit:0]
+
+// tmnow -- the current calendar time, into tnH and tnL, high word then low
+// 18 bits.
+// It is tmBase plus sTim / 60, the sixtieths past the second dropped.
+// Uses no K0.
+// Entry: AC = the 16-bit return.
+// AC and IO are clobbered.  Called via jsp.
+tmnow,  dac tnR
+        lsm                 // the break routine adds to sTim
+        lac i [sTim:0]
+        dac tnH
+        lac i [sTim:0+1]
+        esm
+        dac tnL
+// sTim as two digits, the high one divided by 60, then the remainder and the
+// low one; each quotient fits 17 bits, since sTim's high word is under 2^13
+        ral 1s
+        and [1]             // the low word's top bit
+        dac tnT
+        lac tnH
+        ral 1s
+        ior tnT
+        lia
+        cla
+        scl 1s              // div wants the dividend shifted left one
+        div [0d60]
+        hlt                 // never, since the quotient fits
+        dac tnH
+        dio tnT             // the remainder, under 60
+        lac tnL
+        and [0377777]
+        ral 1s
+        lia
+        lac tnT
+        div [0d60]
+        hlt                 // never, since the remainder is under 60
+// tmBase added, digit by digit, the low digit's carry into the high one
+        add tmBl
+        dac tnL
+        sma                 // skip if it carried into bit 0
+        jmp tn1
+        and [0377777]
+        dac tnL
+        idx tnH
+tn1,    lac tnH
+        add tmBh
+        dac tnH
+// as 1970's two words, the high word, then the low 18 bits
+        and [1]
+        rar 1s              // bit 17 to bit 0
+        ior tnL
+        dac tnL
+        lac tnH
+        sar 1s
+        dac tnH
+        jmp i tnR
+
+// tmnew, tmmod -- set the loaded i-node's times to the current time, both
+// (tmnew), for icreat (s5.ac), or the modification time (tmmod), for iwrite
+// and itrunc (s6.ac) and tmdir.
+// Uses no K0.
+// Entry: AC = the 16-bit return.
+// AC and IO are clobbered.  Called via jsp i from bank 0, or via jsp here.
+tmnew,  dac tmR
+        jsp tmnow
+        lac tnH
+        dac i [iCtime:0]
+        lac tnL
+        dac i [iCtime:0+1]
+        jmp tm1
+tmmod,  dac tmR
+        jsp tmnow
+tm1,    lac tnH
+        dac i [iMtime:0]
+        lac tnL
+        dac i [iMtime:0+1]
+        jmp i tmR
+
+// tmdir -- for access (s5.ac), when mode asks to write and the loaded i-node
+// is a directory, a call is about to change its entries, so its
+// modification time is set and the i-node written.
+// access is reached through K0 too, by users.ac (svcore), so this K0 nests
+// (s4.ac, fcall).
+// Entry: AC = the 16-bit return.
+// AC and IO are clobbered.  Called via jsp i from bank 0.
+tmdir,  dac tdR
+        lac i [mode:0]
+        and [FWRITE]
+        sza i               // skip if to write
+        jmp i tdR
+        lac i [iFlags:0]
+        and [IDIR]
+        sza i               // skip if a directory
+        jmp i tdR
+        jsp tmmod
+        K0(iput)
+        jmp i tdR
+
+// tmcold -- tmBase for the cold start (k3.ac, cold1), the days before the
+// Chrono-Log's year, the year tmset was given (tsMdy's bits 9-17), made
+// seconds.
+// Entry: AC = the return.
+// AC and IO are clobbered.  Called via jsp.
+tmcold, dac tcR
+        dzm tnY
+        dzm tnB
+        lac tsMdy
+        and [0777]
+        sza i               // skip unless 2000
+        jmp tc2
+        cma
+        dac tnN
+tc1,    jsp tmylen
+        add tnB
+        dac tnB
+        idx tnY
+        isp tnN
+        jmp tc1
+tc2,    jsp tmbase
+        jmp i tcR
+
+// tmbase -- tmBase from tnB days, tnB x 86400, as two digits.
+// Entry: AC = the return.
+// AC and IO are clobbered.  Called via jsp.
+tmbase, dac tbR
+        lac tnB
+        mul [0d86400]
+        dac tmBh            // the product's high 17 bits
+        lai
+        rar 1s
+        and [0377777]       // and its low 17 bits
+        dac tmBl
+        jmp i tbR
+
+// tmylen -- the days of the year 2000 + tnY, 366 when it is a multiple of 4
+// and, if of 100, of 400 (2000 and 2400 leap, 2100 not), as tmset counts
+// them.
+// Entry: AC = the return.
+// Exit: AC = the days.
+// IO is clobbered.  Called via jsp.
+tmylen, dac tlR
+        lac tnY
+        and [3]
+        sza                 // skip if a multiple of 4
+        jmp tl5
+        lac tnY
+        lia
+        cla
+        scl 1s
+        div [0d100]
+        hlt                 // never, since the year is under 2^17
+        dio tnT             // the remainder
+        lac tnT
+        sza                 // skip if a multiple of 100
+        jmp tl6
+        lac tnY
+        lia
+        cla
+        scl 1s
+        div [0d400]
+        hlt
+        dio tnT
+        lac tnT
+        sza                 // skip if a multiple of 400
+        jmp tl5
+tl6,    law 0d366
+        jmp i tlR
+tl5,    law 0d365
+        jmp i tlR
+
+// time.ac's words
+tmBh,   0                   // tmBase, its high digit,
+tmBl,   0                   // and its low
+tnH,    0                   // tmnow's answer, high word,
+tnL,    0                   // and low
+tnT,    0
+tnD,    0                   // stime's days since 2000,
+tnS,    0                   // its second of the day,
+tnB,    0                   // and the days before the year tnY
+tnY,    0
+tnN,    0
+tnR,    0                   // the routines' returns
+tmR,    0
+tdR,    0
+tcR,    0
+tbR,    0
+tlR,    0

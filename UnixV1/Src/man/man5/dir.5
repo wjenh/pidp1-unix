@@ -1,0 +1,63 @@
+.pa 1
+.he '12/6/26''DIR (V)'
+.ti 0
+NAME		format of directories
+.sp
+.ti 0
+SYNOPSIS	--
+.sp
+.ti 0
+DESCRIPTION	A directory
+behaves exactly like an ordinary file, save that no
+user may write into a directory:
+it opens for reading only,
+and only the super-user's dcreat, which pd uses,
+empties one and opens it for writing.
+The fact that a file is a directory is indicated by
+a bit in the flag word of its i-node entry.
+.sp
+Directory entries are 8 words, 16 bytes, long.
+The first word is the i-number of the file represented
+by the entry, if non-zero; if zero, the entry is empty.
+The i-number is on the directory's own device.
+.sp
+Words 1-4 represent the (8-character)
+file name, two characters a word, the first in the left half,
+padded on the right with blanks.
+These words are not cleared for empty slots.
+Word 5 is the file's unique number, copied from its i-node
+when the entry was made;
+words 6 and 7 are zero.
+.sp
+By convention, the first two entries in each directory
+are for "." and "..".  The first is an entry for the
+directory itself.  The second is for the parent
+directory.
+The meaning of ".." is modified for the root directory
+of the master file system and for the root directories of removable
+file systems.
+In the first case, there is no parent, and ".." has the
+same meaning as ".".
+In the second, ".." names the root itself in the entry,
+but a path that reaches it goes on from the parent of the
+directory the device is mounted on.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	fs (V), dcreat (II), mount (I)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		Entries are 16 bytes, 1970's, where V1's were 10;
+the difference is seen only by od of a directory.
+.sp
+".." from a mounted root crossing back to the
+directory mounted on is not V1's: V1's ".." there
+named the root.
+.sp
+.ti 0
+OWNER		ken, dmr

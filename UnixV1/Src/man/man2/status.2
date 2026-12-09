@@ -1,0 +1,77 @@
+.pa 1
+.he '12/6/26''SYS STATUS (II)'
+.ti 0
+NAME		status  --  get file status
+.sp
+.ti 0
+SYNOPSIS	(buffer address in AC)
+.br
+sys	status; dir; name	" status = 25
+.br
+(device in MQ)
+.sp
+.ti 0
+DESCRIPTION	dir and name are path names, short or long, as in open.
+dir is looked up as in open, and name from dir,
+or from the root if it begins with "/".
+AC is the address of a 13-word buffer in the caller's bank
+into which information is placed concerning the file.
+It is unnecessary to have any
+permissions at all with respect to the file, but all directories
+leading to the file must be readable.
+.sp
+After status, the buffer has the following format:
+.sp
+.nf
+buf		flags (see below)
++1 to +7	block numbers, or for a large
+		file its indirect blocks
++8		user ID of owner
++9		number of links, negated
++10		size in bytes
++11		unique number
++12		i-number
+.fi
+.sp
+The flags are as follows:
+.sp
+.in +3
+.nf
+400000	used (always on)
+200000	large file
+000200	set user ID
+000100	executable
+000040	special file
+000020	directory
+000010	read, owner
+000004	write, owner
+000002	read, non-owner
+000001	write, non-owner
+.fi
+.in -3
+.sp
+The size is in bytes whichever unit the program counts in.
+MQ (IO on the PDP-1) is the file's device in its bits 1 to 5
+(the mask 0370000): 0 on the drum, another number
+on a mounted device.
+Two files are the same file only if both their
+i-numbers and their devices are the same:
+every device's root is i-number 4.
+The file's times are given by ftime.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	fstat, ftime, stat (I), fs (V)
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) if dir or name cannot be found,
+if a directory on the way is unreadable,
+or if the buffer's address is 07763 or more.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

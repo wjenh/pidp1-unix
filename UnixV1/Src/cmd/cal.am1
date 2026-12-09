@@ -1,0 +1,525 @@
+cal
+// cal [year] -- V1's cal (VI), in /usr/bin.
+// The year's calendar is typed on one page of 66 lines, as the s2 binary
+// prints it.
+// The page is eight blank lines, the year in four digits from column 34,
+// three blank lines, then four rows of three months, and ten blank lines to
+// the page's end.
+// Each row is the months' names, the weekdays' heads, six week lines and
+// three blank lines.
+// A line's trailing blanks are not typed.
+// The calendar is England's, as V1's, Julian to 1752, whose September loses
+// the 3rd to the 13th, and Gregorian after.
+// The year is 0 to 9999, the first argument's digits (any argument after it
+// unread), or with none, read after "Year? " a character at a time to the
+// new line, an empty line year 0.
+// "Bad Year", the binary's (the manual names no message), is typed for a
+// character not a digit, which ends the reading there as the binary's, or
+// for a year past 9999.
+// An end of file at "Year? " ends cal with nothing typed.
+// A byte-unit program, its frame SYSFRAMEB().
+//
+// 28-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define LW      0110            // a line's characters, 72, three months of 24
+#define BOMAX   01000           // the output kept before a write, 512 bytes
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times their number.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sad [1]                 // skip unless no argument
+        jmp ask
+
+// The year from the first argument.
+        law abuf
+        dac argo
+        lac ap
+        add [5]
+        jda argp
+        law abuf
+        dac p
+        dzm yr
+a1,     lac i p
+        sza i                   // skip unless the argument's end
+        jmp year
+        jda digit
+        jmp bad
+        jda acc
+        idx p
+        jmp a1
+
+// No argument types "Year? ", and the year is read to the new line.
+ask,    law myear
+        jda puts
+        jda flush
+        dzm yr
+q1,     jda getc
+        cal SYSEXIT             // the end of the file, nothing more
+        sad [012]               // skip unless the new line
+        jmp year
+        jda digit
+        jmp bad
+        jda acc
+        jmp q1
+
+// The year's first weekday, 0 Sunday, and its months' lengths.
+// February's and September's come from the next year's first weekday, as
+// V1's.
+year,   lac yr
+        sub [0d10000]
+        sma                     // skip if 9999 or less
+        jmp bad
+        lac yr
+        jda jan1
+        dac d0
+        lac yr
+        add [1]
+        jda jan1
+        add [7]
+        sub d0
+        jda mod7
+        dac t
+        law 0d29
+        dac mon+2
+        law 0d30
+        dac mon+011
+        lac t
+        sad [1]                 // skip unless the next year is one day on
+        jmp c1
+        sad [2]                 // skip unless two, a leap year
+        jmp c2
+        law 0d19                // 1752: September's 19 days
+        dac mon+011
+        jmp c2
+c1,     law 0d28
+        dac mon+2
+// Each month's first weekday.
+c2,     lac d0
+        dac t
+        law 1
+        dac m
+c3,     lac m
+        add [fd-1]
+        dac p
+        lac t
+        dac i p
+        lac m
+        add [mon]
+        dac p
+        lac t
+        add i p
+        jda mod7
+        dac t
+        idx m
+        sas [015]               // skip after December
+        jmp c3
+
+// The page's head is eight blank lines, the year, three blank lines.
+        law 010
+        jda nls
+        law 0d34
+        jda sps
+        lac yr
+        jda p4
+        law 012
+        jda putc
+        law 3
+        jda nls
+
+// The four rows, rm each one's first month.
+        law 1
+        dac rm
+r1,     jda clr                 // the names, each from column 12 of its 24
+        dzm k
+r2,     lac k
+        jda x24
+        add [lbuf+014]
+        dac q
+        lac rm
+        add k
+        sub [1]
+        dac t
+        sal 1s
+        add t
+        add [mnam]
+        dac p
+        law i 3
+        dac n
+r3,     lac i p
+        dac i q
+        idx p
+        idx q
+        isp n
+        jmp r3
+        idx k
+        sas [3]                 // skip after the third month
+        jmp r2
+        jda pline
+        law mhead
+        jda puts
+        law 012
+        jda putc
+
+// The six week lines.
+// A day's cell in its month's 24 columns ends at column 4 plus 3 times its
+// weekday; ci runs 7 ahead of the day's index in its month, so that it is
+// never negative.
+        dzm w
+w1,     jda clr
+        dzm k
+w2,     lac rm
+        add k
+        dac m
+        add [fd-1]
+        dac p
+        lac i p
+        dac f                   // the month's first weekday
+        lac m
+        add [mon]
+        dac p
+        lac i p
+        dac n                   // its days
+        lac k
+        jda x24
+        add [lbuf+3]
+        dac q                   // the first cell's tens
+        lac w
+        sal 3s
+        sub w
+        add [7]
+        sub f
+        dac ci                  // 7 times the line, less the first weekday, plus 7
+        law i 7
+        dac j
+w3,     lac ci
+        sub [7]
+        spa                     // skip from the month's first day
+        jmp w5
+        dac c
+        sub n
+        sma                     // skip up to its last
+        jmp w5
+        lac c
+        add [1]
+        dac dn
+        lac n
+        sas [0d19]              // skip in 1752's September
+        jmp w4
+        lac c
+        sub [2]
+        spa                     // skip from its third day, the 14th
+        jmp w4
+        lac dn
+        add [0d11]
+        dac dn
+w4,     lac [012]
+        dac dv
+        lac dn
+        jda dvd
+        sza i                   // skip if two digits
+        jmp w4a
+        add ['0']
+        dac i q
+w4a,    idx q
+        lac rem
+        add ['0']
+        dac i q
+        jmp w6
+w5,     idx q
+w6,     idx q
+        idx q
+        idx ci
+        isp j
+        jmp w3
+        idx k
+        sas [3]                 // skip after the third month
+        jmp w2
+        jda pline
+        idx w
+        sas [6]                 // skip after the sixth line
+        jmp w1
+        law 3
+        jda nls
+        lac rm
+        add [3]
+        dac rm
+        sas [015]               // skip after the fourth row
+        jmp r1
+
+// The page's foot.
+        law 0d10
+        jda nls
+        jda flush
+        cal SYSEXIT
+
+bad,    law mbad
+        jda puts
+        jda flush
+        cal SYSEXIT
+
+// acc -- add a digit to the year, which stays past 9999 once it is.
+// Entry: AC = the digit's value.
+// AC is clobbered, IO is preserved.  Called via jda.
+acc,    0
+        dap aqX
+        lac yr
+        sub [0d10000]
+        sma                     // skip while 9999 or less
+        jmp aqX
+        lac yr
+        sal 2s
+        add yr
+        sal 1s
+        add acc
+        dac yr
+aqX,    jmp .
+
+// jan1 -- the weekday of 1 January of the year in AC, 0 Sunday, as V1's.
+// It is Julian to 1752, with the 11 days England dropped from 1753, and the
+// Gregorian centuries past 1800.
+// Exit: AC = the weekday.
+// IO is clobbered.  Called via jda.
+jan1,   0
+        dap j1X
+        lac [4]
+        dac dv
+        lac jan1
+        add [3]
+        jda dvd                 // (y + 3) / 4
+        add jan1
+        add [4]
+        dac jd
+        lac jan1
+        sub [0d1801]
+        spa                     // skip if past 1800
+        jmp j1a
+        lac [0d100]
+        dac dv
+        lac jan1
+        sub [0d1701]
+        jda dvd
+        dac t
+        lac jd
+        sub t
+        dac jd
+        lac [0d400]
+        dac dv
+        lac jan1
+        sub [0d1601]
+        jda dvd
+        add jd
+        dac jd
+j1a,    lac jan1
+        sub [0d1753]
+        spa                     // skip if past 1752
+        jmp j1b
+        lac jd
+        add [3]
+        dac jd
+j1b,    lac jd
+        jda mod7
+j1X,    jmp .
+jd,     0
+
+// mod7 -- AC mod 7.
+// Exit: AC = the remainder.
+// IO is clobbered.  Called via jda.
+mod7,   0
+        dap m7X
+        lac [7]
+        dac dv
+        lac mod7
+        jda dvd
+        lac rem
+m7X,    jmp .
+
+// dvd -- divide AC, at least 0, by dv, the remainder in rem.
+// Exit: AC = the quotient.
+// IO is clobbered.  Called via jda.
+dvd,    0
+        dap dvX
+        lio dvd
+        cla
+        scl 1s
+        div dv
+        hlt                     // never, the quotient fits
+        dio rem
+dvX,    jmp .
+dv,     0
+rem,    0
+
+// x24 -- AC times 24.
+// Exit: AC = the product.
+// IO is preserved.  Called via jda.
+x24,    0
+        dap x2X
+        lac x24
+        sal 1s
+        add x24
+        sal 3s
+x2X,    jmp .
+
+// p4 -- type the year in AC in four digits, the first 0 if need be.
+// AC and IO are clobbered.  Called via jda.
+p4,     0
+        dap p4X
+        lac [0d1000]
+        dac dv
+        lac p4
+        jda dvd
+        add ['0']
+        jda putc
+        lac [0d100]
+        dac dv
+        lac rem
+        jda dvd
+        add ['0']
+        jda putc
+        lac [012]
+        dac dv
+        lac rem
+        jda dvd
+        add ['0']
+        jda putc
+        lac rem
+        add ['0']
+        jda putc
+p4X,    jmp .
+
+// nls -- type as many new lines as AC says, at least 1.
+// AC and IO are clobbered.  Called via jda.
+nls,    0
+        dap nlX
+        lac nls
+        cma
+        dac nn
+nl1,    law 012
+        jda putc
+        isp nn
+        jmp nl1
+nlX,    jmp .
+
+// sps -- type as many blanks as AC says, at least 1.
+// AC and IO are clobbered.  Called via jda.
+sps,    0
+        dap spX
+        lac sps
+        cma
+        dac nn
+sp1,    law 040
+        jda putc
+        isp nn
+        jmp sp1
+spX,    jmp .
+nn,     0
+
+// clr -- make the line buffer blank.
+// AC is clobbered, IO is preserved.  Called via jda.
+clr,    0
+        dap clX
+        law lbuf
+        dac q
+        law i LW
+        dac n
+cl1,    law 040
+        dac i q
+        idx q
+        isp n
+        jmp cl1
+clX,    jmp .
+
+// pline -- type the line buffer to its last character but a blank, and a
+// new line.
+// AC and IO are clobbered.  Called via jda.
+pline,  0
+        dap plX
+        law lbuf+LW
+        dac q
+pl1,    lac q
+        sad [lbuf]              // skip unless at the line's start, an empty line
+        jmp pl2
+        sub [1]
+        dac q
+        lac i q
+        sad [040]               // skip unless a blank
+        jmp pl1
+        idx q                   // q past the last character
+pl2,    law lbuf
+        dac p
+pl3,    lac p
+        sad q                   // skip unless at q
+        jmp pl4
+        lac i p
+        jda putc
+        idx p
+        jmp pl3
+pl4,    law 012
+        jda putc
+plX,    jmp .
+
+// digit -- the value of a character that is a digit.
+// Entry: AC = the character.
+// Exit: a skip with AC = its value if a digit; no skip else.
+// IO is preserved.  Called via jda.
+digit,  0
+        dap dgX
+        lac digit
+        sub [060]
+        spa                     // skip unless below "0"
+        jmp dgX
+        dac dgv
+        sub [012]
+        sma                     // skip unless above "9"
+        jmp dgX
+        idx dgX                 // the skip comes before AC is loaded, since idx loads AC
+        lac dgv
+dgX,    jmp .
+dgv,    0
+
+ap,     0                       // the count word
+yr,     0                       // the year
+d0,     0                       // its first weekday
+rm,     0                       // the row's first month, 1 to 12
+k,      0                       // a month of the row, 0 to 2
+m,      0                       // a month, 1 to 12
+w,      0                       // a week line, 0 to 5
+f,      0                       // a month's first weekday
+n,      0
+ci,     0
+c,      0
+j,      0
+dn,     0                       // a day's number
+p,      0
+q,      0
+t,      0
+mon,    0; 0d31; 0d29; 0d31; 0d30; 0d31; 0d30; 0d31; 0d31; 0d30; 0d31; 0d30; 0d31
+fd,     0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0  // each month's first weekday
+mnam,   'J'; 'a'; 'n'; 'F'; 'e'; 'b'; 'M'; 'a'; 'r'; 'A'; 'p'; 'r'
+        'M'; 'a'; 'y'; 'J'; 'u'; 'n'; 'J'; 'u'; 'l'; 'A'; 'u'; 'g'
+        'S'; 'e'; 'p'; 'O'; 'c'; 't'; 'N'; 'o'; 'v'; 'D'; 'e'; 'c'
+mhead,  ascii "    S  M Tu  W Th  F  S     S  M Tu  W Th  F  S     S  M Tu  W Th  F  S"
+myear,  ascii "Year? "
+mbad,   ascii "Bad Year\n"
+
+#include "bio.ac"
+        constants
+abuf,                           // the argument, a character a word, and its NUL
+        .+(2*ARGPW+1)/
+lbuf,                           // a line, a character a word
+        .+LW/
+calE,
+assert calE <= 07570, "below the argument block"
+start 020000

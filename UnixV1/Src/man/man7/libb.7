@@ -1,0 +1,68 @@
+.pa 1
+.he '12/6/26''LIBB (VII)'
+.ti 0
+NAME		libb  --  B library
+.sp
+.ti 0
+SYNOPSIS	--
+.sp
+.ti 0
+DESCRIPTION	This library contains
+all B-callable subroutines.
+It is 1970's B library, and is not an archive:
+its routines are in /etc/brt.s, with the run time,
+and are assembled into every B program (brt (VII)).
+At present its contents are:
+.sp
+.in +5
+.ti -5
+read()
+.br
+the next character of the input, the file fin;
+04, B's end of file, at its end or after an error.
+.sp
+.ti -5
+write(c)
+.br
+c's two characters to the output, the file fout,
+the left half first; a half that is 0 is left out.
+The output is kept in a 64-word buffer and written
+when the buffer is full, at flush, and when main returns.
+.sp
+.ti -5
+flush()
+.br
+writes what the output buffer holds.
+.sp
+.ti -5
+fin, fout
+.br
+the descriptors read and written: 0 and 1,
+or the files named as the program's arguments (brt (VII)).
+.sp
+.ti -5
+array(n)
+.br
+takes n words below the program's buffers, and gives
+their address.
+Each call takes n more; none is given back.
+.in -5
+.sp
+.ti 0
+FILES		/etc/brt.s
+.sp
+.ti 0
+SEE ALSO	b, brt (VII)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		Of
+V1's library, which held 29 names, only read and write
+are here, and they are 1970's.
+.sp
+Nothing checks that array has room.
+.sp
+.ti 0
+OWNER		ken, dmr

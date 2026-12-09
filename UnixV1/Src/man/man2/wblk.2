@@ -1,0 +1,41 @@
+.pa 1
+.he '12/6/26''SYS WBLK (II)'
+.ti 0
+NAME		wblk  --  write a drum block
+.sp
+.ti 0
+SYNOPSIS	(block number in AC)
+.br
+sys	wblk; buffer	" wblk = 22
+.sp
+.ti 0
+DESCRIPTION	wblk writes the 64 words at buffer,
+which must end within the caller's bank,
+at or below 07777,
+to the block of the drum's file system that AC names,
+through the system's cache of blocks.
+Only the super-user may write.
+salv rebuilds the file system with it.
+.sp
+A block of the free map becomes the system's map at once,
+and is written to the drum at the call's end;
+salv installs the map it builds this way.
+Block 0, the system block, is the system's own,
+and cannot be written.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	rblk, salv (I), fs (V)
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) if the user is not the super-user,
+if buffer begins past 07700,
+or if the block is 0, 1, past 1407, or negative.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		--

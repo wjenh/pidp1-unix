@@ -1,0 +1,536 @@
+// The kernel's code in bank 016 for users, modes and files, after tty.ac,
+// whose conventions hold here (k4.ac).
+// It holds chmod, chown and setuid with V1's x and u bits and the real uid;
+// exec's x and set-uid; fstat; the open-file table, by which unlink frees a
+// file still open at its last close; the core image in the current
+// directory; and the paper tape punch's leader and trailer.
+// Needs unix.ah, and K0 from k1.ac.
+//
+// Code here that must go on whatever fails, a core image that cannot be
+// made or a file that cannot be freed, sets erTrap (s8.ac) to the place it
+// goes on from.
+// Bank 0's error then comes back there (ertrp) in place of ending the call.
+// Such code first sets uKch, so that a miss in the cache holds the call
+// rather than abandoning it to be made again.
+
+// ertrp -- error's return to a trap (s1.ac), the trap cleared and taken.
+// Entry: AC = the trap's 16-bit address.
+// Reached by jmp i.
+ertrp,  dac uzT
+        dzm i [erTrap:0]
+        jmp i uzT
+
+// v1bits -- V1's mode, chmod's and creat's, made the i-node's flags.
+// The permission bits are kept as they are, 020 executable made IEXEC and
+// 040 set-uid ISUID.
+// Entry: AC = the mode.
+// Exit: AC = the i-node's flags for it.
+// IO is preserved.  Called via jda.
+v1bits, 0
+        dap vbX
+        lac v1bits
+        and [V1EXEC+V1SUID]
+        ral 2s              // 020 to 0100, 040 to 0200
+        dac uzT
+        lac v1bits
+        and [IMODE]
+        ior uzT
+vbX,    jmp .
+assert IEXEC == V1EXEC<<2, "x moves two places"
+assert ISUID == V1SUID<<2, "u moves two places"
+
+// crmode -- creat's new file's flags, from sysCreat (s2.ac), from uAc's
+// mode, V1's.
+// Entry: AC = the 16-bit return.
+// Exit: AC = the flags.
+// IO is preserved.  Called via jsp i.
+crmode, dac uzR
+        lac i [uAc:0]
+        jda v1bits
+        jmp i uzR
+
+// sysChmod -- sys chmod; name, AC = the new mode, V1's (V1's manual, chmod
+// (II)), the permission bits, x and u.
+// On a directory x and u are cleared, as V1's.
+// The owner's or the super-user's (isown).
+sysChmod,
+        K0(isown)
+        lac i [uAc:0]
+        jda v1bits
+        dac uzM
+        lac i [iFlags:0]
+        and [IDIR]
+        sza i               // skip if a directory, with no x or u
+        jmp ch1
+        lac uzM
+        and [IMODE]
+        dac uzM
+ch1,    lac i [iFlags:0]
+        and [0777777-IMODE-IEXEC-ISUID]
+        ior uzM
+        dac i [iFlags:0]
+        K0(iput)
+        jmp i [okexit:0]
+
+// sysChown -- sys chown; name, AC = the new owner (V1's manual, chown (II)).
+// The owner's or the super-user's, and a set-uid file the super-user's
+// only.
+sysChown,
+        K0(isown)
+        lac i [uUid:0]
+        sza i               // skip unless the super-user
+        jmp co1
+        lac i [iFlags:0]
+        and [ISUID]
+        sza                 // skip unless set-uid
+        jmp i [error:0]
+co1,    lac i [uAc:0]
+        dac i [iUid:0]
+        K0(iput)
+        jmp i [okexit:0]
+
+// sysSetuid -- sys setuid, AC = the new user id, made both the real and the
+// effective one; the super-user's call only (V1's manual, setuid (II)).
+sysSetuid,
+        lac i [uUid:0]
+        sza                 // skip if the super-user, uid 0
+        jmp i [error:0]
+        lac i [uAc:0]
+        dac i [uUid:0]
+        dac i [uRuid:0]
+        jmp i [sysexit:0]
+
+// exchk -- exec's file, from sysExec (s3.ac) once it is loaded and readable.
+// It must be neither a directory nor a special file, executable, and not
+// empty, else error, the caller as it was.
+// An empty file would run a bank of zeros, word 0 first, which the PDP-1 has
+// no instruction for (on the PDP-7, cal).
+// The uid it will run as is kept in exU for exfin, the file's owner's if it
+// is set-uid and the caller is not the super-user, as V1's (V1's manual,
+// exec (II)), else the caller's.
+// Entry: AC = the 16-bit return.
+// AC is clobbered, IO is preserved.  Called via jsp i.
+exchk,  dac uzR
+        lac i [iFlags:0]
+        and [IDIR+ISPEC]
+        sza                 // skip unless a directory or a special file
+        jmp i [error:0]
+        lac i [iFlags:0]
+        and [IEXEC]
+        sza i               // skip if executable
+        jmp i [error:0]
+        lac i [iSize:0]
+        sza i               // skip unless empty
+        jmp i [error:0]
+        lac i [uUid:0]
+        dac exU
+        sza i               // skip unless the super-user, who stays uid 0
+        jmp i uzR
+        lac i [iFlags:0]
+        and [ISUID]
+        sza i               // skip if set-uid
+        jmp i uzR
+        lac i [iUid:0]
+        dac exU
+        jmp i uzR
+
+// exfin -- exec's end, from sysExec (s3.ac) once the bank is the program's.
+// A handler for intr or quit goes back to the default, and a key ignored is
+// kept ignored, as V6's exec, not V1's, which reset both, so a "&" command
+// the shell set to ignore them keeps ignoring them.
+// The effective uid becomes the one exchk chose, and the slot's command
+// name the file's, which pathi left in name (procs.ac, cmset).
+// No other call runs between exec's lookup and here, a transfer holding the
+// kernel (hold.ac), so name is still the file's.
+// Exit: to sysexit.
+// Reached by jmp i.
+exfin,  lac i [uIntr:0]
+        sza                 // skip if ignored, which is kept
+        law 1
+        dac i [uIntr:0]
+        lac i [uQuit:0]
+        sza                 // skip if ignored, which is kept
+        law 1
+        dac i [uQuit:0]
+        lac exU
+        dac i [uUid:0]
+        lac [name:0]
+        jda cmset
+        jmp i [sysexit:0]
+
+// sysFstat -- sys fstat; buf, AC = an open file's descriptor (V1's manual,
+// fstat (II)).
+// buf's 13 words are as status gives them for the file, its i-node's twelve
+// and its i-number, IO its device (s2.ac, sysStatus).
+// A descriptor not open, or a pipe's end, is error (k3.ac, pfin), and so is
+// a buffer at or past 07763, as status's.
+sysFstat,
+        K0(arg)
+        and [07777]
+        dac uzA
+        K0(finac)
+        lac uzA
+        sub [07763]
+        sma                 // skip if it starts below 07763
+        jmp i [error:0]
+        lac uzA
+        K0(uptr)
+        dac i [cpDst:0]
+        lac [inode:0]
+        dac i [cpSrc:0]
+        law ISTATW
+        K0(copy)
+        lac i [cpDst:0]     // copy leaves it past the words
+        dac uzA
+        lac i [ii:0]
+        and [DVDEV]
+        dac i [uMq:0]
+        xor i [ii:0]
+        dac i uzA
+        jmp i [okexit:0]
+
+// The open-file table, NOPEN entries of a file's dino and the count of the
+// descriptors open on it in every process, OFGONE set in the count once its
+// last link is gone.
+// An entry is free while its count is 0.
+// open and creat count a file in (ofopen), fork and dup count it again
+// (ofinc), close and exit count it out (ofdec), and unlink frees a file in
+// it only at its last close (ulfree).
+// A pipe's ends are not files and are not counted (k3.ac).
+
+// ofind -- the entry for a dino.
+// Entry: AC = the dino.
+// Exit: found, a skip, ofP at its entry and ofQ at its count; else no skip,
+//       ofP at the first free entry, or 0 when none is free.
+// AC is clobbered, IO is preserved.  Called via jda.
+ofind,  0
+        dap ofX
+        dzm ofFr
+        lac [ofTab:.]
+        dac ofP
+        law i NOPEN
+        dac ofN
+of1,    lac ofP
+        add [1]
+        dac ofQ
+        lac i ofQ
+        sza                 // skip if free
+        jmp of2
+        lac ofFr
+        sza                 // skip unless a free one is known already
+        jmp of3
+        lac ofP
+        dac ofFr
+        jmp of3
+of2,    lac i ofP
+        sad ofind           // skip unless this file
+        jmp of4
+of3,    lac ofP
+        add [2]
+        dac ofP
+        isp ofN
+        jmp of1
+        lac ofFr
+        dac ofP
+        jmp ofX
+of4,    idx ofX
+ofX,    jmp .
+
+// ofopen -- open's and creat's file, from open1 (s2.ac) once its descriptor
+// is given, counted in, with a new entry if it has none.
+// With none free, the descriptor is given back and the call is error.
+// A terminal's file becomes the process's control terminal if it has none
+// (V1's u.ttyp), and the paper tape's opened for writing punches its leader.
+// Entry: ii the file, mode the access, uAc the descriptor.
+// Exit: to sysexit.
+// Reached by jmp i.
+ofopen, law 1
+        dac i [uKch:0]      // the leader is punched once, never a restart
+        lac i [ii:0]
+        jda ofind
+        jmp oo1
+        jmp oo2
+oo1,    lac ofP
+        sza                 // skip if none is free
+        jmp oo3
+        lac i [uAc:0]
+        K0(fget)
+        hlt                 // never, since fassign gave it
+        dzm i [fFlags:0]
+        K0(fput)
+        jmp i [error:0]
+oo3,    lac i [ii:0]
+        dac i ofP
+        lac ofP
+        add [1]
+        dac ofQ
+oo2,    lac i ofQ           // one descriptor more
+        add [1]
+        dac i ofQ
+        lac i [ii:0]
+        jda dvkind
+        dac ofK
+        and [DVTTY]
+        sza i               // skip if a terminal
+        jmp oo5
+        lac i [uTty:0]
+        sza                 // skip unless the process has a control terminal
+        jmp i [sysexit:0]
+        lac ofK
+        and [DVTERM]
+        add [tInt:0]        // its key count's word (s8.ac), for chkint
+        dac i [uTty:0]
+        jsp i [kclr:.]      // no key typed before it (tty.ac)
+        jmp i [sysexit:0]
+oo5,    lac ofK
+        and [DVPPT]
+        sza i               // skip if the paper tape
+        jmp i [sysexit:0]
+        lac i [mode:0]
+        and [FWRITE]
+        sza                 // skip unless for writing
+        jsp ppfeed          // the leader
+        jmp i [sysexit:0]
+
+// ofinc -- a file open once more, for fork's child (k3.ac, pfork) or dup.
+// Entry: AC = the 16-bit return; ofD = the file's dino.
+// AC is clobbered, IO is preserved.  Called via jsp i.
+ofinc,  dac ofR
+        lac ofD
+        jda ofind
+        jmp i ofR           // never, since an open file is counted
+        lac i ofQ
+        add [1]
+        dac i ofQ
+        jmp i ofR
+
+// ofdec -- a file's descriptor closed, by close (k3.ac, pcls) or exit
+// (pexit).
+// The paper tape's open for writing punches its trailer.
+// The file is counted out, and at its last close, if unlink took its last
+// link meanwhile, freed, as V1's.
+// Whatever fails in the freeing, the close goes on (erTrap); the file then
+// stays in use with no links, which check reports and salv frees.
+// Not reached through K0, since it uses K0.
+// Entry: AC = the 16-bit return; ofD = the file's dino, ofFl = the
+//        descriptor's flags.
+// AC and IO are clobbered.  Called via jsp i or jmp i.
+ofdec,  dac ofR
+        law 1
+        dac i [uKch:0]      // the trailer is punched once, never a restart
+        lac ofD
+        jda dvkind
+        and [DVPPT]
+        sza i               // skip if the paper tape
+        jmp od1
+        lac ofFl
+        and [FWRITE]
+        sza                 // skip unless open for writing
+        jsp ppfeed          // the trailer
+od1,    lac ofD
+        jda ofind
+        jmp i ofR           // never, since an open file is counted
+        lac i ofQ
+        and [0377777]
+        sub [1]
+        sza i               // skip unless that was the last descriptor
+        jmp od2
+        dac ofT
+        lac i ofQ
+        and [OFGONE]
+        ior ofT
+        dac i ofQ
+        jmp i ofR
+od2,    lac i ofQ
+        dzm i ofQ           // the entry free
+        dzm i ofP
+        and [OFGONE]
+        sza i               // skip if unlinked while open, so freed here
+        jmp i ofR
+        lac [od3:.]
+        dac i [erTrap:0]
+        lac ofD
+        K0(iget)
+        K0(itrunc)
+        dzm i [iFlags:0]
+        K0(iput)
+        dzm i [erTrap:0]
+od3,    jmp i ofR
+
+// ulfree -- unlink's file, its last link gone, from sysUnlink (s2.ac), its
+// i-node loaded.
+// It is freed at once, unless it is open in some process, when its entry is
+// marked and its last close frees it (ofdec).
+// sysUnlink writes the i-node.
+// Entry: AC = the 16-bit return.
+// AC and IO are clobbered.  Called via jsp i.
+ulfree, dac ofR
+        lac i [ii:0]
+        jda ofind
+        jmp uf1
+        lac i ofQ
+        ior [OFGONE]
+        dac i ofQ
+        jmp i ofR
+uf1,    K0(itrunc)
+        dzm i [iFlags:0]
+        jmp i ofR
+
+// mkundo -- mkdir's directory, its first block refused on a full mounted
+// device (s2.ac, sysMkdir).
+// The entry icreat made in the parent, still dnode at dgBlk and dgPtr, is
+// freed, and the new i-node, lkT, freed, as unlink and rmdir free theirs;
+// then the call is error.
+// Nothing else of it was written.
+// Exit: to error.
+// Reached by jmp i, from ertrp.
+mkundo, dzm i [dI:0]
+        K0(dput)
+        lac i [lkT:0]
+        K0(iget)
+        dzm i [iFlags:0]
+        K0(iput)
+        jmp i [error:0]
+
+// dvkind -- the device switch's word for a dino (dev.ac, dvTab), 0 past it.
+// Entry: AC = the dino.
+// Exit: AC = the word.
+// IO is preserved.  Called via jda.
+dvkind, 0
+        dap dkX
+        lac dvkind
+        sub [DVTABN]
+        sma                 // skip if within the device switch
+        jmp dk1
+        lac dvkind
+        add [dvTab:1]
+        dac ofT
+        lac i ofT
+        jmp dkX
+dk1,    cla
+dkX,    jmp .
+
+// ppfeed -- the punch's leader or trailer, PPLEAD blank characters, the
+// feed holes only, as V1's ppt (IV).
+// Polled as pptWrite (k1.ac) polls, each character once cks's bit 4 says
+// the punch is free, or after PTPWAIT ms anyway.
+// AC and IO are clobbered.  Called via jsp.
+ppfeed, dap pfX
+        law i PPLEAD
+        dac pfN
+pf1,    cli
+        rck
+        dio pfT
+pf2,    cks
+        ril 4s
+        spi i               // skip when the punch is free
+        jmp pf3
+pf4,    cli
+        ppa-i               // a blank, no wait
+        isp pfN
+        jmp pf1
+        jmp pfX
+pf3,    cli
+        rck
+        dio pfM
+        lac pfM
+        sub pfT
+        spa                 // skip unless the counter wrapped
+        add [CLKWRAP]
+        sub [PTPWAIT]
+        spa                 // skip when the time is up
+        jmp pf2
+        jmp pf4
+pfX,    jmp .
+
+// svcore -- sys save's core image and the quit key's (s3.ac, sysSave).
+// The program's 010-017 go into uRg, then the process's bank and its
+// userdata are written to core in its current directory, as V1's.
+// An existing core is emptied and written, its mode and owner kept, as
+// creat keeps them, else a new one is made with mode 017, the effective
+// uid's, as creat makes it.
+// Where core cannot be made or written (no write access, a directory or
+// special file named core, no free i-node), none is, and the process ends
+// all the same.
+// Then exit.
+// Exit: to sysExit.
+// Reached by jmp i.
+svcore, law 1
+        dac i [uKch:0]      // never a restart, since the key that led here is gone
+        lac i [uBank:0]
+        ior [010]
+        dac i [cpSrc:0]
+        lac [uRg:0]
+        dac i [cpDst:0]
+        law 010
+        K0(copy)
+        lac [sv9:.]
+        dac i [erTrap:0]
+        lac [svName:.]
+        dac i [cpSrc:0]
+        lac [name:0]
+        dac i [cpDst:0]
+        law NAMEW
+        K0(copy)
+        lac [name:0]
+        dac i [nmPtr:0]
+        law FWRITE
+        dac i [mode:0]
+        lac i [uCdir:0]
+        K0(namei)
+        jmp sv2             // none, so made
+        K0(iget)
+        lac i [iFlags:0]
+        and [IDIR+ISPEC]
+        sza                 // skip unless a directory or a special file
+        jmp sv8
+        K0(access)
+        K0(itrunc)
+        cla
+        K0(dacisize)
+        jmp sv3
+sv2,    K0(access)          // write access to the directory, loaded by namei
+        law IMODE
+        K0(icreat)
+sv3,    lac i [uBank:0]
+        dac i [rwBase:0]
+        lac [BANKW]
+        dac i [rwCount:0]
+        cla
+        K0(iwrite)          // AC = the words written, userdata's offset
+        dac uzT
+        lac [userdata:0]
+        dac i [rwBase:0]
+        law UDLEN
+        dac i [rwCount:0]
+        lac uzT
+        K0(iwrite)
+        K0(iput)
+sv8,    dzm i [erTrap:0]
+sv9,    jmp i [sysExit:0]
+svName, 0143157             // "core"
+        0162145
+        0040040
+        0040040
+
+// The words of the code here, each set before use.
+uzR,    0                   // a hook's 16-bit return
+uzT,    0
+uzM,    0
+uzA,    0
+exU,    0                   // exchk's uid for exfin
+ofR,    0                   // the table's hooks' return
+ofD,    0                   // and their file's dino
+ofFl,   0                   // and descriptor's flags
+ofP,    0                   // ofind's entry
+ofQ,    0                   // and its count
+ofN,    0
+ofFr,   0
+ofK,    0
+ofT,    0
+pfN,    0                   // ppfeed's
+pfT,    0
+pfM,    0
+ofTab,                      // the open-file table, cleared at the cold start (k3.ac)
+table 2*NOPEN
+ofTabE,

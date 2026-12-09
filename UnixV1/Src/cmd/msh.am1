@@ -1,0 +1,132 @@
+msh
+// msh -- V1's /etc/msh, msh (VII), the smallest shell.
+// It reads one line from its standard input, its words separated by
+// blanks, and runs it over itself.
+// It has none of the shell's special characters but "*", "?" and "[",
+// which send the line through /etc/glob.
+// The command is the file named, then /bin/ with the name before it.
+// When neither runs, or the line has more words than exec takes, msh types
+// "?", as V1's binary does.
+// An empty line or the end of the file ends it with no message.
+// A word of more than eight characters is a long slot.
+// A byte-unit program (FRUNIT, unixsys.ah).
+//
+// 27-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define LMAX    0200            // the line's characters kept, 128
+#define NW      037             // its words, 31, exec's limit
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The line, its words NUL-ended in lbuf, their pointers in av+1 on.
+go,     law av+1
+        dac avp
+        law lbuf
+        dac lp
+        dzm inw
+m1,     jda getc
+        jmp m4                  // the end of the file
+        sad [012]               // skip unless the line's end
+        jmp m4
+        dac c
+        sad ['*']
+        jmp m1g
+        sad ['?']
+        jmp m1g
+        sas ['[']
+        jmp m1a
+m1g,    law 1
+        dac glflag
+m1a,    lac c
+        sad [040]               // skip unless a blank
+        jmp m3
+        lac lp
+        sub [lbuf+LMAX-1]
+        sma                     // skip while room is left, with a NUL's
+        jmp m1
+        lac inw
+        sza                     // skip at a word's start
+        jmp m2
+        lac avp
+        sad [av+1+NW]           // skip unless too many words
+        jmp mq
+        lac lp
+        dac i avp
+        idx avp
+        law 1
+        dac inw
+m2,     lac c
+        dac i lp
+        idx lp
+        jmp m1
+// A blank ends a word.
+m3,     lac inw
+        sza i                   // skip inside a word
+        jmp m1
+        dzm inw
+        dzm i lp
+        idx lp
+        jmp m1
+m4,     dzm i lp
+        dzm i avp
+        lac avp
+        sad [av+1]              // skip unless no word
+        cal SYSEXIT
+        lac glflag
+        sza i                   // skip if "*", "?" or "[" was typed
+        jmp m5
+        law cglob
+        dac av
+        law av
+        jda mkblk
+        jmp mq
+        cal SYSEXEC
+        gsl
+        eblk
+        jmp mq
+m5,     law av+1
+        jda mkblk
+        jmp mq
+        cal SYSEXEC
+        eblk+1
+        eblk
+        lac av+1
+        jda binp
+        cal SYSEXEC
+        bsl
+        eblk
+        jmp mq
+mq,     law mqt
+        jda puts
+        jda flush
+        cal SYSEXIT
+
+c,      0
+lp,     0                       // lbuf's next word
+avp,    0                       // av's next word
+inw,    0                       // inside a word
+glflag, 0                       // "*", "?" or "[" typed
+gsl,    0400000+globtxt         // /etc/glob's long slot
+globtxt,ascii "/etc/glob"
+cglob,  '/'; 'e'; 't'; 'c'; '/'; 'g'; 'l'; 'o'; 'b'; 0
+mqt,    ascii "?\n"
+
+#include "bio.ac"
+#include "argv.ac"
+        constants
+lbuf,                           // the line's words, a character a word
+        .+(LMAX+1)/
+av,                             // /etc/glob's place, then the words
+        .+(NW+2)/
+eblk,                           // the exec block
+        .+0201/
+mshE,
+assert mshE <= 07570, "below the argument block"
+start 020000

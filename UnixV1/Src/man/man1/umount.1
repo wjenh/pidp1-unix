@@ -1,0 +1,33 @@
+.pa 1
+.he '11/3/71''UMOUNT (I)'
+.ti 0
+NAME		umount  --  dismount file system
+.sp
+.ti 0
+SYNOPSIS	umount special
+.sp
+.ti 0
+DESCRIPTION	umount
+announces to the system that the removable file system previously
+mounted on special file special is to be removed.
+
+Only the super-user may issue this command.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	mount
+.sp
+.ti 0
+DIAGNOSTICS	?
+.sp
+.ti 0
+BUGS		The
+file system is removed even while it is in use:
+a file still open on it, or a current directory on it,
+gives an error from then on.
+"?" is also typed for a wrong number of arguments.
+.sp
+.ti 0
+OWNER		ken, dmr

@@ -1,0 +1,37 @@
+.pa 1
+.he '12/6/26''SYS INTRP (II)'
+.ti 0
+NAME		intrp  --  set interrupt and quit keys
+.sp
+.ti 0
+SYNOPSIS	(flag in AC)
+.br
+sys	intrp	" intrp = 16
+.sp
+.ti 0
+DESCRIPTION	intrp is 1970's call; intr and quit are V1's.
+If the flag is not 0, the interrupt keys (DEL and ctrl-C)
+and the quit key (FS) are both ignored,
+as intr and quit with 0 make them.
+If it is 0, both have their defaults, as with 1:
+an interrupt ends the process,
+and a quit ends it with a core image.
+A key waiting on the process's control terminal is dropped.
+.sp
+exec gives a key caught at an address its default again;
+an ignored key stays ignored.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	intr, quit, exec
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

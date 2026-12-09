@@ -1,0 +1,90 @@
+chmod
+// chmod octal file ... -- set each file's mode to the octal number, as V1's
+// chmod (I), in V1's bits (017 read and write, 020 executable, 040
+// set-uid).
+// Each character of the number gives its low three bits, unchecked, as V1's
+// did.
+// Fewer than two arguments, or a file the call refuses (not there, not the
+// caller's), types "?" alone and stops there, the files before it changed.
+// A byte-unit program (FRUNIT, unixsys.ah), in /bin.
+//
+// 28-Nov-2026, Claude: written, replacing 1970's translated chmod.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times theirs.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [3]
+        spa                     // skip if two arguments or more
+        jmp err
+        add [1]
+        cma
+        dac cnt                 // the files, negative
+        lac ap
+        add [5]
+        dac ap                  // the number's slot
+        law nbuf
+        dac argo
+        lac ap
+        jda argp
+        law nbuf
+        dac p
+        dzm mode
+m1,     lac i p
+        sza i                   // skip unless the number's end
+        jmp f1
+        and [7]
+        dac t
+        lac mode
+        ral 3s
+        and [0777770]
+        ior t
+        dac mode
+        idx p
+        jmp m1
+
+// Each file.
+f1,     lac ap
+        add [4]
+        dac ap
+        dac c1
+        lac mode
+        cal SYSCHMOD
+c1,     0
+        spa                     // skip unless refused
+        jmp err
+        isp cnt
+        jmp f1
+        cal SYSEXIT
+
+err,    law mq
+        jda puts
+        jda flush
+        cal SYSEXIT
+
+ap,     0                       // the argument's slot
+cnt,    0                       // the files left, negative
+mode,   0
+p,      0
+t,      0
+mq,     ascii "?\n"
+
+#include "bio.ac"
+        constants
+nbuf,                           // the number, a character a word, and its NUL
+        .+(2*ARGPW+1)/
+chmodE,
+assert chmodE <= 07570, "below the argument block"
+start 020000

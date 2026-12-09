@@ -1,0 +1,33 @@
+.pa 1
+.he '11/3/71''DF (I)'
+.ti 0
+NAME		df -- disk free
+.sp
+.ti 0
+SYNOPSIS	df [ filesystem ]
+.sp
+.ti 0
+DESCRIPTION	df
+prints out the number of free blocks
+available on a file system.
+If the file system is unspecified,
+the free space on /dev/drum, /dev/dsk0 and /dev/dsk1
+is printed, the three counts joined by "+".
+A device that cannot be read counts 0.
+.sp
+.ti 0
+FILES		/dev/drum,
+/dev/dsk0,
+/dev/dsk1
+.sp
+.ti 0
+SEE ALSO	check
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		A block is 128 bytes.
+.sp
+.ti 0
+OWNER		ken, dmr

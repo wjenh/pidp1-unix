@@ -1,0 +1,48 @@
+.pa 1
+.he '12/6/26''RN (I)'
+.ti 0
+NAME		rn  --  rename files
+.sp
+.ti 0
+SYNOPSIS	rn name11 name12 name21 name22 ...
+.sp
+.ti 0
+DESCRIPTION	Names
+are taken in pairs.
+For each pair, the file name2 is first removed,
+if there is one, as by rm;
+then the entry name1, in its own directory,
+is given the name name2.
+The file itself is not changed or moved.
+name1 is a path name;
+name2 is one name of at most eight characters,
+and is removed from the current directory,
+so rn is meant for files there.
+Write permission is needed in the directory.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	mv, rm
+.sp
+.ti 0
+DIAGNOSTICS	"name1 name2 ?"
+for a pair that cannot be renamed, each name padded with blanks
+to eight characters (a longer name is typed whole);
+rn goes on to the next pair.
+With an odd number of names, the last is typed with " ?",
+after the pairs before it are done, and rn stops.
+.sp
+.ti 0
+BUGS		name2
+is removed before the rename is tried,
+so a pair that fails has lost name2.
+.sp
+name2 is not checked: a name of more than eight characters,
+or one with a "/", gives the entry a wrong name.
+.sp
+rn is not V1's but 1970's, kept here.
+.sp
+.ti 0
+OWNER		ken, dmr

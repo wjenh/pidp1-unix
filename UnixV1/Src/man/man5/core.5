@@ -1,0 +1,60 @@
+.pa 1
+.he '12/6/26''CORE (V)'
+.ti 0
+NAME		format of core image
+.sp
+.ti 0
+SYNOPSIS	--
+.sp
+.ti 0
+DESCRIPTION	Two conditions cause UNIX
+to write out the core image of an executing program:
+the program makes the save call;
+the user sends a "quit" signal
+(which has not been turned off by the program).
+The program then ends.
+The core image is called "core" and is written in the current
+working directory (provided it can be; normal
+access controls apply).
+An existing core is emptied and written, its owner and mode kept;
+otherwise one is made with mode 017,
+the effective user's.
+If core cannot be made or written, none is,
+and the program ends all the same.
+.sp
+It is exactly 4096+64 words long, 8320 bytes.
+The first 4096 represent the actual contents of the program's bank
+at the time;
+the last 64 are the contents of the system's per-user data area
+for this process.
+Only its first eleven words will be described:
+.sp
+.nf
+.in +3
+0         AC
+1         MQ (IO on the PDP-1)
+2-9       the program's words 010-017
+10        the program counter, 12 bits
+.in -3
+.fi
+.sp
+AC, MQ and the program counter are as they were
+when the save call was made, or where the quit
+found the program;
+the program counter is then the address the program
+would have gone on from.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	db (I), save, quit (II), a.out (V)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

@@ -1,0 +1,615 @@
+login
+// login [name [password]] -- V1's /bin/login, login (VII), with passwd (V)
+// and utmp (V), as V1's login.s.
+// It is run by getty with the name typed, or by the shell's login.
+// It is set-uid, the super-user's (proto/proto).
+// Without a name it asks "Name: ".
+// The name is looked up in /etc/passwd, V1's
+// "name:password:uid:directory:shell", the uid in decimal, empty meaning 0.
+// A password in the entry is asked for, "Password: " with the terminal's
+// echo off, unless given as the second argument, and compared as it
+// stands, in plain text.
+// Then the terminal's special file is given to the user, and its slot in
+// /tmp/utmp written, the name space-padded to eight, the terminal's
+// character and the login time, 16 bytes at 16 times the terminal's number.
+// Then the directory is made current, /etc/motd typed, "You have mail"
+// typed for a mailbox not empty, the uid set, and the shell run as "-", a
+// login shell, the entry's or /bin/sh.
+// Any failure types "Login incorrect" and asks "Name: " again.
+// "No directory" comes before it for a directory that cannot be entered,
+// and "No Shell" ends login.
+// The terminal is found as V1's ttyn found it, the entry of /dev named
+// "ttyN" with standard input's i-number (fstat); with none, no utmp slot is
+// written.
+// Left out from V1's are /tmp/wtmp and the password's crypt.
+// A byte-unit program, its read and write counting bytes.
+//
+// 27-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define NMX     010             // the name's and the password's characters, 8
+#define DIRMX   077             // a directory's or a shell's, 63
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+go,     cal SYSQUIT
+        0
+        cal SYSINTR
+        0
+        jda ttyn
+
+// The arguments, the name and a password.
+        lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        dac argc
+        sub [2]
+        spa                     // skip if a name was given
+        jmp login
+        law abuf
+        dac argo
+        lac ap
+        add [5]
+        jda argp
+        law abuf
+        jda cpy8
+        uname
+        lac argc
+        sub [3]
+        spa                     // skip if a password too
+        jmp login
+        law abuf
+        dac argo
+        lac ap
+        add [011]
+        jda argp
+        law abuf
+        jda cpy8
+        pwt
+
+// The password file, and the name looked for in it.
+login,  cal SYSOPEN
+        pwnm
+        0
+        sma                     // skip if refused
+        jmp l0
+        law mcant
+        jda puts
+        jda flush
+        cal SYSEXIT
+l0,     dac pfd
+        lac uname
+        sza                     // skip if no name yet
+        jmp l1
+        law mname
+        jda puts
+        jda flush
+        law uname
+        jda rdln
+l1,     jda cmpn
+        jmp l1a
+        jmp l2
+l1a,    sad [012]               // skip unless the line has ended already
+        jmp l1
+l1b,    jda pgc
+        jmp sorry
+        sas [012]               // skip at the line's end
+        jmp l1b
+        jmp l1
+
+// The password, if the entry has one.
+l2,     jda pgc
+        jmp sorry
+        sad [':']               // skip unless none
+        jmp l3
+        dac c
+        jda gpw
+        law pwt
+        dac cp
+l2a,    lac c
+        sas i cp                // skip if the same as the one typed
+        jmp sorry
+        idx cp
+        jda pgc
+        jmp sorry
+        dac c
+        sas [':']               // skip at the field's end
+        jmp l2a
+        lac i cp
+        sza                     // skip if the one typed ended there too
+        jmp sorry
+
+// The uid, decimal, to the next ":", and the terminal given to it.
+l3,     dzm uid
+l3a,    jda pgc
+        jmp sorry
+        sad [':']
+        jmp l3b
+        dac c
+        lac uid                 // uid*10 + the digit
+        ral 2s
+        add uid
+        ral 1s
+        add c
+        sub ['0']
+        dac uid
+        jmp l3a
+l3b,    lac uid
+        cal SYSCHOWN
+        tnm
+
+// The directory, to the next ":".
+        law dbuf
+        dac cp
+        dzm cn
+l4,     jda pgc
+        jmp sorry
+        sad [':']
+        jmp l4b
+        sad [012]
+        jmp l4b
+        dac c
+        lac cn
+        sad [DIRMX]
+        jmp l4
+        lac c
+        dac i cp
+        idx cp
+        idx cn
+        jmp l4
+l4b,    dac c                   // the character that ended it
+        dzm i cp
+        law dbuf
+        jda pack
+        dac dsl
+        cal SYSCHDIR
+        dsl
+        sma                     // skip if refused
+        jmp l5
+        law mnodir
+        jda puts
+        jmp sorry
+
+// The utmp slot, the name space-padded to eight, as V1's, packed, then the
+// terminal's character, then the time.
+l5,     lac tch
+        sad ['x']               // skip unless no terminal was found
+        jmp l6
+        law uname
+        dac cp
+        law i NMX
+        dac cn
+        dzm t
+l5p,    lac t
+        sza                     // skip until the NUL has been met
+        jmp l5q
+        lac i cp
+        sza                     // skip at the NUL
+        jmp l5r
+        law 1
+        dac t
+l5q,    law 040
+        dac i cp
+l5r,    idx cp
+        isp cn
+        jmp l5p
+        law uname
+        dac cp
+        law rec
+        dac cq
+l5a,    lac i cp
+        ral 9s
+        dac t
+        idx cp
+        lac i cp
+        ior t
+        dac i cq
+        idx cp
+        idx cq
+        sas [rec+4]             // skip after the fourth word
+        jmp l5a
+        lac tch
+        ral 9s
+        dac rec+4
+        cal SYSGTIME
+        dac rec+5
+        dio rec+6
+        cal SYSOPEN
+        unm
+        1
+        spa                     // skip unless refused
+        jmp l6
+        dac ufd
+        lac ufd
+        cal SYSSEEK
+uoff,   0
+        0
+        lac ufd
+        cal SYSWRITE
+        rec
+        020
+        lac ufd
+        cal SYSCLOSE
+
+// The shell, the rest of the line, or /bin/sh.
+l6,     law sbuf
+        dac cp
+        dzm cn
+        lac c
+        sad [012]               // skip unless the line ended at the directory
+        jmp l6b
+l6a,    jda pgc
+        jmp l6b
+        sad [012]
+        jmp l6b
+        dac c
+        lac cn
+        sad [DIRMX]
+        jmp l6a
+        lac c
+        dac i cp
+        idx cp
+        idx cn
+        jmp l6a
+l6b,    dzm i cp
+        lac pfd
+        cal SYSCLOSE
+        lac cn
+        sza i                   // skip if the entry names a shell
+        jmp l6c
+        law sbuf
+        jda pack
+        jmp l6d
+l6c,    lac [0400000+shtxt]
+l6d,    dac shs
+
+// /etc/motd typed, and the mail's notice.
+        jda flush
+        cal SYSOPEN
+        motdn
+        0
+        spa
+        jmp l7b
+        dac mfd
+l7,     lac mfd
+        cal SYSREAD
+        mbuf
+        0200
+        sma sza i               // skip while there is more
+        jmp l7a
+        dac mcnt
+        law 1
+        cal SYSWRITE
+        mbuf
+mcnt,   0
+        jmp l7
+l7a,    lac mfd
+        cal SYSCLOSE
+l7b,    law stb
+        cal SYSSTATUS
+        dot
+        mailn
+        spa                     // skip if there is a mailbox
+        jmp l8
+        lac stb+012             // its size
+        sza i
+        jmp l8
+        law mmail
+        jda puts
+        jda flush
+
+// The user's uid, and the shell as a login shell.
+l8,     lac uid
+        cal SYSSETUID
+        cal SYSEXEC
+        shs
+        shblk
+        law mnosh
+        jda puts
+        jda flush
+        cal SYSEXIT
+
+// A failure types "Login incorrect", and a new name is asked for.
+sorry,  law mincor
+        jda puts
+        jda flush
+        lac pfd
+        cal SYSCLOSE
+        dzm uname
+        dzm pwt
+        jmp login
+
+// ttyn -- find the terminal as V1's ttyn did, the entry of /dev named
+// "ttyN" whose i-number is standard input's.
+// Its N goes in tch, and the slot's offset, 16 bytes a terminal, in uoff,
+// "0" to "9" the terminals 0 to 9 and "a" on 10 and up.
+// tch is "x" when none is found.
+// tnm is /dev/ttyN's long form.
+// AC and IO are clobbered.  Called via jda.
+ttyn,   0
+        dap tyX
+        law 'x'
+        dac tch
+        cla
+        cal SYSFSTAT
+        stb
+        spa                     // skip unless refused
+        jmp ty9
+        cal SYSOPEN
+        devn
+        0
+        spa
+        jmp ty9
+        dac dfd
+ty1,    lac dfd
+        cal SYSREAD
+        ent
+        020
+        sma sza i               // skip while there are entries
+        jmp ty8
+        lac ent
+        sas stb+014             // skip if standard input's i-number
+        jmp ty1
+        lac ent+1
+        sas [0164164]           // skip if "tt"
+        jmp ty1
+        lac ent+2
+        rar 9s
+        and [0777]
+        sas ['y']
+        jmp ty1
+        lac ent+2
+        and [0777]
+        sad [040]               // skip unless "tty" alone
+        jmp ty1
+        dac tch
+ty8,    lac dfd
+        cal SYSCLOSE
+ty9,    lac tch
+        ral 9s
+        dac tpath+4
+        lac tch
+        sub ['a']
+        spa                     // skip for "a" and up
+        jmp ty9a
+        add [012]
+        jmp ty9b
+ty9a,   lac tch
+        sub ['0']
+ty9b,   ral 4s
+        dac uoff
+tyX,    jmp .
+
+// pgc -- the next character of the password file.
+// Exit: a skip with AC = the character; no skip at its end.
+// IO is clobbered.  Called via jda.
+pgc,    0
+        dap pgX
+        lac pfd
+        cal SYSREAD
+        pgw
+        1
+        sma sza i               // skip if one came
+        jmp pgX
+        idx pgX
+        lac pgw
+        rar 9s
+        and [0777]
+pgX,    jmp .
+pgw,    0
+
+// cmpn -- compare the password file's next field with uname, as V1's
+// compar.
+// Exit: a skip when it is the name, its ":" read; else no skip, with AC =
+// the character that differed.
+// An end of the file is the failure, sorry.
+// IO is clobbered.  Called via jda.
+cmpn,   0
+        dap cmX
+        law uname
+        dac cp
+cm1,    jda pgc
+        jmp sorry
+        dac c
+        sas i cp                // skip if the name's next character
+        jmp cm2
+        idx cp
+        jmp cm1
+cm2,    lac c
+        sas [':']               // skip at the field's end
+        jmp cmX
+        lac i cp
+        sza                     // skip if the name ended there too
+        jmp cm3
+        idx cmX
+        jmp cmX
+cm3,    lac c
+cmX,    jmp .
+
+// gpw -- ask for the password, unless given.
+// It types "Password: " with the echo off, reads a line into pwt, puts the
+// echo back on, and types a new line.
+// AC and IO are clobbered.  Called via jda.
+gpw,    0
+        dap gpX
+        lac pwt
+        sza                     // skip unless given
+        jmp gpX
+        cla
+        cal SYSGTTY
+        ttyb
+        lac ttyb+2
+        dac ttm
+        ior [TTNOECHO]
+        dac ttm1
+        cla
+        cal SYSSTTY
+        0
+        0
+ttm1,   0
+        law mpass
+        jda puts
+        jda flush
+        law pwt
+        jda rdln
+        lac ttm
+        dac ttm2
+        cla
+        cal SYSSTTY
+        0
+        0
+ttm2,   0
+        law 012
+        jda putc
+        jda flush
+gpX,    jmp .
+ttm,    0
+ttyb,   0; 0; 0
+
+// rdln -- read a line of the terminal, as V1's tgetc, at most NMX
+// characters kept, a character a word, then a NUL.
+// An end of file ends login.
+// Entry: AC = where it goes.
+// AC and IO are clobbered.  Called via jda.
+rdln,   0
+        dap rdX
+        lac rdln
+        dac rp
+        dzm rn
+rd1,    jda getc
+        cal SYSEXIT
+        sad [012]               // skip unless the line's end
+        jmp rd2
+        dac rc
+        lac rn
+        sad [NMX]
+        jmp rd1
+        lac rc
+        dac i rp
+        idx rp
+        idx rn
+        jmp rd1
+rd2,    dzm i rp
+rdX,    jmp .
+rp,     0
+rn,     0
+rc,     0                       // not c, which l2 keeps across gpw
+
+// cpy8 -- copy an argument's characters, NMX at most, with a NUL.
+// Entry: AC = the characters, a word each, to a NUL; the word after the
+// call = where they go.
+// Exit: to the word after the call's.
+// AC is clobbered, IO is preserved.  Called via jda.
+cpy8,   0
+        dap c8a
+        lac cpy8
+        dac cp
+c8a,    lac .
+        dac cq
+        idx c8a
+        dap c8X
+        law i NMX
+        dac cn
+c81,    lac i cp
+        dac i cq
+        sza i                   // skip unless the NUL
+        jmp c8X
+        idx cp
+        idx cq
+        isp cn
+        jmp c81
+        dzm i cq
+c8X,    jmp .
+
+// pack -- pack characters, a word each to a NUL, two a word in pbuf, and
+// give its long slot's word.
+// Entry: AC = the characters.
+// Exit: AC = 0400000 plus pbuf's address.
+// IO is preserved.  Called via jda.
+pack,   0
+        dap pkX
+        lac pack
+        dac cp
+        law pbuf
+        dac cq
+pk1,    lac i cp
+        ral 9s
+        dac i cq
+        sza i                   // skip unless the NUL
+        jmp pk2
+        idx cp
+        lac i cp
+        ior i cq
+        dac i cq
+        lac i cp
+        sza i
+        jmp pk2
+        idx cp
+        idx cq
+        jmp pk1
+pk2,    lac [0400000+pbuf]
+pkX,    jmp .
+
+ap,     0
+argc,   0                       // the arguments, the command's included
+pfd,    0                       // the password file
+dfd,    0                       // /dev
+mfd,    0                       // /etc/motd
+ufd,    0                       // /tmp/utmp
+uid,    0
+dsl,    0                       // the directory's slot, a long one
+shs,    0                       // the shell's
+tch,    0                       // the terminal's character
+c,      0
+cp,     0
+cq,     0
+cn,     0
+t,      0
+uname,  0; 0; 0; 0; 0; 0; 0; 0; 0   // the name, a character a word, and a NUL
+pwt,    0; 0; 0; 0; 0; 0; 0; 0; 0   // the password typed or given
+rec,    0; 0; 0; 0; 0; 0; 0; 0  // the utmp slot
+ent,    0; 0; 0; 0; 0; 0; 0; 0  // a directory entry of /dev
+stb,    0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0   // status's and fstat's 13 words
+pwnm,   0400000+pwtxt
+unm,    0400000+utxt
+tnm,    0400000+tpath
+motdn,  0400000+motdt
+mailn,  0155141; 0151154; 0142157; 0170040  // "mailbox"
+dot,    0056040; 0040040; 0040040; 0040040  // "."
+devn,   0057144; 0145166; 0040040; 0040040  // "/dev"
+shblk,  4; 0055040; 0040040; 0040040; 0040040  // the block of one slot, "-"
+pwtxt,  ascii "/etc/passwd"
+utxt,   ascii "/tmp/utmp"
+tpath,  ascii "/dev/ttyx"
+motdt,  ascii "/etc/motd"
+shtxt,  ascii "/bin/sh"
+mname,  ascii "Name: "
+mpass,  ascii "Password: "
+mincor, ascii "Login incorrect\n"
+mnodir, ascii "No directory\n"
+mnosh,  ascii "No Shell\n"
+mmail,  ascii "You have mail\n"
+mcant,  ascii "Can't open password file\n"
+
+#include "bio.ac"
+        constants
+abuf,                           // an argument, a character a word
+        .+(2*ARGPW)/
+dbuf,                           // the directory, a character a word
+        .+(DIRMX+1)/
+sbuf,                           // the shell
+        .+(DIRMX+1)/
+pbuf,                           // a path packed
+        .+(DIRMX/2+1)/
+mbuf,                           // /etc/motd's bytes
+        .+0100/
+loginE,
+assert loginE <= 07570, "below the argument block"
+start 020000

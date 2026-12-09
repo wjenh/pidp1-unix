@@ -1,0 +1,81 @@
+.pa 1
+.he '12/6/26''DRUM (IV)'
+.ti 0
+NAME		drum  --  Type 23 drum file
+.sp
+.ti 0
+SYNOPSIS	--
+.sp
+.ti 0
+DESCRIPTION	This file refers to the
+file system on the Type 23 drum,
+the system's root, which is always mounted.
+It may be either read or written, although writing is inherently
+very dangerous, since
+the root file system resides there.
+.sp
+The file system takes 1408 64-word (128-byte) blocks,
+numbered 0 to 1407.
+The rest of the drum, the swap area and the system's
+own images, is outside the file and cannot be reached
+through it.
+Block 0 reads as the system block as the system holds it,
+followed by zeros, and block 1 as zeros;
+the free map's blocks read and write the system's own map.
+Writing block 0 or 1 is an error.
+A write is made on the drum at once.
+.sp
+Like the other block-structured devices (the 1301's modules, the Microtapes)
+this file is addressed in blocks, not bytes.
+This has two consequences:
+seek and tell count blocks, not bytes, whatever their
+ptrname;
+and sequential reading or writing always advance the read
+or write pointer by at least one block.
+Thus successive reads of 10 characters from this file
+actually read the first 10 characters from successive
+blocks.
+.sp
+A read or a write starts at the beginning of the
+block the pointer names
+and moves the count's bytes block after block,
+stopping at the end of the device;
+the pointer then names the block after the last one
+touched, and the count moved is returned.
+A write of part of a block keeps the rest of its words.
+A read or write starting at or past the end is an error;
+a seek is not bounded by the end, but a seek before
+the start is an error.
+The count must be even, since the device moves whole
+18-bit words, two bytes each.
+A program made by as1, which counts words,
+gives and gets a count of words.
+.sp
+The drum cannot be mounted: it is the root.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	dsk (IV), tap (IV), fs (V), rblk, wblk (II)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		The fact that this device
+is addressed in terms of blocks, not bytes, is
+unfortunate.
+It is due to seek's offset being one 18-bit word,
+too small for a 1301 module's bytes.
+.sp
+Every user may read and write this file, as V1's
+special files' modes allowed.
+.sp
+An odd count is an error, where V1's devices took any count.
+.sp
+V1's root device, the RF disk, was rf0;
+drum is this system's name.
+.sp
+.ti 0
+OWNER		--

@@ -1,0 +1,45 @@
+.pa 1
+.he '12/6/26''SYS WAIT (II)'
+.ti 0
+NAME		wait  --  wait for process to die
+.sp
+.ti 0
+SYNOPSIS	sys	wait	" wait = 31
+.br
+(process ID in AC)
+.sp
+.ti 0
+DESCRIPTION	wait
+causes its caller to delay until one of its child
+processes terminates.
+If any child has already died, return is immediate;
+if there are no children, return is immediate with
+AC -1.
+In the case of several children several waits are needed
+to learn of all the deaths.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	fork, exit
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776)
+if no children not previously waited for.
+.sp
+.ti 0
+BUGS		A child
+which dies but is never
+waited for is not really gone:
+the system keeps a record of its death, of 32 in all,
+until a wait returns it.
+With all 32 records in use, a death is not recorded,
+and its parent's wait never returns that process ID.
+.sp
+The children of a process that exits,
+running or dead and not waited for, are given to
+init, which waits for them.
+.sp
+.ti 0
+OWNER		ken, dmr

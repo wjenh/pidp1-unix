@@ -1,0 +1,270 @@
+cmp
+// cmp file1 file2 -- compare the two files a word at a time, as V1's
+// cmp (I), each difference typed as the word's offset in bytes, a colon,
+// and the two words, in six octal digits.
+//
+//     000024: 067151 066551
+//
+// A word is two bytes, so 18 bits here where V1's were 16.
+// A file's odd last byte is a word whose low half is 0, as read gives it.
+// The messages are V1's cmp's.
+// "Usage: cmp arg1 arg2" is typed unless there are exactly two names,
+// "Can't open arg1." or "arg2." for a file not opened, and "EOF on arg1."
+// or "arg2." for the shorter file, nothing when both end together.
+// Two files whose sizes differ by one byte are compared to the shorter
+// one's end, the extra byte left out, as the manual says (V1's cmp
+// compared it, so a difference or an EOF was typed).
+// A byte-unit program (FRUNIT, unixsys.ah), in /usr/bin.
+//
+// 28-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define IBYTES  01000           // a read, 512 bytes, as V1's
+#define FALL    0377777         // a file's bytes to compare when not limited
+#define SZW     012             // the size's word in status's 13 (the i-node's)
+
+// A file's state, F_ words from its base; its buffer follows.
+#define F_FD    0               // the descriptor
+#define F_LIM   1               // the bytes still to compare
+#define F_LEFT  2               // the bytes of the last read not yet taken
+#define F_P     3               // the next word of the buffer
+#define F_N     4
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times theirs.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sas [014]               // skip if three slots, the command and two names
+        jmp eus
+        lac ap
+        add [5]                 // the first name's slot
+        dac o1
+        cal SYSOPEN
+o1,     0
+        0
+        spa                     // skip if it opened
+        jmp eop1
+        dac f1+F_FD
+        lac ap
+        add [011]               // the second's
+        dac o2
+        cal SYSOPEN
+o2,     0
+        0
+        spa
+        jmp eop2
+        dac f2+F_FD
+
+// The limits, every byte, unless the sizes differ by exactly one.
+        lac [FALL]
+        dac f1+F_LIM
+        dac f2+F_LIM
+        dzm f1+F_LEFT
+        dzm f2+F_LEFT
+        lac f1+F_FD
+        cal SYSFSTAT
+        stb
+        spa                     // skip unless refused
+        jmp c0
+        lac stb+SZW
+        dac sz1
+        lac f2+F_FD
+        cal SYSFSTAT
+        stb
+        spa
+        jmp c0
+        lac stb+SZW
+        dac sz2
+        sub sz1
+        sad [1]                 // skip unless the second is one byte longer
+        jmp lim1
+        sad [-1]                // skip unless the first is
+        jmp lim2
+        jmp c0
+lim1,   lac sz1                 // both to the first's end
+        jmp lim3
+lim2,   lac sz2                 // both to the second's
+lim3,   dac f1+F_LIM
+        dac f2+F_LIM
+
+c0,     dzm off
+c1,     law f1
+        jda getw
+        jmp eof1
+        dac w1
+        law f2
+        jda getw
+        jmp eof2
+        dac w2
+        lac w1
+        sas w2                  // skip if the same
+        jmp c2
+        jmp c3
+c2,     lac off                 // the difference's line
+        jda oct6
+        law mcol
+        jda puts
+        lac w1
+        jda oct6
+        law 040
+        jda putc
+        lac w2
+        jda oct6
+        law 012
+        jda putc
+c3,     lac off
+        add [2]
+        dac off
+        jmp c1
+
+eof1,   law f2                  // the first ended, so is the second at its end?
+        jda getw
+        jmp done
+        law meof1
+        jmp say
+eof2,   law meof2
+        jmp say
+eus,    law musage
+        jmp say
+eop1,   law mop1
+        jmp say
+eop2,   law mop2
+say,    jda puts
+done,   jda flush
+        cal SYSEXIT
+
+// getw -- a file's next word, two bytes, the first in its high half.
+// Its last word, when only one byte is left of the read or of the limit,
+// has its low half 0.
+// Entry: AC = the file's state.
+// Exit: a skip with AC = the word, no skip at the limit, the end of the
+// file or an error.
+// IO is clobbered.  Called via jda.
+getw,   0
+        dap gwX
+        lac getw
+        dac gf
+        add [F_LIM]
+        dac gfl
+        lac i gfl
+        sza i                   // skip unless the limit is reached
+        jmp gwX
+        lac gf
+        add [F_LEFT]
+        dac gfn
+        lac i gfn
+        sza                     // skip if the read is used up
+        jmp gw1
+        lac gf
+        add [F_N]
+        dac gb                  // the buffer
+        dac gw0
+        lac i gf                // the descriptor
+        cal SYSREAD
+gw0,    0
+        IBYTES
+        sma sza i               // skip if any byte came
+        jmp gwX
+        dac i gfn
+        lac gf
+        add [F_P]
+        dac gfp
+        lac gb
+        dac i gfp
+gw1,    lac gf
+        add [F_P]
+        dac gfp
+        lac i gfp
+        dac gb
+        lac i gb                // the word
+        dac gw
+        lac i gfp
+        add [1]
+        dac i gfp
+        lac i gfn
+        sad [1]                 // skip unless one byte is left of the read
+        jmp gw2
+        lac i gfl
+        sad [1]                 // skip unless one byte is left of the limit
+        jmp gw2
+        lac i gfn               // two bytes taken
+        sub [2]
+        dac i gfn
+        lac i gfl
+        sub [2]
+        dac i gfl
+        jmp gw3
+gw2,    lac gw                  // one byte taken, the word's low half 0
+        and [0777000]
+        dac gw
+        lac i gfn
+        sub [1]
+        dac i gfn
+        lac i gfl
+        sub [1]
+        dac i gfl
+gw3,    idx gwX
+        lac gw
+gwX,    jmp .
+gf,     0
+gfl,    0
+gfn,    0
+gfp,    0
+gb,     0
+gw,     0
+
+// oct6 -- type a word in six octal digits, the highest first.
+// Entry: AC = the word.
+// AC and IO are clobbered.  Called via jda.
+oct6,   0
+        dap o6X
+        lac oct6
+        dac ov
+        law i 6
+        dac ok
+o61,    lac ov
+        ral 3s
+        dac ov
+        and [7]
+        add [060]
+        jda putc
+        isp ok
+        jmp o61
+o6X,    jmp .
+ov,     0
+ok,     0
+
+ap,     0
+off,    0                       // the offset in bytes of the words compared
+w1,     0
+w2,     0
+sz1,    0
+sz2,    0
+stb,                            // status's 13 words
+        .+015/
+mcol,   ascii ": "
+musage, ascii "Usage: cmp arg1 arg2\n"
+mop1,   ascii "Can't open arg1.\n"
+mop2,   ascii "Can't open arg2.\n"
+meof1,  ascii "EOF on arg1.\n"
+meof2,  ascii "EOF on arg2.\n"
+
+#include "bio.ac"
+        constants
+f1,                             // the first file's state and buffer
+        .+F_N+(IBYTES/2)/
+f2,                             // the second's
+        .+F_N+(IBYTES/2)/
+cmpE,
+assert cmpE <= 07570, "below the argument block"
+start 020000

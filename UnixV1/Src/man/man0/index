@@ -1,0 +1,513 @@
+               keyboard(IV): terminal   1, by 1970's name
+                         dsk(IV): IBM   1301 disk modules
+         keyboard(IV): terminal 1, by   1970's name
+                       drum(IV): Type   23 drum file
+                    display(IV): Type   340 display
+                             ttt(VI):   4x4x4 tic-tac-toe
+                     chmod(I): change   access mode of files
+                            sdate(I):   adjust date and time
+                   dup(II): duplicate   an open file descriptor
+                mail(I): send mail to   another user
+                   write(I): write to   another user
+                                        a.out(V): assembler output
+                           glob(VII):   argument expander
+                    echo(I): type the   arguments
+                                        as1(I): make PDP-1 program from as's output
+                   ascii(VII): map of   ASCII
+                                        ascii(VII): map of ASCII
+                                        as(I): assembler
+      as1(I): make PDP-1 program from   as's output
+                            a.out(V):   assembler output
+                               as(I):   assembler
+            more(I): type a screenful   at a time
+                  libb(VII): standard   B library
+                        b(I): compile   B program
+                            brt(VII):   B run time
+                                        bas(I): BASIC dialect
+                              bas(I):   BASIC dialect
+                               su(I):   become super-user
+                                        b(I): compile B program
+                rblk(II): read a drum   block
+               wblk(II): write a drum   block
+                                        brt(VII): B run time
+            keyboard(IV): terminal 1,   by 1970's name
+                          dc(I): desk   calculator
+                       cal(VI): print   calendar
+                                        cal(VI): print calendar
+                                        capt(II): capture the display
+                            capt(II):   capture the display
+                            intr(II):   catch or inhibit interrupts
+                            quit(II):   catch or inhibit quits
+                                        cat(I): concatenate (or print) files
+                            chmod(I):   change access mode of files
+                           chmod(II):   change mode of file
+                           chown(II):   change owner of file
+                            chown(I):   change owner of files
+                            chdir(I):   change working directory
+                           chdir(II):   change working directory
+                                        chdir(I): change working directory
+                                        chdir(II): change working directory
+                            check(I):   check consistency of file system
+                                        check(I): check consistency of file system
+                                        chmod(I): change access mode of files
+                                        chmod(II): change mode of file
+                                        chown(I): change owner of files
+                                        chown(II): change owner of file
+                                        chrm(I): remove files from a directory
+                           close(II):   close open file
+                                        close(II): close open file
+                                        cmp(I): compare file contents
+                               sh(I):   command interpreter
+                            tty0(IV):   communications interfaces
+                              cmp(I):   compare file contents
+                                b(I):   compile B program
+                              cat(I):   concatenate (or print) files
+                      check(I): check   consistency of file system
+                          ls(I): list   contents of directory
+                 cmp(I): compare file   contents
+                               cp(I):   copy file
+                     save(II): save a   core image and end
+                             core(V):   core image file
+                                        core(V): core image file
+            wc(I): get (English) word   count
+                                        cp(I): copy file
+                            pipe(II):   create a pipe
+                            mkdir(I):   create directory
+                           mkdir(II):   create directory
+                           creat(II):   create file
+                            fork(II):   create new process
+                                        creat(II): create file
+                      pd(I): pack the   current directory
+                     pwd(I): type the   current directory's name
+ sysloc(II): find system routines and   data
+                         date(I): get   date and time of day
+                       gtime(II): get   date and time
+                     sdate(I): adjust   date and time
+                                        date(I): get date and time of day
+        date(I): get date and time of   day
+                                        db(I): symbolic debugger
+                                        dc(I): desk calculator
+                                        dcreat(II): empty a directory for rewriting
+                      db(I): symbolic   debugger
+                     rmdir(I): remove   (delete) directory
+                        rm(I): remove   (delete) file
+                              dsw(I):   delete files interactively
+                   unlink(II): remove   (delete) file
+                   mesg(I): permit or   deny messages
+      dup(II): duplicate an open file   descriptor
+                               dc(I):   desk calculator
+                                        df(I): find free disk space
+                        bas(I): BASIC   dialect
+                    dir(V): format of   directories
+                 rename(II): rename a   directory entry
+                  dcreat(II): empty a   directory for rewriting
+             chdir(I): change working   directory
+            chdir(II): change working   directory
+         chrm(I): remove files from a   directory
+              ls(I): list contents of   directory
+                     mkdir(I): create   directory
+                    mkdir(II): create   directory
+              pd(I): pack the current   directory
+            rmdir(I): remove (delete)   directory
+                  rmdir(II): remove a   directory
+             pwd(I): type the current   directory's name
+                                        dir(V): format of directories
+                    dsk(IV): IBM 1301   disk modules
+                     df(I): find free   disk space
+                          du(I): find   disk usage
+                          umount(II):   dismount file system
+                           umount(I):   dismount removable file system
+                capt(II): capture the   display
+                display(IV): Type 340   display
+                                        display(IV): Type 340 display
+            psych(VI): figures on the   display
+                rele(II): release the   display
+                   tap(IV): Microtape   drives
+                     rblk(II): read a   drum block
+                    wblk(II): write a   drum block
+                    drum(IV): Type 23   drum file
+                                        drum(IV): Type 23 drum file
+                 salv(I): rebuild the   drum's free map
+                                        dsk(IV): IBM 1301 disk modules
+                                        dsw(I): delete files interactively
+                                        du(I): find disk usage
+                         od(I): octal   dump of file
+                                        dup(II): duplicate an open file descriptor
+                             dup(II):   duplicate an open file descriptor
+                                        echo(I): type the arguments
+                                        ed(I): text editor
+                          ed(I): text   editor
+                          dcreat(II):   empty a directory for rewriting
+      save(II): save a core image and   end
+                           wc(I): get   (English) word count
+       rename(II): rename a directory   entry
+                                        exec(II): execute program file
+                            exec(II):   execute program file
+                  exit(II): terminate   execution
+                                        exit(II): terminate execution
+                  glob(VII): argument   expander
+                           psych(VI):   figures on the display
+                      cmp(I): compare   file contents
+           dup(II): duplicate an open   file descriptor
+                         stat(I): get   file status
+                      status(II): get   file status
+       check(I): check consistency of   file system
+                     fs(V): format of   file system
+                  mkfs(I): initialize   file system
+            mount(I): mount removable   file system
+                     mount(II): mount   file system
+        umount(I): dismount removable   file system
+                 umount(II): dismount   file system
+                        find(I): find   file with given name
+                         pr(I): print   file with headings
+            chmod(II): change mode of   file
+           chown(II): change owner of   file
+                close(II): close open   file
+                  core(V): core image   file
+                          cp(I): copy   file
+                    creat(II): create   file
+               drum(IV): Type 23 drum   file
+            exec(II): execute program   file
+            fstat(II): status of open   file
+                    link(II): link to   file
+                       ln(I): link to   file
+                mv(I): move or rename   file
+                 od(I): octal dump of   file
+                       open(II): open   file
+                  passwd(V): password   file
+                       read(II): read   file
+               rm(I): remove (delete)   file
+                      chrm(I): remove   files from a directory
+                       dsw(I): delete   files interactively
+                     ftime(II): get a   file's times
+       cat(I): concatenate (or print)   files
+      chmod(I): change access mode of   files
+            chown(I): change owner of   files
+                     sort(VI): sort a   file
+                        rn(I): rename   files
+                          sum(I): sum   file
+          unlink(II): remove (delete)   file
+                     write(II): write   file
+                               du(I):   find disk usage
+                             find(I):   find file with given name
+                               df(I):   find free disk space
+                              tty(I):   find name of terminal
+                            tell(II):   find read or write pointer
+                          sysloc(II):   find system routines and data
+                               un(I):   find undefined symbols
+                                        find(I): find file with given name
+                                        fork(II): create new process
+                    form(I): generate   form letter
+                              dir(V):   format of directories
+                               fs(V):   format of file system
+                             roff(I):   format text for printing
+                                        form(I): generate form letter
+                          df(I): find   free disk space
+          salv(I): rebuild the drum's   free map
+                chrm(I): remove files   from a directory
+           as1(I): make PDP-1 program   from as's output
+                                        fstat(II): status of open file
+                                        fs(V): format of file system
+                                        ftime(II): get a file's times
+                             form(I):   generate form letter
+                           ftime(II):   get a file's times
+                             date(I):   get date and time of day
+                           gtime(II):   get date and time
+                               wc(I):   get (English) word count
+                             stat(I):   get file status
+                          status(II):   get file status
+                           pstat(II):   get process status
+                            time(II):   get time of year
+                            gtty(II):   get typewriter mode
+                          getuid(II):   get user ID
+                                        getuid(II): get user ID
+              find(I): find file with   given name
+                                        glob(VII): argument expander
+                                        gtime(II): get date and time
+                                        gtty(II): get typewriter mode
+               pr(I): print file with   headings
+                    sync(I): make the   held writes now
+                   sync(II): make the   held writes
+                             dsk(IV):   IBM 1301 disk modules
+                 getuid(II): get user   ID
+                 setuid(II): set user   ID
+           uids(V): map names to user   ID's
+                save(II): save a core   image and end
+                        core(V): core   image file
+                  login(VII): logging   in and logging out
+              utmp(V): logged-in user   information
+                   intr(II): catch or   inhibit interrupts
+                   quit(II): catch or   inhibit quits
+                             mkfs(I):   initialize file system
+                           init(VII):   initializer process
+                                        init(VII): initializer process
+                 dsw(I): delete files   interactively
+             tty0(IV): communications   interfaces
+                       sh(I): command   interpreter
+                       intrp(II): set   interrupt and quit keys
+           intr(II): catch or inhibit   interrupts
+                                        intr(II): catch or inhibit interrupts
+                                        intrp(II): set interrupt and quit keys
+                                        keyboard(IV): terminal 1, by 1970's name
+    intrp(II): set interrupt and quit   keys
+                                        kill(I): terminate processes
+                                        kill(II): terminate a process
+               form(I): generate form   letter
+                                        libb(VII): standard B library
+                libb(VII): standard B   library
+                            link(II):   link to file
+                               ln(I):   link to file
+                                        link(II): link to file
+                               ls(I):   list contents of directory
+                                        ln(I): link to file
+                             utmp(V):   logged-in user information
+                          login(VII):   logging in and logging out
+           login(VII): logging in and   logging out
+                                        login(VII): logging in and logging out
+                                        ls(I): list contents of directory
+                        mail(I): send   mail to another user
+                                        mail(I): send mail to another user
+                              as1(I):   make PDP-1 program from as's output
+                             sync(I):   make the held writes now
+                            sync(II):   make the held writes
+                                        man(I): run off section of UNIX manual
+      man(I): run off section of UNIX   manual
+                             uids(V):   map names to user ID's
+                          ascii(VII):   map of ASCII
+     salv(I): rebuild the drum's free   map
+                                        mesg(I): permit or deny messages
+                     smes(II): send a   message to a process
+                  rmes(II): receive a   message
+              mesg(I): permit or deny   messages
+                             tap(IV):   Microtape drives
+                            msh(VII):   mini-shell
+                                        mkdir(I): create directory
+                                        mkdir(II): create directory
+                                        mkfs(I): initialize file system
+                    chmod(II): change   mode of file
+              chmod(I): change access   mode of files
+                        stty(II): set   mode of typewriter
+             gtty(II): get typewriter   mode
+               dsk(IV): IBM 1301 disk   modules
+                                        more(I): type a screenful at a time
+                           mount(II):   mount file system
+                            mount(I):   mount removable file system
+                                        mount(I): mount removable file system
+                                        mount(II): mount file system
+                               mv(I):   move or rename file
+                            seek(II):   move read or write pointer
+                                        msh(VII): mini-shell
+                                        mv(I): move or rename file
+                         tty(I): find   name of terminal
+        find(I): find file with given   name
+  keyboard(IV): terminal 1, by 1970's   name
+                         nm(I): print   namelist
+ pwd(I): type the current directory's   name
+                         uids(V): map   names to user ID's
+                     fork(II): create   new process
+                                        nm(I): print namelist
+        sync(I): make the held writes   now
+                               od(I):   octal dump of file
+                                        od(I): octal dump of file
+                          man(I): run   off section of UNIX manual
+                dup(II): duplicate an   open file descriptor
+                     close(II): close   open file
+                 fstat(II): status of   open file
+                            open(II):   open file
+                                        open(II): open file
+                  cat(I): concatenate   (or print) files
+   login(VII): logging in and logging   out
+                  a.out(V): assembler   output
+ as1(I): make PDP-1 program from as's   output
+                    chown(II): change   owner of file
+                     chown(I): change   owner of files
+                               pd(I):   pack the current directory
+                     ppt(IV): punched   paper tape
+                                        passwd(V): password file
+                           passwd(V):   password file
+                                        pd(I): pack the current directory
+                         as1(I): make   PDP-1 program from as's output
+                             mesg(I):   permit or deny messages
+                                        pipe(II): create a pipe
+                   pipe(II): create a   pipe
+         seek(II): move read or write   pointer
+         tell(II): find read or write   pointer
+                               p(VI):   pool
+                                        ppt(IV): punched paper tape
+                                        pr(I): print file with headings
+                             cal(VI):   print calendar
+                               pr(I):   print file with headings
+              cat(I): concatenate (or   print) files
+                               nm(I):   print namelist
+             roff(I): format text for   printing
+                               ps(I):   process status
+                       pstat(II): get   process status
+                   kill(I): terminate   processes
+                 fork(II): create new   process
+               init(VII): initializer   process
+                kill(II): terminate a   process
+        smes(II): send a message to a   process
+                   wait(II): wait for   process
+                    exec(II): execute   program file
+                   as1(I): make PDP-1   program from as's output
+                      b(I): compile B   program
+                                        ps(I): process status
+                                        pstat(II): get process status
+                                        psych(VI): figures on the display
+                             ppt(IV):   punched paper tape
+                                        p(VI): pool
+                                        pwd(I): type the current directory's name
+         intrp(II): set interrupt and   quit keys
+                                        quit(II): catch or inhibit quits
+           quit(II): catch or inhibit   quits
+                                        rblk(II): read a drum block
+                            rblk(II):   read a drum block
+                            read(II):   read file
+                       seek(II): move   read or write pointer
+                       tell(II): find   read or write pointer
+                                        read(II): read file
+                             salv(I):   rebuild the drum's free map
+                            rmes(II):   receive a message
+                            rele(II):   release the display
+                                        rele(II): release the display
+                      mount(I): mount   removable file system
+                  umount(I): dismount   removable file system
+                           rmdir(II):   remove a directory
+                            rmdir(I):   remove (delete) directory
+                               rm(I):   remove (delete) file
+                          unlink(II):   remove (delete) file
+                             chrm(I):   remove files from a directory
+                          rename(II):   rename a directory entry
+                       mv(I): move or   rename file
+                               rn(I):   rename files
+                                        rename(II): rename a directory entry
+    dcreat(II): empty a directory for   rewriting
+                                        rmdir(I): remove (delete) directory
+                                        rmdir(II): remove a directory
+                                        rmes(II): receive a message
+                                        rm(I): remove (delete) file
+                                        rn(I): rename files
+                                        roff(I): format text for printing
+              sysloc(II): find system   routines and data
+                              man(I):   run off section of UNIX manual
+                          brt(VII): B   run time
+                                        salv(I): rebuild the drum's free map
+                            save(II):   save a core image and end
+                                        save(II): save a core image and end
+                      more(I): type a   screenful at a time
+                                        sdate(I): adjust date and time
+                      man(I): run off   section of UNIX manual
+                                        seek(II): move read or write pointer
+                            smes(II):   send a message to a process
+                             mail(I):   send mail to another user
+                           intrp(II):   set interrupt and quit keys
+                            stty(II):   set mode of typewriter
+                           stime(II):   set system time
+                          setuid(II):   set user ID
+                                        setuid(II): set user ID
+                                        sh(I): command interpreter
+                                        smes(II): send a message to a process
+                            sort(VI):   sort a file
+                                        sort(VI): sort a file
+                              st(VI):   space travel
+                df(I): find free disk   space
+                           libb(VII):   standard B library
+                                        stat(I): get file status
+                           fstat(II):   status of open file
+                                        status(II): get file status
+                       ps(I): process   status
+               pstat(II): get process   status
+                    stat(I): get file   status
+                 status(II): get file   status
+                                        stime(II): set system time
+                                        stty(II): set mode of typewriter
+                                        st(VI): space travel
+                         suftab(VII):   suffix table
+                                        suftab(VII): suffix table
+                                        su(I): become super-user
+                              sum(I):   sum file
+                                        sum(I): sum file
+                        su(I): become   super-user
+                               db(I):   symbolic debugger
+                un(I): find undefined   symbols
+                                        sync(I): make the held writes now
+                                        sync(II): make the held writes
+                                        sysloc(II): find system routines and data
+                     sysloc(II): find   system routines and data
+                       stime(II): set   system time
+  check(I): check consistency of file   system
+                fs(V): format of file   system
+             mkfs(I): initialize file   system
+       mount(I): mount removable file   system
+                mount(II): mount file   system
+   umount(I): dismount removable file   system
+            umount(II): dismount file   system
+                who(I): who is on the   system
+                  suftab(VII): suffix   table
+               ppt(IV): punched paper   tape
+                                        tap(IV): Microtape drives
+                                        tell(II): find read or write pointer
+                        keyboard(IV):   terminal 1, by 1970's name
+                 tty(I): find name of   terminal
+                            kill(II):   terminate a process
+                            exit(II):   terminate execution
+                             kill(I):   terminate processes
+                               ed(I):   text editor
+                      roff(I): format   text for printing
+                       ttt(VI): 4x4x4   tic-tac-toe
+                date(I): get date and   time of day
+                        time(II): get   time of year
+                      brt(VII): B run   time
+              gtime(II): get date and   time
+                                        time(II): get time of year
+       more(I): type a screenful at a   time
+            sdate(I): adjust date and   time
+              ftime(II): get a file's   times
+                stime(II): set system   time
+                        st(VI): space   travel
+                                        ttt(VI): 4x4x4 tic-tac-toe
+                                        tty0(IV): communications interfaces
+                                        tty(I): find name of terminal
+                            drum(IV):   Type 23 drum file
+                         display(IV):   Type 340 display
+                             more(I):   type a screenful at a time
+                             echo(I):   type the arguments
+                              pwd(I):   type the current directory's name
+                        gtty(II): get   typewriter mode
+                stty(II): set mode of   typewriter
+                                        uids(V): map names to user ID's
+                                        umount(I): dismount removable file system
+                                        umount(II): dismount file system
+                          un(I): find   undefined symbols
+                                        un(I): find undefined symbols
+           man(I): run off section of   UNIX manual
+                                        unlink(II): remove (delete) file
+                     du(I): find disk   usage
+                      getuid(II): get   user ID
+                      setuid(II): set   user ID
+                uids(V): map names to   user ID's
+                   utmp(V): logged-in   user information
+        mail(I): send mail to another   user
+           write(I): write to another   user
+                                        utmp(V): logged-in user information
+                            wait(II):   wait for process
+                                        wait(II): wait for process
+                                        wblk(II): write a drum block
+                                        wc(I): get (English) word count
+                              who(I):   who is on the system
+                                        who(I): who is on the system
+                   find(I): find file   with given name
+                    pr(I): print file   with headings
+                 wc(I): get (English)   word count
+                     chdir(I): change   working directory
+                    chdir(II): change   working directory
+                            wblk(II):   write a drum block
+                           write(II):   write file
+               seek(II): move read or   write pointer
+               tell(II): find read or   write pointer
+                            write(I):   write to another user
+                                        write(I): write to another user
+                                        write(II): write file
+               sync(I): make the held   writes now
+              sync(II): make the held   writes
+                time(II): get time of   year

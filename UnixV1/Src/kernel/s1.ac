@@ -1,0 +1,345 @@
+// The kernel's first part, after 1970's s1.s, the break vector, the cold
+// start's entry, the system call entry, its exits, its dispatch table, the
+// scheduler (swap), the interrupt check (chkint), and the kernel's side of
+// a break taken from a process (kbrk).
+// Bank 0, the window open throughout.
+// Needs unix.ah.
+
+3/      jmp brk             // s7.ac
+
+100/    jmp coldentry
+SYSENTRY/
+        jmp sysent
+assert SYSENTRY == 0101, "the frame's 0103 names 0:0101"
+
+// sysent -- the system call entry, from a process bank's frame (its
+// 0101-0103).
+// A process's cal N stores its AC at its bank's 0100 and runs the frame,
+// which opens the window and jumps here through 0:0101.
+// While the kernel is held, the caller is a light process, and its call
+// waits (hold.ac, sewk).
+// Entry: AC = the 16-bit return address, the word after the cal; IO = the
+//        caller's IO.
+// The call word must be cal N with N from 1 to the table's length, else
+// badcal.
+// The call returns through sysexit with uAc and uMq.
+sysent, dac seRa
+        lac hold
+        sza                 // skip unless the kernel is held
+        jmp sewk
+        dio uMq
+        dzm erTrap          // no trap left from a call abandoned with one set
+        lac [fcStk]
+        dac fcSp            // nor a K0 left by error or a restart (s4.ac, fcall)
+#ifdef KCFORCE
+        idx uKch            // a test build's control, never 0, so no call restarts
+#else
+        dzm uKch            // nothing changed yet, so a restart is possible
+#endif
+        lac seRa
+        dac sysRa
+        and [BANKBITS]
+        sad uBank
+        jmp se1
+        law HBADBK
+        jmp halt
+se1,    ior [FRAME]
+        dac sysP
+        lac i sysP
+        dac uAc
+        lac sysRa
+        and [07777]
+        dac uPc
+        dac uRet            // uPc moves past the arguments; a restart wants the cal
+        dzm uOv             // a call returns with the overflow flag clear
+        law 1               // the system block is unchanged so far
+        dac savblk
+// A process that has spent its quantum gives way here, as in 1970.
+// Everything the call needs is in userdata by now.
+        lac uquant
+        sub [QUANT]
+        sma                 // skip if the quantum is not spent
+        jda swap
+// N from the call word, the whole word less cal, so any other word fails
+        lac uPc
+        sub [1]
+        and [07777]
+        ior uBank
+        dac sysP
+        lac i sysP
+        sub [cal]
+        sma sza i           // skip if N is 1 or more
+        jmp badcal
+        dac sysN
+#if CALLCOUNT
+        jsp i [ccount:016]  // counted (k4.ac)
+        lac sysN
+#endif
+        sub [sysTabE-sysTab+1]
+        sma                 // skip if N is within the table
+        jmp i [sysX:016]    // past it, bank 016's calls (tty.ac), else badcal
+        lac sysN
+        add [sysTab-1]
+        dac sysP
+        jmp i sysP
+
+// error, okexit, sysexit -- the system call exits, reached by jmp.
+// okexit returns AC 0, error AC -1, and sysexit uAc.
+// The system block is written if the call changed the free list.
+// An interrupt or quit key on the process's control terminal is acted on
+// as its intr or quit says (tty.ac, kintr).
+// Then the running process is entered through its frame's 0104, which
+// closes the window and returns to the 12-bit address in 0106.
+// At the return AC = uAc and IO = uMq, the overflow flag as uOv says, clear
+// after a call, as it was after a preempted resume.
+// error is reached from any depth.
+// The call is abandoned, and with it any class a write it gave up on was
+// to be deferred in (dskwr).
+// With erTrap set, kernel code in bank 016 that must go on whatever fails
+// (a core image, a file freed at its last close, users.ac) is sent back to
+// its trap instead.
+// The kept i-node is dropped (s6.ac, iget), since inode may be changed and
+// not written, and the next iget loads it again.
+error,  dzm dwCls
+#if IKNODROP != 1
+        dzm igK
+#endif
+        lac erTrap
+        sza                 // skip unless a trap is set
+        jmp i [ertrp:016]
+        law i 1
+        dac uAc
+        jmp sysexit
+okexit, dzm uAc
+sysexit,
+#if IKCHECK
+        jsp i [ikchk:016]   // the kept i-node checked (k4.ac)
+#endif
+        jda syssav
+        jda chkint
+        jmp sx1
+        jmp i [kintr:016]   // interrupted, as intr or quit says (tty.ac)
+sx1,    jda endhold         // the call is done, so a hold it made ends
+        lac uBank
+        ior [FRPC]
+        dac sysP
+        lac uPc
+        dac i sysP
+        lac uBank
+        ior [FRLEM]
+        dac sysP
+        szo                 // clears the flag either way
+        nop
+        lac uOv
+        sza i               // skip if the flag was set
+        jmp sx2
+        lac [0377777]
+        add [1]             // overflows, setting the flag
+sx2,    lio uMq
+        lac uAc
+        jmp i sysP
+
+// kbrk -- a break from a running process, diverted here by the break
+// routine (s7.ac, brk) because the process has spent its quantum or an
+// interrupt key has come since it last looked.
+// Entry: the process's AC, IO, PC and overflow flag in uAc, uMq, uPc and
+//        uOv, as a system call would leave them, the window open, breaks
+//        on.
+// As 1970's intrp1 did, it joins the system call code.
+// An interrupt for this process is acted on as its intr or quit says, a
+// spent quantum lets the next ready process run, and the process resumes
+// through sysexit.
+// Reached by jmp.
+kbrk,   jda chkint
+        jmp kb1
+        jmp i [kintr:016]   // interrupted, as intr or quit says (tty.ac)
+kb1,    lac uquant
+        sub [QUANT]
+        spa                 // skip if the quantum is spent
+        jmp sysexit
+        lsm                 // it can go on in its code, PRUSER (hold.ac)
+        lac i uUlistp
+        and [0777777-PSTAT]
+        ior [PRUSER]
+        dac i uUlistp
+        esm
+        jda swap
+        jmp sysexit
+
+// The dispatch table, one jmp a call number, from 1, 1970's numbering.
+// Calls this kernel does not have answer badcal.
+// The numbers past the table are bank 016's dispatcher's (tty.ac, sysX).
+sysTab, jmp sysSave         // 1 save
+        jmp sysGetuid       // 2 getuid
+        jmp sysOpen         // 3 open
+        jmp i [sysRead:016] // 4 read, k4.ac
+        jmp i [sysWrite:016] // 5 write
+        jmp sysCreat        // 6 creat
+        jmp i [sysSeek:016] // 7 seek
+        jmp i [sysTell:016] // 010 tell
+        jmp sysClose        // 011 close
+        jmp sysLink         // 012 link
+        jmp sysUnlink       // 013 unlink
+        jmp i [sysSetuid:016] // 014 setuid, users.ac
+        jmp sysRename       // 015 rename
+        jmp sysExit         // 016 exit
+        jmp sysTime         // 017 time
+        jmp i [sysIntrp:016] // 020 intrp, tty.ac
+        jmp sysChdir        // 021 chdir
+        jmp i [sysChmod:016] // 022 chmod, users.ac
+        jmp i [sysChown:016] // 023 chown, users.ac
+        jmp i [sysRblk:1]   // 024 rblk, new, k1.ac
+        jmp i [sysSysloc:1] // 025 sysloc, k1.ac
+        jmp i [sysWblk:1]   // 026 wblk, new, k1.ac
+        jmp sysCapt         // 027 capt
+        jmp sysRele         // 030 rele
+        jmp sysStatus       // 031 status
+        jmp sysDcreat       // 032 dcreat, new, s2.ac, a number unused in 1970
+        jmp sysSmes         // 033 smes
+        jmp sysRmes         // 034 rmes
+        jmp i [sysFork:1]   // 035 fork, k1.ac
+        jmp sysExec         // 036 exec
+        jmp sysWait         // 037 wait
+        jmp sysMkdir        // 040 mkdir
+        jmp sysRmdir        // 041 rmdir
+        jmp i [sysMount:1]  // 042 mount, dev.ac
+        jmp i [sysUmount:1] // 043 umount
+        jmp i [sysTm:1]     // 044 gtime, time.ac
+        jmp i [sysTm:1]     // 045 stime
+        jmp i [sysTm:1]     // 046 ftime
+        jmp i [sysPipe:017] // 047 pipe, k3.ac
+        jmp i [sysDup:017]  // 050 dup
+sysTabE,
+assert sysTabE-sysTab == 050, "1970's 29 call numbers and the new ones"
+
+// swap -- the scheduler and the idle loop, after 1970's swap.
+// A switch is a change of userdata, the running process's 64 words going to
+// its slot's copy in bank 1, and the next one's coming in.
+// The next is the first ready slot after the running one, round the table,
+// the running one last.
+// When none is ready the loop waits for one with breaks on, as 1970's did.
+// A next whose image is out is brought in first, which may write another
+// out (k1.ac, swapin).
+// The running one's pstamp keeps the tick it stopped at, for swapin's
+// choice.
+// The process that called swap resumes, at its next turn, at the
+// instruction after its jda swap, kept in its uSwapret (1970's u.swapret).
+// Called from the system call code where userdata holds all the call's
+// state, as 1970 called it, since nothing else in bank 0 survives a switch.
+// Turns breaks on (1970's ion), which a caller that has marked the process
+// asleep with breaks off needs.
+// Exit: the process running now is the one chosen, uquant 0.
+// AC and IO are clobbered.  Called via jda.
+swap,   0
+        dap swX
+#if IKNODROP != 2
+        dzm igK             // a call left for a restart may have changed inode
+#endif
+        esm
+        jda endhold
+        lac swX
+        dac uSwapret
+sw1,    law i NPROC
+        dac swN
+        lac uSlot
+        dac swS
+sw2,    lac swS             // the next slot, round the table
+        add [1]
+        sad [NPROC]
+        cla
+        dac swS
+        ral 1s              // its process table entry, PENT words a slot
+        dac swP
+        ral 1s
+        add swP
+        add [ulist]
+        dac swP
+        lac i swP
+        and [PSTAT]
+        sad [PREADY]
+        jmp sw3
+        sad [PRUSER]
+        jmp sw3
+        isp swN
+        jmp sw2
+        jmp sw1             // none ready, so wait
+sw3,    lsm                 // running, PREADY
+        lac i swP
+        and [0777777-PSTAT]
+        ior [PREADY]
+        dac i swP
+        esm
+        lac swS
+        sad uSlot
+        jmp sw4             // the running one, which userdata holds already
+        lac uSlot
+        add [pstamp]
+        dac swN
+        lac nTick
+        dac i swN
+        lac i swP
+        and [POUT]
+        sza                 // skip if in core
+        jsp i [swapin:1]
+        jda endhold         // swapin's transfers may have held the kernel
+#if CALLCOUNT
+        law CCTSWAP
+        dac ccTag
+#endif
+        lac [userdata]
+        dac cpSrc
+        lac uSlot
+        ral 6s
+        add [UDSAVE]
+        dac cpDst
+        law UDLEN
+        jda copy
+        lac swS
+        ral 6s
+        add [UDSAVE]
+        dac cpSrc
+        lac [userdata]
+        dac cpDst
+        law UDLEN
+        jda copy
+#if CALLCOUNT
+        dzm ccTag
+#endif
+sw4,    dzm uquant
+        lac uSwapret
+        dac swX
+swX,    jmp .
+assert PENT == 6, "swap's entry is the slot times two, plus the slot times four"
+
+// chkint -- whether an interrupt key has hit the running process's
+// control terminal since the process last looked.
+// As V6's, every process of the terminal takes the key, each as its intr
+// or quit says.
+// kGen counts the keys typed on any terminal (s8.ac; tpoll, s7.ac), and
+// uKgen is kGen when the process last looked.
+// While they are equal no key has come, and it returns at once, since every
+// call's exit comes here and the drum's interleave has no time to spare.
+// A key made just after the test is seen at the next call or break, or
+// before the process sleeps (ttyRd, prst, sysWait).
+// Otherwise bank 016's kchk (tty.ac) looks at whether the key was its
+// terminal's, which kind, and what its intr or quit says.
+// fork, intr and quit drop a key it has not looked at yet (tty.ac, kclr).
+// The call is done, so a 1301 restart may come again (dsk.ac, uRsd).
+// Exit: a skip when the process is to be interrupted, its intr or quit not
+//       0, for kintr (tty.ac) to act on, no skip otherwise.
+// AC and IO are clobbered.  Called via jda.
+chkint, 0
+        dap ckiX
+        dzm uRsd
+#if DRUMRESTART
+        lac pinAny
+        sza                 // skip unless a cache buffer is pinned
+        jsp i [unpin:1]     // this process's pins, its call being done (k1.ac)
+#endif
+        lac kGen
+        sad uKgen           // skip if a key has come since the process looked
+        jmp ckiX
+        jsp i [kchk:016]    // AC = what intr or quit says, 0 for no key (tty.ac)
+        sza                 // skip unless no key, or the process ignores it
+        idx ckiX
+ckiX,   jmp .

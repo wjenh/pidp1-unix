@@ -1,0 +1,37 @@
+.pa 1
+.he '12/6/26''SYS CLOSE (II)'
+.ti 0
+NAME		close  --  close a file
+.sp
+.ti 0
+SYNOPSIS	(file descriptor in AC)
+.br
+sys	close	" close = 9
+.sp
+.ti 0
+DESCRIPTION	Given
+a file descriptor such as returned from an open or creat call,
+close closes the associated file.
+A close of all files is automatic on exit, but since
+processes are limited to 10 simultaneously open files,
+close is necessary for programs which deal with many files.
+.sp
+A file whose last link was removed while it was open
+is destroyed at its last close.
+A file on a device unmounted since it was opened
+closes as any other.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	creat, open, unlink
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) for an unknown file descriptor.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

@@ -1,0 +1,40 @@
+.pa 1
+.he '12/6/26''SYS LINK (II)'
+.ti 0
+NAME		link -- link to a file
+.sp
+.ti 0
+SYNOPSIS	sys	link; dir; name; new	" link = 10
+.sp
+.ti 0
+DESCRIPTION	A link
+to the file name in the directory dir is created;
+the link has name new.
+Each is a path name, short or long, as in open.
+dir is looked up from the root, with or without its "/",
+and a dir whose first word is 0, an empty name,
+is the current directory;
+name is looked up from dir,
+and new from the current directory,
+the link made in the directory new names.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	unlink
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) when dir or name
+cannot be found, or a needed directory is not readable;
+when new
+already exists; when the directory of new
+cannot be written, or is on another device than name;
+when
+an attempt is made to link to a directory by a user other than the super-user.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

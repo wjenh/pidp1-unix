@@ -1,0 +1,73 @@
+.pa 1
+.he '12/6/26''SALV (I)'
+.ti 0
+NAME		salv  --  rebuild the drum's free map
+.sp
+.ti 0
+SYNOPSIS	salv
+.sp
+.ti 0
+DESCRIPTION	salv
+rebuilds the free map of the drum's file system
+from its i-nodes.
+It reads each i-node, 1 to 249, and notes every block a file
+holds: its blocks, and for a large file its indirect blocks
+and the blocks they list.
+A special file holds none.
+Then every block of the file system's data, 67 to 1407,
+that no file holds is marked free in a new map,
+which replaces the old one;
+so a block lost from the map, held by no file and not free,
+is free again.
+An i-node in use with no links, left by a file
+removed while it was open when the system stopped,
+is cleared, and its blocks become free.
+.sp
+salv types what it counted, each count six octal digits:
+.sp
+.nf
+  nnnnnn files  the i-nodes in use
+  nnnnnn large  the large files
+  nnnnnn indir  their indirect blocks
+  nnnnnn used   the block numbers the files hold
+  nnnnnn free   the blocks in the new map
+.fi
+.sp
+salv reads and writes the file system as the system holds
+it, by rblk and wblk.
+Only the super-user may run it.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	check, rblk (II), wblk (II)
+.sp
+.ti 0
+DIAGNOSTICS	"?"
+for any user but the super-user, before anything is read.
+While it reads the i-nodes, salv types, each number six
+octal digits:
+.sp
+.in +2
+.ti -2
+"n badr" for a block number n outside the file system;
+.ti -2
+"n dupa" for a block n held twice;
+.ti -2
+"n freed" for i-node n, in use with no links, cleared.
+.in -2
+.sp
+.ti 0
+BUGS		salv
+mends only the free map: a block held twice, or a bad block
+number, is typed and left as it is, and links and
+directories are not read.
+.sp
+salv is the drum's alone: a 1301 module or a tape
+cannot be salvaged.
+.sp
+salv is not V1's but 1970's, kept here.
+.sp
+.ti 0
+OWNER		ken, dmr

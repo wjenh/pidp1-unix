@@ -1,0 +1,369 @@
+mv
+// mv name1 name2 [name3 name4 ...] -- V1's mv (I), as V1's manual has it,
+// where the s2 binary took one pair and typed sentences.
+// The names are taken in pairs.
+// When the new name is a directory, the file goes into it under its old
+// name's last component.
+// A file is moved by linking it under the new name, then unlinking the old.
+// A file already under the new name is removed first.
+// A directory is only renamed within its parent, by sys rename.
+// The manual's diagnostics, each a line, the next pair then tried:
+//     ?a   an odd count, or none, before anything is moved, the command ending
+//     ?d   a directory moved out of its parent, or onto a name there already
+//     ?s   a file moved to itself
+//     ?l   the old name not found, the link refused, or the new name's file
+//          not removable (a directory, or the directory not writable)
+//     ?u   the old name not unlinked
+//     ?i   the link refused after the new name's file was removed, which is
+//          then gone, as the manual's BUGS say
+// A byte-unit program, its frame SYSFRAMEB(), in /bin.
+//
+// 28-Nov-2026, Claude: written, replacing the restorers' translated mv.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define NCH     0200            // a name's characters kept, with its NUL
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times their number.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [1]
+        sza i                   // skip if any argument
+        jmp qa
+        dac n
+        and [1]
+        sza                     // skip if an even count
+        jmp qa
+        lac n
+        sar 1s
+        cma
+        dac cnt                 // the pairs, negative
+        lac ap
+        add [1]
+        dac ap                  // the command's slot
+
+// Each pair takes the old name's status, then the new name's path in tbuf.
+pr,     lac ap
+        add [4]
+        dac as
+        dac rn1
+        dac lk2
+        dac ul2
+        add [4]
+        dac ap                  // the new name's slot
+        lac as
+        jda stat
+        jmp ql                  // the old name not found
+        lac sbuf
+        dac aflg
+        lac sbuf+014
+        dac aino
+        lac sdev
+        dac adev
+        law abuf
+        dac argo
+        lac as
+        jda argp
+        law tbuf
+        dac argo
+        lac ap
+        jda argp
+        lac ap
+        jda stat
+        jmp p2                  // not there, the new name itself
+        lac sbuf
+        and [IFDIR]
+        sza i                   // skip if a directory, the file going into it
+        jmp p2
+        law tbuf                // tbuf's end takes "/" and the old name's last component
+        dac p
+p1,     lac i p
+        sza i
+        jmp p1a
+        idx p
+        jmp p1
+p1a,    law 057
+        dac i p
+        idx p
+        dac q
+        law abuf
+        jda lastc
+        dac r
+p1b,    lac q
+        sub [tbuf+NCH-1]
+        sma                     // skip while room is left
+        jmp p1c
+        lac i r
+        dac i q
+        sza i                   // skip unless the NUL, copied
+        jmp p2
+        idx r
+        idx q
+        jmp p1b
+p1c,    dzm i q
+p2,     law tpk                 // the path packed, its long slot tsl
+        dac pkto
+        law tbuf
+        jda pack
+        lac [tsl]
+        jda stat
+        jmp p3                  // no file under the new name
+        lac sbuf+014
+        sas aino                // skip if the same i-number
+        jmp p2a
+        lac sdev
+        sad adev                // skip unless the same device
+        jmp qs
+p2a,    lac sbuf
+        dac tflg
+        law 1
+        jmp p4
+p3,     cla
+p4,     dac texist
+        lac aflg
+        and [IFDIR]
+        sza                     // skip unless a directory
+        jmp dir
+
+// A file's move removes the new name's file, makes the link, and unlinks
+// the old name.
+        dzm rmd
+        lac texist
+        sza i                   // skip if a file is under the new name
+        jmp f1
+        lac tflg
+        and [IFDIR]
+        sza                     // skip unless a directory
+        jmp ql
+        cal SYSUNLINK
+        tsl
+        spa                     // skip if removed
+        jmp ql
+        law 1
+        dac rmd
+f1,     cal SYSLINK
+        empty
+lk2,    0
+        tsl
+        sma                     // skip if refused
+        jmp f2
+        lac rmd
+        sza                     // skip unless the new name's file is gone
+        jmp qi
+        jmp ql
+f2,     cal SYSUNLINK
+ul2,    0
+        spa                     // skip if unlinked
+        jmp qu
+        jmp nx
+
+// A directory is renamed, if the new name is in the same parent and free.
+dir,    lac texist
+        sza                     // skip unless a file is under the new name
+        jmp qd
+        law abuf
+        jda parent
+        jmp ql
+        lac sbuf+014
+        dac pino
+        lac sdev
+        dac pdev
+        law tbuf
+        jda parent
+        jmp ql
+        lac sbuf+014
+        sas pino                // skip if the same i-number
+        jmp qd
+        lac sdev
+        sas pdev                // skip if the same device
+        jmp qd
+        law nsl                 // the new name's last component, a short slot
+        dac msl
+        law tbuf
+        jda lastc
+        jda short
+        cal SYSRENAME
+rn1,    0
+        nsl
+        spa                     // skip if renamed
+        jmp ql
+nx,     isp cnt
+        jmp pr
+        cal SYSEXIT
+
+qa,     law mqa
+        jda say
+        cal SYSEXIT
+qd,     law mqd
+        jmp q1
+qs,     law mqs
+        jmp q1
+ql,     law mql
+        jmp q1
+qu,     law mqu
+        jmp q1
+qi,     law mqi
+q1,     jda say
+        jmp nx
+
+// say -- type a message, the packed string at the address in AC.
+// AC and IO are clobbered.  Called via jda.
+say,    0
+        dap syX
+        lac say
+        jda puts
+        jda flush
+syX,    jmp .
+
+// stat -- the status of the path whose slot's address is in AC, from the
+// current directory.
+// Exit: a skip if found, sbuf its status and sdev its device.
+// AC and IO are clobbered.  Called via jda.
+stat,   0
+        dap stX
+        lac stat
+        dac st1
+        law sbuf
+        cal SYSSTATUS
+        dot
+st1,    0
+        spa                     // skip if found
+        jmp stX
+        dio sdev
+        idx stX
+stX,    jmp .
+
+// lastc -- find the last component of a path, a character a word.
+// Entry: AC = the path.
+// Exit: AC = the address of the character after its last "/", or the
+// path's address with none.
+// IO is preserved.  Called via jda.
+lastc,  0
+        dap lcX
+        lac lastc
+        dac lcp
+        dac lcr
+lc1,    lac i lcp
+        sza i                   // skip unless the end
+        jmp lc3
+        sas [057]               // skip if a /
+        jmp lc2
+        lac lcp
+        add [1]
+        dac lcr
+lc2,    idx lcp
+        jmp lc1
+lc3,    lac lcr
+lcX,    jmp .
+lcp,    0
+lcr,    0
+
+// parent -- the status of the directory that holds a path's last component.
+// That directory is the path up to its last "/", "/" when that is its first
+// character, "." when it has none.
+// Entry: AC = the path, a character a word.
+// Exit: as stat's.
+// AC and IO are clobbered.  Called via jda.
+parent, 0
+        dap paX
+        lac parent
+        dac pap
+        jda lastc
+        sub pap
+        sza                     // skip if no /, then "."
+        jmp pa1
+        law 056
+        dac pbuf
+        dzm pbuf+1
+        jmp pa4
+pa1,    sad [1]                 // skip unless the / is the first character
+        jmp pa3
+        sub [1]
+        cma
+        dac pak                 // the characters before the /, negative
+        law pbuf
+        dac paq
+pa2,    lac i pap
+        dac i paq
+        idx pap
+        idx paq
+        isp pak
+        jmp pa2
+        dzm i paq
+        jmp pa4
+pa3,    law 057
+        dac pbuf
+        dzm pbuf+1
+pa4,    law ppk
+        dac pkto
+        law pbuf
+        jda pack
+        lac [psl]
+        jda stat
+        jmp paX
+        idx paX
+paX,    jmp .
+pap,    0
+paq,    0
+pak,    0
+
+ap,     0                       // the new name's slot
+as,     0                       // the old name's slot
+n,      0                       // the arguments
+cnt,    0                       // the pairs left, negative
+p,      0
+q,      0
+r,      0
+aflg,   0                       // the old name's flags, i-number and device
+aino,   0
+adev,   0
+tflg,   0                       // the new name's file's flags, if there
+texist, 0                       // nonzero if a file is under the new name
+rmd,    0                       // nonzero once that file is removed
+pino,   0                       // the old name's directory, i-number and device
+pdev,   0
+sdev,   0                       // stat's device
+dot,    0056040; 0040040; 0040040; 0040040  // ".", status's directory
+empty,  0; 0; 0; 0              // link's directory, the current one
+nsl,    0; 0; 0; 0              // rename's new name, a short slot
+tsl,    0400000+tpk             // the new name's path, a long slot
+        0; 0; 0
+psl,    0400000+ppk             // a directory's path, the same
+        0; 0; 0
+mqa,    ascii "?a\n"
+mqd,    ascii "?d\n"
+mqs,    ascii "?s\n"
+mql,    ascii "?l\n"
+mqu,    ascii "?u\n"
+mqi,    ascii "?i\n"
+sbuf,   0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0  // status's i-node and i-number
+
+#include "bio.ac"
+#include "argv.ac"
+        constants
+abuf,                           // the old name, a character a word
+        .+NCH/
+tbuf,                           // the new name's path, the same
+        .+NCH/
+pbuf,                           // a directory's path, the same
+        .+NCH/
+tpk,                            // tbuf packed
+        .+ARGPW/
+ppk,                            // pbuf packed
+        .+ARGPW/
+eblk,                           // argv.ac's exec block, not used here
+        .+0201/
+mvE,
+assert mvE <= 07570, "below the argument block"
+start 020000

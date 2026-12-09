@@ -1,0 +1,103 @@
+// wname.ac -- a name argument written in either of its forms, so that a
+// message shows a long path whole, as V1's do.
+// A command's
+//     lac fd; sys write; name; n
+// that writes a name argument becomes
+//     lac fd; jda h_wn; name; n
+// one word changed, so no word of the program moves.
+// The command includes this file where it has the room, at 024 when nothing
+// else is there.
+//
+// Every program that includes it counts bytes, and so does the write, while n
+// stays the call's words.
+// A short name is written as 1970 wrote it, its n words' 2n characters.
+// A long one, its first word 0400000 plus the path's address in this bank, is
+// written up to its NUL, at most ARGPW words, the NUL left out.
+// No literals, since a translated program's literals are counted ahead of it.
+//
+// V1's commands (mkdir, rmdir) define WN_TRIM.
+// A short name is then written without its padding, as V1's print it
+// ("abc ?"), its four words copied to h_wnb with each space made a NUL and
+// written as a path.
+// Literals are used there, which only a program written in am1 may do.
+//
+// 08-Dec-2026, Claude: comments cleaned for the release.
+
+// h_wn -- write a name argument, short or long.
+// Entry: AC = the file descriptor; the call's two words after it, name's
+// address and n.
+// Exit: to the word after n, AC as sys write left it.
+// IO is preserved.  Called via jda.
+h_wn,   0                       // the descriptor, stored by jda
+        dap h_wnp               // the address of the call's first word
+        lac i h_wnp
+        dap h_wna               // the argument's address
+        idx h_wnp
+        lac i h_wnp
+        dac h_wnn               // n, for a short name
+        add h_wnn
+        dac h_wnn               // its 2n characters
+        idx h_wnp
+        dap h_wnx               // the return, past n
+        lac i h_wna             // the argument's first word
+        sma                     // skip if the long form
+#ifdef WN_TRIM
+        jmp h_wts
+#else
+        jmp h_wnw
+#endif
+h_wnl,  dap h_wna               // the path's address
+        dap h_wnp
+        law i ARGPW
+        dac h_wnc
+        dzm h_wnn
+h_wn1,  lac i h_wnp             // a word of the path
+        sar 9s                  // its first character
+        sza i                   // skip unless a NUL
+        jmp h_wnw
+        sal 9s
+        sad i h_wnp             // skip unless its second is a NUL
+        jmp h_wnz
+        idx h_wnn
+        idx h_wnn               // both characters
+        idx h_wnp
+        isp h_wnc               // skip once ARGPW words are counted
+        jmp h_wn1
+        jmp h_wnw
+h_wnz,  idx h_wnn               // its first character, the NUL left out
+h_wnw,  lac h_wn
+        cal SYSWRITE
+h_wna,  0                       // the characters' address
+h_wnn,  0                       // their count
+h_wnx,  jmp .
+h_wnp,  0                       // the word being read
+h_wnc,  0                       // the words left, counting up from -ARGPW
+
+#ifdef WN_TRIM
+// A short name's four words copied to h_wnb, each space character a NUL, then
+// written as a path.
+// h_wnb's fifth word stays 0, so the path always ends.
+h_wts,  law h_wnb
+        dap h_wnp
+        law i 4
+        dac h_wnc
+h_wt1,  lac i h_wna
+        and [0777000]
+        sad [0040000]           // skip unless the first character is a space
+        cla
+        dac h_wnh
+        lac i h_wna
+        and [0777]
+        sad [040]               // skip unless the second is a space
+        cla
+        ior h_wnh
+        dac i h_wnp
+        idx h_wna
+        idx h_wnp
+        isp h_wnc               // skip once the four are copied
+        jmp h_wt1
+        law h_wnb
+        jmp h_wnl
+h_wnh,  0                       // the first character, in place
+h_wnb,  0; 0; 0; 0; 0           // the name, its padding NULs, and a NUL word
+#endif

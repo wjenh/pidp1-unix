@@ -1,0 +1,64 @@
+.pa 1
+.he '12/6/26''DSK (IV)'
+.ti 0
+NAME		dsk0, dsk1  --  IBM 1301 disk modules
+.sp
+.ti 0
+SYNOPSIS	--
+.sp
+.ti 0
+DESCRIPTION	dsk0
+and dsk1 refer to modules 0 and 1 of the IBM 1301 disk,
+each as a single sequentially-addressed file.
+A module's 64-word (128-byte) blocks are numbered 0 to 119999:
+250 cylinders of 40 tracks, each track twelve
+blocks, block b being record b mod 12 + 1 of track b / 12.
+A module must be formatted so, twelve 64-word records a track,
+before the system can read it;
+the host formats it, and mkfs makes a file system on it.
+A module that is not installed fails its first transfer.
+.sp
+Like the drum and the tape files, its
+addressing is block-oriented.
+Consult the drum (IV) section.
+.sp
+A module holding a file system may be mounted.
+init mounts dsk0 on /usr when the system starts.
+Writes to a mounted module are held in core
+and made later: when a program is about to wait for its terminal,
+when they are 30 seconds old, when core is wanted for other blocks,
+and at mount, umount and sync.
+So whenever every user waits at a prompt the module is current.
+A write through this file is made at once,
+and a read finds a block held in core as it was written.
+.sp
+A transfer that fails is tried ten times; then the
+call is an error.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	drum (IV), tap (IV), mkfs (I), mount (I), umount (I),
+sync (I), fs (V)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		See drum (IV).
+.sp
+If the machine halts, or the emulator is stopped,
+while a program runs, the program's writes to a mounted module
+since they were last made are lost, up to 30 seconds of them;
+V1's every write went to the disk at once.
+sync makes them.
+.sp
+A read of block 0 of a mounted module
+shows the unique number as of the block's last write.
+.sp
+V1's second disk, the RK disk, was rk0;
+dsk0 and dsk1 are this system's names.
+.sp
+.ti 0
+OWNER		--

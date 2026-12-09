@@ -1,0 +1,40 @@
+.pa 1
+.he '12/6/26''SYS FTIME (II)'
+.ti 0
+NAME		ftime  --  get a file's times
+.sp
+.ti 0
+SYNOPSIS	(buffer address in AC)
+.br
+sys	ftime; name	" ftime = 38
+.sp
+.ti 0
+DESCRIPTION	name is a path name, short or long, as in open.
+AC is the address of a 4-word buffer in the caller's bank,
+into which are placed the file's modification time,
+then its creation time, two words each in gtime's form:
+the seconds since 00:00, 1 January 2000,
+the high word first.
+As with status, no permission on the file is needed,
+but all directories leading to the file must be readable.
+.sp
+A file's creation time is set when it is made.
+Its modification time is set when it is written or emptied,
+and a directory's when its entries are to change.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	status, gtime, ls (I)
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) if the file cannot be found,
+if a directory on the way is unreadable,
+or if the buffer's address is 07774 or more.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		--

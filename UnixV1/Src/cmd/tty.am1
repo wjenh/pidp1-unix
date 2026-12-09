@@ -1,0 +1,47 @@
+tty
+// tty -- type the name of the terminal that is standard input, "ttyN", its
+// path being /dev/ttyN, as V1's tty (I).
+// The terminal is found as V1's ttyn (III) found it (ttyn.ac).
+// When standard input is not a terminal's special file, types "not a tty",
+// the manual's message, where V1's binary typed "Not a tty.".
+// The arguments are not looked at, as in V1's binary.
+// A byte-unit program (FRUNIT, unixsys.ah), in /bin.
+//
+// 30-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+go,     cla
+        jda ttyn
+        sad ['x']               // skip unless not a terminal's
+        jmp nt
+        dac c
+        law mtty
+        jda puts
+        lac c
+        jda putc
+        law 012
+        jda putc
+        jmp fin
+nt,     law mno
+        jda puts
+fin,    jda flush
+        cal SYSEXIT
+
+c,      0                       // the terminal's character
+mtty,   ascii "tty"
+mno,    ascii "not a tty\n"
+
+#include "ttyn.ac"
+#include "bio.ac"
+        constants
+ttyE,
+assert ttyE <= 07570, "below the argument block"
+start 020000

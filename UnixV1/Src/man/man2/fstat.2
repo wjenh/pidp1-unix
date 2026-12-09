@@ -1,0 +1,40 @@
+.pa 1
+.he '12/6/26''SYS FSTAT (II)'
+.ti 0
+NAME		fstat  --  get status of open file
+.sp
+.ti 0
+SYNOPSIS	(file descriptor in AC)
+.br
+sys	45; buf		" fstat = 45
+.br
+(device in MQ)
+.sp
+.ti 0
+DESCRIPTION	This
+call is identical to status, except that it operates
+on open files instead of files given by name,
+and that buf is an argument, where status takes
+the buffer's address in AC.
+It is most often used to get the status
+of the standard input and output files, whose names
+are unknown.
+buf gets the 13 words status gives, and MQ
+(IO on the PDP-1) the file's device.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	status
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776)
+if the file descriptor is unknown, if it is a pipe's end,
+or if buf is 07763 or more.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

@@ -1,0 +1,43 @@
+.pa 1
+.he '12/6/26''MORE (I)'
+.ti 0
+NAME		more  --  type a screenful at a time
+.sp
+.ti 0
+SYNOPSIS	command | more
+.sp
+.ti 0
+DESCRIPTION	more
+copies its standard input to its standard output.
+When the output is a terminal, it stops after each 23 lines
+and types "--More--"; type return alone for the next 23,
+or a line with q in it to end.
+At the end of the input it ends without asking.
+When the output is not a terminal, the input is copied
+whole.
+For example,
+
+	man ls | more
+
+types ls's page a screenful at a time.
+.sp
+After q the command writing to the pipe ends
+at its next write;
+the interrupt key ends it and more together.
+.sp
+.ti 0
+FILES		/dev/tty?, the answers read from the output's terminal
+.sp
+.ti 0
+SEE ALSO	man, sh
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		V1
+had no more; it is this system's.
+A line counts as one however long it is.
+.sp
+.ti 0
+OWNER		--

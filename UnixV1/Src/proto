@@ -1,0 +1,111 @@
+# The system's drum, in the format of the pdp7-unix restoration's build/proto, which
+# ../Tools/v0fs/README.md, "The prototype", describes.
+# Sources are relative to the directory build.sh builds into, cmd/ holding the assembled
+# programs and fs/ the text files.
+# The tree is Unix V1's, /bin, /etc, /dev, /tmp and /usr, and every directory has "." and
+# "..".
+# The commands are in /bin.
+# /etc holds init and the commands only the system runs, the password file, uids, which ls
+# reads for the owners' names, the second files of as1, b and bas, and the .s files that as
+# and b read.
+# The cold start reads init from directory 3, /etc.
+# /usr is empty here.
+# It is the mount point of IBM 1301 module 0, which init mounts at boot, and whose files are
+# in usrproto.
+# The owners are root (uid 0, the super-user), sys (1) and bin (3).
+# The commands are executable (x), as exec needs.
+# Only login and su are set-uid.
+# V1's other set-uid commands made calls that V1 kept to the super-user, and that are open to
+# every user here, so the bit would only lift their access checks.
+# /dev has V1's tty0 to tty3, each its terminal's input and output, mode rw-w.
+# ppt is the paper tape, the reader read and the punch written, every user's to write, a
+# departure from V1.
+# keyboard and display keep their 1970 names, V1 having no such devices.
+# The block devices drum, dsk0 and dsk1 (the 1301's two modules by default) and tap1 to tap8
+# are read and write for every user, V1's mode for its special files.
+dd        drwr- 0 4
+    bin          drwr- 0 77
+        as       fxrwr- 3 cmd/as.dmp 58
+        as1      fxrwr- 0 cmd/as1.dmp 71
+        b        fxrwr- 0 cmd/b.dmp 73
+        bas      fxrwr- 3 cmd/bas.dmp 127
+        cat      fxrwr- 3 cmd/cat.dmp 34
+        chmod    fxrwr- 3 cmd/chmod.dmp 35
+        chown    fxrwr- 3 cmd/chown.dmp 36
+        check    fxrwr- 1 cmd/check.dmp 64
+        chrm     fxrwr- 0 cmd/chrm.dmp 37
+        cp       fxrwr- 3 cmd/cp.dmp 38
+        date     fxrwr- 0 cmd/date.dmp 39
+        db       fxrwr- 3 cmd/db.dmp 59
+        ed       fxrwr- 3 cmd/ed.dmp 60
+        kill     fxrwr- 3 cmd/kill.dmp 122
+        ln       fxrwr- 3 cmd/ln.dmp 42
+        link     l---- -1
+        ls       fxrwr- 3 cmd/ls.dmp 43
+        list     l---- -1
+        mesg     fxrwr- 3 cmd/mesg.dmp 115
+        df       fxrwr- 1 cmd/df.dmp 87
+        du       fxrwr- 3 cmd/du.dmp 100
+        echo     fxrwr- 3 cmd/echo.dmp 106
+        login    furwr- 0 cmd/login.dmp 105
+        mkdir    fxrwr- 0 cmd/mkdir.dmp 82
+        mv       fxrwr- 0 cmd/mv.dmp 44
+        nm       fxrwr- 3 cmd/nm.dmp 61
+        ps       fxrwr- 3 cmd/ps.dmp 112
+        pwd      fxrwr- 0 cmd/pwd.dmp 84
+        rm       fxrwr- 3 cmd/rm.dmp 47
+        rmdir    fxrwr- 0 cmd/rmdir.dmp 83
+        salv     fxrwr- 0 cmd/salv.dmp 65
+        sdate    l---- 39
+        sh       fxrwr- 1 cmd/sh.dmp 49
+        stat     l---- 43
+        su       furwr- 0 cmd/su.dmp 117
+        sync     fxrwr- 3 cmd/sync.dmp 123
+        tty      fxrwr- 3 cmd/tty.dmp 113
+        un       fxrwr- 3 cmd/un.dmp 63
+        who      fxrwr- 3 cmd/who.dmp 114
+        write    fxrwr- 3 cmd/write.dmp 116
+    $
+    etc          drwr- 0 3
+        init     fxrwr- 1 cmd/init.dmp 41
+        passwd   frw-- 1 fs/passwd 33
+        uids     frwr- 1 fs/uids 101
+        getty    fxrwr- 3 cmd/getty.dmp 102
+        glob     fxrwr- 1 cmd/glob.dmp 103
+        msh      fxrwr- 1 cmd/msh.dmp 104
+        as1x     frwr- 0 cmd/as1x.oct 72
+        bx       frwr- 0 cmd/bx.oct 74
+        basx     frwr- 3 cmd/basx.oct 128
+        op.s     frwr- 0 fs/op.s 70
+        bop.s    frwr- 0 fs/bop.s 75
+        brt.s    frwr- 0 fs/brt.s 76
+        mount    fxrwr- 0 cmd/mount.dmp 85
+        umount   fxrwr- 0 cmd/umount.dmp 86
+        mkfs     fxrwr- 0 cmd/mkfs.dmp 99
+        suftab   frwr- 3 fs/suftab 126
+    $
+    dev          drwr- 0 79
+        tty0     irw-w 0 6
+        tty1     irw-w 0 14
+        tty2     irw-w 0 17
+        tty3     irw-w 0 19
+        ppt      irwrw 1 8
+        keyboard irwr- 0 7
+        display  irwr- 0 12
+        drum     brwrw 1 0 88
+        dsk0     brwrw 1 1 89
+        dsk1     brwrw 1 2 90
+        tap1     brwrw 1 11 91
+        tap2     brwrw 1 12 92
+        tap3     brwrw 1 13 93
+        tap4     brwrw 1 14 94
+        tap5     brwrw 1 15 95
+        tap6     brwrw 1 16 96
+        tap7     brwrw 1 17 97
+        tap8     brwrw 1 18 98
+    $
+    tmp          drwrw 0 80
+    $
+    usr          drwr- 0 81
+    $
+$

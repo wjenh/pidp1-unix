@@ -1,0 +1,484 @@
+mkfs
+// mkfs special [cylinders] -- make a file system on a 1301 module or a
+// tape.
+// On the 1301 module whose special file is special, it covers the module's
+// first cylinders, 25 when not given, 1 to 250.
+// On the tape whose special file it is, it covers all its 2,304 blocks,
+// with no count; a tape is the device whose seek to its end gives 2,304
+// blocks.
+// The host formats a module, so mkfs first reads the first block of each
+// cylinder it is to use, and refuses the device when one does not read.
+// A cylinder not formatted with twelve 64-word records a track reads as an
+// error (dsk.ac).
+// A tape needs no format.
+// It then writes blocks 0 to the root directory's in order through the
+// special file, laid out as v0fs make -n lays a plain image of the same
+// blocks, word for word but the root's times.
+// They are the system block; block 1; the i-nodes, four a block, one block
+// for each 64 of the file system's (9 to 1023), only i-node 4 in use, the
+// root, rw r- for the super-user, its times the time of the run, with "."
+// and ".." naming it; the free map, every block past the root's directory
+// free; and the root's directory.
+// The blocks past it are not written, since the kernel zeroes a block when
+// alloc takes it.
+// In /etc, as V1's.
+// It refuses when it is not given one or two arguments, when the count is
+// not 1 to 250 or is given for a tape, when the special file is not a
+// device's it can make a file system on or does not open for reading and
+// writing, when a cylinder does not read, or when a write moves less than a
+// block.
+// Its messages are V1's, mkfs (I):
+//     Arg count          a wrong number of arguments
+//     Unknown argument   a count that is not 1 to 250 or is given for a
+//                        tape, or a special file that is neither a tape's
+//                        nor a module's (its end, by seek, not 2,304 or
+//                        120,000 blocks)
+//     Open error         the special file does not open for reading and
+//                        writing
+//     ?                  a cylinder that does not read, or a short write,
+//                        for which V1's names no message
+// A byte-unit program, its frame SYSFRAMEB(); a block is 128 bytes to the
+// special file.
+//
+// 25-Nov-2026, Claude: written.
+// 27-Nov-2026, Claude: the root's size in bytes.
+// 28-Nov-2026, Claude: V1's messages; bytes.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+// 08-Dec-2026, Claude: a count past 250 refused as its digits are taken.
+#include "unixsys.ah"
+        octal
+
+#define CYLB    0d480       // a cylinder's blocks, 40 tracks of twelve
+#define TAPBLKS 0d2304      // a tape's blocks, 576 tape blocks of four
+#define DSKBLKS 0d120000    // a module's blocks, 250 cylinders
+#define DEFCYL  0d25
+#define MAXCYL  0d250
+#define BLKW    0100
+#define BLKB    0200        // a block in bytes, a read's or a write's count
+#define INODEB  2           // the first i-node block
+#define MINIB   0d9         // the fewest i-node blocks, since i-numbers from 33 must exist
+#define MAXIB   0d1023      // the most, for a dino's twelve bits of i-number, four a block
+#define MAPBITS 0d18        // the blocks a map word covers
+#define ROOTI   4           // the root's i-number, its i-node at block 3, word 0
+#define RFLAGS  0400036     // in use, a directory, read and write for its user, read for others
+#define SPACE   040
+
+        bank 2
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four words each after the count word 07777 names, the
+// command's name first.
+// The count is four times their number.
+go,
+        lac 07777
+        dac ap
+        lac [DEFCYL]
+        dac ncyl
+        lac i ap
+        sad [010]           // skip unless the special file alone
+        jmp g2
+        sas [014]           // skip if the count too
+        jmp bdarg
+        lac ap
+        add [011]
+        jda number
+        dac ncyl
+        sub [1]
+        spa                 // skip if 1 or more
+        jmp bdunk
+        lac ncyl
+        sub [MAXCYL+1]
+        sma                 // skip if 250 or fewer
+        jmp bdunk
+g2,     lac ap
+        add [5]
+        dac o1
+        dac o2
+        cal SYSOPEN
+o1,     0
+        0                   // for reading
+        spa                 // skip unless it failed
+        jmp bdopn
+        dac fdR
+        cal SYSOPEN
+o2,     0
+        1                   // for writing
+        spa
+        jmp bdopn
+        dac fdW
+
+// A tape's file system is its 2,304 blocks, with no count.
+// Seek's end on a device's special file is its blocks (dev.ac, stmode).
+// A module's is 120,000, and any other file is not a device mkfs knows.
+        lac fdR
+        cal SYSSEEK
+        0
+        2
+        sad [DSKBLKS]       // skip unless a module
+        jmp f0
+        sas [TAPBLKS]       // skip if a tape
+        jmp bdunk
+        lac i ap
+        sas [010]           // skip unless a count
+        jmp bdunk
+        lac [TAPBLKS]
+        dac n
+        jmp l0
+
+// Each cylinder's first block is read, to see that it is formatted.
+f0,     dzm cyl
+f1,     lac cyl
+        mul [CYLB]
+        scr 1s
+        dio sk1             // the block, from IO
+        lac fdR
+        cal SYSSEEK
+sk1,    0
+        0
+        lac fdR
+        cal SYSREAD
+        buf
+        BLKB
+        sas [BLKB]          // skip if the block read
+        jmp bad
+        idx cyl
+        sas ncyl
+        jmp f1
+
+// The layout is n blocks, ib i-node blocks from 2, mb map blocks from imap,
+// and the root's directory at fdb.
+        lac ncyl
+        mul [CYLB]
+        scr 1s
+        dio n
+l0,     lac n
+        rar 6s
+        and [07777]         // n / 64
+        dac ib
+        sub [MINIB]
+        sma                 // skip if fewer than the fewest
+        jmp l1
+        law MINIB
+        dac ib
+l1,     lac ib
+        sub [MAXIB+1]
+        spa                 // skip if more than the most
+        jmp l2
+        lac [MAXIB]
+        dac ib
+l2,     lac n
+        add [MAPBITS-1]
+        jda div18           // the map's words
+        add [BLKW-1]
+        rar 6s
+        and [07777]
+        dac mb              // its blocks
+        lac ib
+        add [INODEB]
+        dac imap
+        add mb
+        dac fdb
+        lac fdb
+        add [1]
+        dac ffree           // the first free block
+
+// Block 0, the system block, holds the layout's five words and the unique
+// number.
+        lac fdW
+        cal SYSSEEK
+        0
+        0
+        jda clear
+        lac imap
+        dac buf
+        lac mb
+        dac buf+1
+        law INODEB
+        dac buf+2
+        lac ib
+        dac buf+3
+        lac n
+        sub [1]
+        dac buf+4
+        law ROOTI
+        dac buf+014
+        jda put
+// Block 1 is zero, then block 2, the first i-node block, i-numbers 0 to 3,
+// none in use, and block 3, the second, with the root's at its word 0.
+// The root's modification and creation times, the i-node's words 014 to
+// 017, are both the time of the run.
+        jda clear
+        jda put
+        jda put
+        lac [RFLAGS]
+        dac buf
+        lac fdb
+        dac buf+1
+        cla                 // uid 0, the super-user
+        dac buf+010
+        lac [0777775]       // two links, "." and ".."
+        dac buf+011
+        law 040             // two entries, 16 bytes each
+        dac buf+012
+        law ROOTI
+        dac buf+013
+        cal SYSGTIME        // AC and IO = the time, high word first
+        dac buf+014
+        dac buf+016
+        dio buf+015
+        dio buf+017
+        jda put
+// The rest of the i-node blocks.
+        jda clear
+        lac ib
+        sub [2]
+        sza i               // skip if more
+        jmp m0
+        cma
+        dac cnt
+i1,     jda put
+        isp cnt
+        jmp i1
+// The free map marks blocks ffree to n - 1 free, block b the bit
+// 0400000 >> (b mod 18) of word b / 18, the lowest block the leftmost bit.
+m0,     dzm mw
+        lac mb
+        cma
+        dac cnt
+m1,     lac [buf]
+        dac mp
+        law i BLKW
+        dac cnt2
+m2,     lac mw
+        mul [MAPBITS]
+        scr 1s
+        dio mbk             // the word's first block
+        dzm mv
+        lac [0400000]
+        dac mbit
+        law i MAPBITS
+        dac cnt3
+m3,     lac mbk
+        sub ffree
+        spa                 // skip if ffree or past
+        jmp m4
+        lac mbk
+        sub n
+        sma                 // skip if below n
+        jmp m4
+        lac mv
+        ior mbit
+        dac mv
+m4,     lac mbit
+        rar 1s
+        dac mbit
+        idx mbk
+        isp cnt3
+        jmp m3
+        lac mv
+        dac i mp
+        idx mp
+        idx mw
+        isp cnt2
+        jmp m2
+        jda put
+        isp cnt
+        jmp m1
+// The root's directory, "." and "..", each naming the root.
+        jda clear
+        law ROOTI
+        dac buf
+        dac buf+5
+        dac buf+010
+        dac buf+015
+        lac [0056040]       // ". "
+        dac buf+1
+        lac [0056056]       // ".."
+        dac buf+011
+        lac [0040040]
+        dac buf+2
+        dac buf+3
+        dac buf+4
+        dac buf+012
+        dac buf+013
+        dac buf+014
+        jda put
+        cal SYSEXIT
+
+// The messages, each typed whole, and the end.
+bdarg,  law marg
+        jmp bd1
+bdunk,  law munk
+        jmp bd1
+bdopn,  law mopn
+        jmp bd1
+bad,    law mq
+bd1,    dac bdw
+        dac bdp
+        dzm bdn             // the bytes to the NUL
+bd2,    lac i bdp
+        and [0777000]
+        sza i               // skip unless the high half is the NUL
+        jmp bd3
+        idx bdn
+        lac i bdp
+        and [0777]
+        sza i               // skip unless the low half is
+        jmp bd3
+        idx bdn
+        idx bdp
+        jmp bd2
+bd3,    law 1
+        cal SYSWRITE
+bdw,    0
+bdn,    0
+        cal SYSEXIT
+
+// put -- write buf to the next block.
+// Exit: to bad when less than a block moves.
+// AC and IO are clobbered.  Called via jda.
+put,    0
+        dap ptX
+        lac fdW
+        cal SYSWRITE
+        buf
+        BLKB
+        sas [BLKB]          // skip if the block was written
+        jmp bad
+ptX,    jmp .
+
+// clear -- clear buf.
+// AC is clobbered, IO is preserved.  Called via jda.
+clear,  0
+        dap clX
+        lac [buf]
+        dac cp
+        law i BLKW
+        dac ccnt
+cl1,    dzm i cp
+        idx cp
+        isp ccnt
+        jmp cl1
+clX,    jmp .
+
+// div18 -- divide AC by 18.
+// Exit: AC = the quotient.
+// IO is clobbered.  Called via jda.
+div18,  0
+        dap dvX
+        lio div18
+        cla
+        scl 1s              // div wants the dividend shifted left one
+        div [MAPBITS]
+        hlt                 // never, the divisor is not 0
+dvX,    jmp .
+
+// number -- the decimal number in the four-word argument at AC, two
+// characters a word, high half first, ended by a space or a NUL, so one to
+// eight digits.
+// Exit: AC = the number, 0 to 250; to bdunk on anything else, a number past
+// 250 included.
+// IO is clobbered.  Called via jda.
+number, 0
+        dap nmX
+        lac number
+        dac np
+        lac i np
+        spa                 // skip unless a long argument
+        jmp bdunk
+        dzm nv
+        law i 4
+        dac ncnt
+        law i 010           // the characters left
+        dac ncc
+nm1,    lac i np
+        rar 9s
+        and [0777]
+        jda digit
+        jmp nm3             // its end
+        lac i np
+        and [0777]
+        jda digit
+        jmp nm3
+        idx np
+        isp ncnt
+        jmp nm1
+nm3,    lac ncc
+        sad [0777767]       // skip unless no digit came, -8 still left
+        jmp bdunk
+        lac nv
+nmX,    jmp .
+
+// digit -- take one character of number's, a digit added to nv, a space or
+// a NUL its end.
+// Entry: AC = the character.
+// Exit: a skip after a digit; no skip at the end; to bdunk on anything else,
+// or once nv passes 250, before a long count can pass a word and wrap back
+// into range.
+// AC and IO are clobbered.  Called via jda.
+digit,  0
+        dap dgX
+        lac digit
+        sad [SPACE]
+        jmp dgX
+        sza i               // skip unless a NUL
+        jmp dgX
+        sub [060]           // '0'
+        spa                 // skip if '0' or above
+        jmp bdunk
+        dac nd
+        sub [012]
+        sma                 // skip if '9' or below
+        jmp bdunk
+        lac nv
+        mul [012]
+        scr 1s
+        dio nv
+        lac nv
+        add nd
+        dac nv
+        sub [MAXCYL+1]
+        sma                 // skip if 250 or fewer
+        jmp bdunk
+        idx ncc
+        idx dgX
+dgX,    jmp .
+
+mq,     ascii "?\n"
+marg,   ascii "Arg count\n"
+munk,   ascii "Unknown argument\n"
+mopn,   ascii "Open error\n"
+bdp,    0
+ap,     0                   // the count word, then the arguments
+ncyl,   0                   // the cylinders
+fdR,    0
+fdW,    0
+cyl,    0
+n,      0                   // the file system's blocks
+ib,     0                   // its i-node blocks
+mb,     0                   // its map blocks
+imap,   0                   // the map's first block
+fdb,    0                   // the root directory's block
+ffree,  0                   // the first free block
+mw,     0                   // the map word being made,
+mbk,    0                   // the block its bit stands for,
+mbit,   0                   // that bit,
+mv,     0                   // and the word
+mp,     0
+cnt,    0
+cnt2,   0
+cnt3,   0
+cp,     0
+ccnt,   0
+np,     0
+nv,     0
+nd,     0
+ncnt,   0
+ncc,    0
+        constants
+buf,
+        table BLKW
+start 020000

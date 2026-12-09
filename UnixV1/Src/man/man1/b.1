@@ -1,0 +1,67 @@
+.pa 1
+.he '11/3/71''B (I)'
+.ti 0
+NAME		B -- language
+.sp
+.ti 0
+SYNOPSIS	sh /usr/b/rc name
+.br
+b name.b name.s
+.sp
+.ti 0
+DESCRIPTION	B
+is a language suitable for system programming.
+It is described is a separate publication B reference manual.
+This system's B is 1970's: auto (a vector written "auto v 5;"),
+extrn, if and else, while, goto, return and labels,
+with no switch, no "++" and no compound assignment.
+Its library is 1970's: read, write, flush, fin, fout and array.
+.sp
+The canned shell sequence in /usr/b/rc will
+compile the program name.b into the executable file a.out.
+It involves running the B compiler,
+then the assembler, with the PDP-1's instruction names
+and the B run time in front:
+.sp
+     b name.b name.s
+     as /etc/bop.s /etc/brt.s name.s
+.sp
+The process leaves the file name.s
+in the current directory.
+The assembler's n.out and a.rel are left there too.
+.sp
+b writes PDP-1 instructions; there is no interpreter.
+/etc/bop.s sets ".." to 0, so a.out runs as the assembler
+writes it, and as1 refuses it.
+A program in more than one source is compiled a file at a time,
+and the files assembled together behind the run time:
+.sp
+     as /etc/bop.s /etc/brt.s x.s y.s
+.sp
+b runs in two passes, the second read from /etc/bx;
+between them it keeps a scratch file, btmp, in the current
+directory, and removes it at the end.
+The arithmetic is the PDP-1's ones' complement:
+the bits of -1 are 0777776, and "/" and "%" are signed.
+.sp
+.ti 0
+FILES		name.b, name.s, btmp.
+.sp
+.ti 0
+SEE ALSO	/etc/bx, /etc/bop.s, /etc/brt.s,
+as, brt (VII), libb (VII),
+B reference manual.
+.sp
+.ti 0
+DIAGNOSTICS	Each pass of b types its messages, a code and the
+line number ("ex 3"), at most 20; the second pass runs even after
+errors in the first.  b stops with no message if btmp cannot be
+made or /etc/bx read.  The assembler types a name left undefined
+as "u" and its line.
+.sp
+.ti 0
+BUGS		b writes PDP-1 code, where 1970's B wrote threaded code
+for an interpreter.
+.sp
+.ti 0
+OWNER		ken, dmr

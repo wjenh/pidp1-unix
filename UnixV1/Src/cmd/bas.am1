@@ -1,0 +1,2500 @@
+bas
+// V1's bas (I), BASIC (V1's manual, pp. 26 to 29), a port of the s2 binary
+// (1972), routine by routine, from its disassembly.
+// It does what the binary does, its quirks with it, but where the manual
+// decides.
+// bas [file] reads lines a byte at a time, from the file first, then the
+// terminal.
+// A line of digits then a blank is stored in the temporary file /tmp/btma,
+// or the next of btmb to btmz not there; any other is compiled and run at
+// once, an expression's value printed.
+// done, or an end of file at a line's start, removes the temporary file
+// and ends bas.
+// The interrupt key types a new line, the line being run, and "ready".
+// A statement is compiled to a list of the run-time routines' addresses
+// and their operands, run by nxt over a stack of numbers that grows down
+// from the line table, with a frame for each call.
+// The stored lines are compiled into the store, from its start up, when a
+// program runs.
+// The line table, three words a line (the code's address, the text's place
+// in the file, the number), grows down from the store's end, ended by a
+// number 0, and the value stack below it.
+// An immediate line is compiled into a separate area.
+// The compiler is recursive, as the binary's.
+// Its routines keep their return addresses and their locals on a stack in
+// the store's free words, down from the value stack, as the binary's stack
+// had its free core.
+// A number is the FP11 double, four words (basf.ac).
+// A name's entry is six words, its first four characters, two a word, nine
+// bits each, the second word's 0200000 set once it has a value, then the
+// value.
+// The program is two images, the bank too small for one.
+// The compiler and the run time take turns at OV, each read over the other
+// when control passes (tomain, tonxt, toexr, ccmp), the compiler from
+// /bin/bas itself, the run time from /etc/basx.
+// Below OV are the same words in both, the errors, the lines' reader from
+// the file, the floating point, the I/O and the state.
+// Above them is the data.
+// This file is assembled twice.
+// As it is, it makes /bin/bas, the common part, the compiler at OV and the
+// start in imm.
+// With BASR defined it makes the run time, whose words from OV make
+// /etc/basx (build.sh).
+// The compiler names a run-time routine by its word in the run time's
+// vector at OV.
+// Departures from V1.
+// Two negative numbers are compared by value (fcmp).
+// A value below 3.4e-26 is printed as itself (fpr).
+// list does not break the functions.
+// A one-line for sets the stack back at each pass.
+// The limits are checked, with the later source's messages "too many
+// lines", "out of symbol space" and "out of code space", and a line is cut
+// at 99 characters.
+// The syntax error's marker _ is typed before the character, with no
+// backspace.
+// draw is on the 340, the list emptied at each run.
+// [ ends bas.
+// "/etc/basx?" is typed when the run time's file, or bas's, cannot be read.
+// A byte-unit program, in /bin.
+// BASCTL1 builds a control for testing, rnd's seed taken a bit off, and
+// BASCTL2 another, in basf.ac, a quotient from a dividend whose low bit is
+// lost.
+// Each changes one word in place, since both images fill their room
+// exactly.
+//
+// 05-Dec-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+#define BASF_DEFS
+#include "basf.ac"
+#undef BASF_DEFS
+        octal
+        bank 2
+
+#define LBUFN   0145            // the line buffer, 99 characters, the new line, the NUL
+#define SYMN    043             // the names' entries, the functions' nine among them
+#define STORN   0764            // the store of code, line table and value stack, 500 words
+#define LMARG   040             // the store's words the line table leaves for the next line
+#define IMMN    0310            // an immediate line's code and expr()'s
+#define DLE     07570           // the 340 list's end, the argument block
+#define OV      02740           // the images' area, past the common part's end
+#define OVSZ    02250           // its size, the larger image's (the run time's)
+
+// The run time's vector, its routine for each op the compiler emits, a
+// jmp at OV plus the offset (OV itself is nxt's).
+#define VCON    01
+#define VADD    02
+#define VSUB    03
+#define VMUL    04
+#define VDIV    05
+#define VPOW    06
+#define VGT     07
+#define VGE     010
+#define VLT     011
+#define VLE     012
+#define VNE     013
+#define VEQ     014
+#define VDPR    015
+#define VAND    016
+#define VOR     017
+#define VASG    020
+#define VRVL    021
+#define VINC    022
+#define VLVL    023
+#define VDUP    024
+#define VLIN    025
+#define VIF     026
+#define VTRA    027
+#define VRST    030
+#define VPRT    031
+#define VCALL   032
+#define VGOTO   033
+#define VRET    034
+#define VRUN    035
+#define VLIST   036
+#define VDRW    037
+#define VEND    040
+
+0/
+        jmp imm
+0100/
+        SYSFRAMEB()
+0110/
+// intr -- the interrupt key's handler, a new line, then "ready" as an
+// error.
+intr,   law 012
+        jda putc
+        law mrdy
+        jmp err
+
+// The errors.
+// Each closes the file argument, types the line being run if a program
+// runs, then its message, and goes back to reading.
+// The compiler's are with it.
+eocs,   law mcod
+        jmp err
+elnf,   law mlnf
+        jmp err
+ebret,  law mbrt
+        jmp err
+eubs,   law mubs
+        jmp err
+eacnt,  law macn
+        jmp err
+ebarg,  law mbar
+err,    dac emsg
+        jsp cfa
+        lac lno
+        sza i
+        jmp er2
+        jsp findl
+        jmp er2
+        law lbuf
+        jda pln
+er2,    lac emsg
+        jda puts
+        jmp tomain
+emsg,   0
+
+// cfa -- the file argument closed, if it is open.
+// AC and IO are clobbered.  Called via jsp.
+cfa,    dap cfX
+        lac bifd
+        sza i
+        jmp cfX
+        cal SYSCLOSE
+        dzm bifd
+cfX,    jmp .
+
+// pln -- the line at the address in AC typed, a character a word, through
+// its new line.
+// AC and IO are clobbered.  Called via jda.
+pln,    0
+        dap plX
+        lac pln
+        dac plp
+pl1,    lac i plp
+        dac plc
+        jda putc
+        lac plc
+        sad [012]
+        jmp plX
+        idx plp
+        jmp pl1
+plX,    jmp .
+plp,    0
+plc,    0
+
+// findl -- the smallest stored line numbered lno or more read into lbuf,
+// lno made its number, fbest its entry's number word.
+// Exit: a skip if one was found.
+// AC and IO are clobbered.  Called via jsp.
+findl,  dap fnX
+        dzm fbest
+        law stE
+        dac flp
+fn1,    law i 1
+        add flp
+        dac flp
+        lac i flp
+        sza i                   // skip unless the terminator
+        jmp fn3
+        sub lno
+        spa                     // skip unless below lno
+        jmp fn2
+        lac fbest
+        sza i
+        jmp fn1b
+        lac i fbest
+        sub i flp
+        spa                     // skip if this one is the smaller
+        jmp fn2
+fn1b,   lac flp
+        dac fbest
+fn2,    law i 2
+        add flp
+        dac flp
+        jmp fn1
+fn3,    lac fbest
+        sza i
+        jmp fnX
+        lac i fbest
+        dac lno
+        lac fbest
+        sub [1]
+        dac flp
+        lac i flp
+        dac fn4
+        lac rfd
+        cal SYSSEEK
+fn4,    0
+        0
+        lac rfd
+        cal SYSREAD
+        lbuf
+        0144
+        jsp unp
+        idx fnX
+fnX,    jmp .
+fbest,  0
+flp,    0
+
+// unp -- the 100 bytes read into lbuf's first 50 words spread a character
+// a word, from the end back, so that each word is read before it is
+// written over.
+// AC is clobbered, IO is preserved.  Called via jsp.
+unp,    dap upX
+        law lbuf+0143
+        dac upd
+        law lbuf+061
+        dac ups
+up1,    lac i ups
+        and [0777]
+        dac i upd
+        law i 1
+        add upd
+        dac upd
+        lac i ups
+        rar 9s
+        and [0777]
+        dac i upd
+        law i 1
+        add upd
+        dac upd
+        law i 1
+        add ups
+        dac ups
+        sas [lbuf-1]
+        jmp up1
+upX,    jmp .
+upd,    0
+ups,    0
+
+// odone, oarr -- done, and [ (where the binary died).
+// The output is written, the temporary file removed, and bas ends.
+odone,
+oarr,   jda flush
+        cal SYSUNLINK
+        tslot
+        cal SYSEXIT
+
+// syi -- the names' table set back, the nine functions' names, each set,
+// valued -1 to -9, then the end.
+// AC and IO are clobbered.  Called via jsp.
+syi,    dap syX
+        law sym
+        dac syp
+        law fnam
+        dac syq
+        jsp fclr; R0 fr0
+        jsp fldi; R1 [1]
+sy1,    lac i syq
+        dac i syp
+        idx syp
+        idx syq
+        lac i syq
+        ior [0200000]
+        dac i syp
+        idx syp
+        idx syq
+        jsp fsub; R0 fr1
+        jsp fst; R0 FI syp
+        law 4
+        add syp
+        dac syp
+        lac syq
+        sas [fnam+022]
+        jmp sy1
+        dzm i syp
+syX,    jmp .
+syp,    0
+syq,    0
+
+// dclr -- the picture emptied, the list a halt, the pen at (0, 0).
+// AC is clobbered, IO is preserved.  Called via jsp.
+dclr,   dap dcrX
+        law 0115                // parameter word, scale 0, intensity 5
+        dac dlst
+        law 02000
+        dac dlst+1
+        law dlst+1
+        dac dtop
+        dzm dcont
+        dzm dlx
+        dzm dly
+dcrX,   jmp .
+
+// ovl -- the image whose file's descriptor AC holds read over OV, unless
+// it is there already.
+// bfd is the compiler, /bin/bas's words from OV, and xfd the run time,
+// /etc/basx from its start.
+// ovc is the descriptor of the image there, -1 while one is read, so that
+// an interrupt in the read has it read again.
+// An image that cannot be read types "/etc/basx?" and ends bas.
+// Entry: AC = bfd or xfd, kept in ovl.
+// AC and IO are clobbered.  Called via jda.
+ovl,    0
+        dap ovX
+        lac ovl
+        sad ovc
+        jmp ovX
+        law i 1
+        dac ovc
+        lac ovl
+        xor xfd
+        sza                     // skip if the run time, at 0
+        law OV*2                // the compiler's bytes in /bin/bas
+        dac ov1
+        lac ovl
+        cal SYSSEEK
+ov1,    0
+        0
+        lac ovl
+        cal SYSREAD
+        OV
+        OVSZ*2
+        sas [OVSZ*2]
+        jmp obad
+        lac ovl
+        dac ovc
+ovX,    jmp .
+obad,   law mbsx
+        jda puts
+        jmp odone
+
+// Control passed between the images.
+// tomain goes to the compiler's main loop, and is also the op that ends a
+// line's code.
+// tonxt goes to the run time's next op.
+// toexr goes to expr()'s line compiled (kexr), from bexr.
+tomain, lac bfd
+        jda ovl
+        jmp OV
+tonxt,  lac xfd
+        jda ovl
+        jmp OV
+toexr,  lac bfd
+        jda ovl
+        jmp OV+2
+
+// ccmp -- the stored lines compiled (cmpa, at OV+1 in the compiler) for
+// the run time, when no line is being run (lno 0), and the run time read
+// back after.
+// AC and IO are clobbered.  Called via jsp.
+ccmp,   dap ccX
+        lac lno
+        sza
+        jmp ccX
+        lac bfd
+        jda ovl
+        jsp OV+1
+        lac xfd
+        jda ovl
+ccX,    jmp .
+
+// The state.
+rsp,    0                       // the compiler's stack pointer
+cp,     0                       // the cursor in lbuf
+ch,     0                       // the character before the cursor
+cpc,    0                       // where the next word is compiled
+clim,   0                       // the compiled code's limit
+cend,   store                   // the stored lines' code's end
+iend,   0                       // the immediate line's code's end
+rvf,    0                       // 1 if the top is a value, 0 a name's address
+forl,   0                       // the innermost for's link
+lno,    0                       // the line being run, 0 for none
+ip,     0
+vs,     0
+fp,     0
+dep,    0
+seed,   1                       // rnd's
+tsize,  0                       // the temporary file's size, in bytes
+wfd,    0
+rfd,    0
+gln,    0                       // ogoto's line, kept over ccmp
+xvs,    0                       // bexr's stack and return, kept over kexr
+xip,    0
+ovc,    0                       // the descriptor of the image at OV
+bfd,    0                       // /bin/bas's descriptor, the compiler's file
+xfd,    0                       // /etc/basx's descriptor, the run time's
+dlx,    0                       // the pen, in the 340's steps
+dly,    0
+dtop,   0                       // the list's halt
+dcont,  0                       // 1 if the list ends at the pen
+
+// The functions' names, -1 to -9.
+fnam,   0141162; 0147000        // arg
+        0145170; 0160000        // exp
+        0154157; 0147000        // log
+        0163151; 0156000        // sin
+        0143157; 0163000        // cos
+        0141164; 0156000        // atn
+        0162156; 0144000        // rnd
+        0145170; 0160162        // expr
+        0151156; 0164000        // int
+
+tslot,  0400000+tname           // the temporary file's long slot
+tname,  ascii "/tmp/btma"
+
+mrdy,   ascii "ready\n"
+mlnf,   ascii "label not found\n"
+mbrt,   ascii "bad return\n"
+mubs,   ascii "used before set\n"
+macn,   ascii "arg count\n"
+mbar,   ascii "bad arg\n"
+mcod,   ascii "out of code space\n"
+mbsx,   ascii "/etc/basx?\n"
+
+#define BOMAX   0100            // 64 bytes, the words saved going to the 340's list
+#include "bio.ac"
+#define BASF_CORE
+#include "basf.ac"
+#undef BASF_CORE
+        constants
+cE,
+assert cE <= OV, "the common part below OV"
+
+OV/
+#ifndef BASR
+// The compiler image, the main loop and the compiler, with fat.
+// Its entries at OV, for the common part, are main, cmpa (ccmp's) and kexr
+// (toexr's).
+// The run time's routines, by their words in its vector.
+#define ocon    (OV+VCON)
+#define oadd    (OV+VADD)
+#define osub    (OV+VSUB)
+#define omul    (OV+VMUL)
+#define odiv    (OV+VDIV)
+#define opow    (OV+VPOW)
+#define ogt     (OV+VGT)
+#define oge     (OV+VGE)
+#define olt     (OV+VLT)
+#define ole     (OV+VLE)
+#define one     (OV+VNE)
+#define oeq     (OV+VEQ)
+#define odpr    (OV+VDPR)
+#define oand    (OV+VAND)
+#define oor     (OV+VOR)
+#define oasg    (OV+VASG)
+#define orvl    (OV+VRVL)
+#define oinc    (OV+VINC)
+#define olvl    (OV+VLVL)
+#define odup    (OV+VDUP)
+#define olin    (OV+VLIN)
+#define oif     (OV+VIF)
+#define otra    (OV+VTRA)
+#define orst    (OV+VRST)
+#define oprt    (OV+VPRT)
+#define ocall   (OV+VCALL)
+#define ogoto   (OV+VGOTO)
+#define oret    (OV+VRET)
+#define orun    (OV+VRUN)
+#define olist   (OV+VLIST)
+#define odrw    (OV+VDRW)
+        jmp main
+        jmp cmpa
+        jmp kexr
+
+// main -- the main loop.
+// A line is read, stored when it starts with a number then a blank, else
+// compiled and run.
+main,   dzm lno
+        jsp rdln
+        law lbuf
+        dac cp
+        lac lbuf
+        jda isd
+        jmp mimm
+        jsp atoi
+        dac mln
+        lac ch
+        sas [040]
+        jmp mimm
+// A number from 1 to 32767; 0 and the 16-bit negatives are a syntax error
+// typed with no marker.
+        lac mln
+        sza i
+        jmp sr0
+        and [0100000]
+        sza
+        jmp sr0
+// Its entry in the line table, the same number's, or a new one at the
+// table's bottom, the terminator moved down.
+// A new one leaves LMARG words of the store free, else "too many lines".
+// The next line typed, done or list, is compiled with its stack in them,
+// and with none it could not be.
+        law stE
+        dac mlp
+ml1,    law i 1
+        add mlp
+        dac mlp
+        lac i mlp
+        sza i                   // skip unless the terminator
+        jmp ml2
+        sad mln
+        jmp ml3
+        law i 2
+        add mlp
+        dac mlp
+        jmp ml1
+ml2,    law i 3
+        add mlp
+        sub [store+LMARG]
+        spa                     // skip if the table leaves its margin
+        jmp etml
+        law i 3
+        add mlp
+        dac mlq
+        dzm i mlq
+        lac mln
+        dac i mlp
+ml3,    law i 1
+        add mlp
+        dac mlp
+        lac tsize
+        dac i mlp
+// Any compiled code is stale.
+        law store
+        dac cend
+// The text appended to the file, through the new line, and its NUL.
+        law lbuf
+        dac mlp
+ml4,    lac i mlp
+        sad [012]
+        jmp ml5
+        idx mlp
+        jmp ml4
+ml5,    lac mlp
+        sub [lbuf-2]
+        dac ml7
+        jsp pak
+        lac tsize
+        dac ml6
+        lac wfd
+        cal SYSSEEK
+ml6,    0
+        0
+        lac wfd
+        cal SYSWRITE
+        lbuf
+ml7,    0
+        lac tsize
+        add ml7
+        dac tsize
+        jmp main
+mln,    0
+mlp,    0
+mlq,    0
+
+// An immediate line, compiled into imm, an expression's value printed
+// unless its last operation is an assignment, then run.
+mimm,   dzm forl
+        jsp ltb
+        dac rsp
+        law imm
+        dac cpc
+        law immE
+        dac clim
+        jsp cline
+        sza i                   // skip if an expression
+        jmp mi2
+        law i 1
+        add cpc
+        dac mit
+        lac i mit
+        sad [oasg]
+        jmp mi2
+        law oprt
+        jda emit
+mi2,    lac forl
+        sza
+        jmp eimb
+        law tomain
+        jda emit
+        lac cpc
+        dac iend
+        law imm
+        dac ip
+// The run's start (the binary's L051376), the value stack's base the line
+// table's terminator.
+orn0,   dzm dep
+        jsp ltb
+        dac vs
+        dac fp
+        jmp tonxt
+mit,    0
+
+// rdln -- a line read into lbuf, a character a word, ended by its new line
+// and a NUL; past 99 characters the rest is read and dropped.
+// The output is written first.
+// At the file argument's end the terminal is read; at the terminal's, bas
+// ends.
+// AC and IO are clobbered.  Called via jsp.
+rdln,   dap rdX
+        jda flush
+        law lbuf
+        dac rdp
+rd1,    jda getc
+        jmp rd5
+        sad [012]
+        jmp rd3
+        dac rdc
+        lac rdp
+        sad [lbuf+0143]
+        jmp rd1
+        lac rdc
+        dac i rdp
+        idx rdp
+        jmp rd1
+rd3,    dac i rdp
+        idx rdp
+        dzm i rdp
+rdX,    jmp .
+rd5,    lac bifd
+        sza i                   // skip if the file argument's end
+        jmp odone
+        cal SYSCLOSE
+        dzm bifd
+        jmp rd1
+rdp,    0
+rdc,    0
+
+// serr -- a syntax error, the line typed with _ before the character
+// before the cursor.
+// sr0 types it with no marker.
+sr0,    dzm smk
+        jmp sr1
+serr,   law i 1
+        add cp
+        dac smk
+sr1,    jsp cfa
+        law lbuf
+        dac srp
+sr2,    lac srp
+        sas smk
+        jmp sr3
+        law 0137
+        jda putc
+sr3,    lac i srp
+        dac plc
+        jda putc
+        lac plc
+        sad [012]
+        jmp main
+        idx srp
+        jmp sr2
+smk,    0
+srp,    0
+
+// The compiler's errors (err's).
+eimb,   law mimb
+        jmp err
+ersv,   law mrsv
+        jmp err
+etml,   law mtml
+        jmp err
+esym,   law msym
+        jmp err
+
+// pak -- lbuf's 100 characters packed two a word into its first 50, from
+// the start, so that each character is read before it is written over.
+// AC is clobbered, IO is preserved.  Called via jsp.
+pak,    dap pkX
+        law lbuf
+        dac upd
+        dac ups
+pk1,    lac i ups
+        ral 9s
+        dac pkt
+        idx ups
+        lac i ups
+        ior pkt
+        dac i upd
+        idx ups
+        idx upd
+        sas [lbuf+062]
+        jmp pk1
+pkX,    jmp .
+pkt,    0
+
+// ltb -- the line table's terminator.
+// Exit: AC = its address.
+// IO is preserved.  Called via jsp.
+ltb,    dap lbX
+        law stE
+        dac lbp
+lb1,    law i 1
+        add lbp
+        dac lbp
+        lac i lbp
+        sza i
+        jmp lb2
+        law i 2
+        add lbp
+        dac lbp
+        jmp lb1
+lb2,    lac lbp
+lbX,    jmp .
+lbp,    0
+
+// cmpa -- the stored lines compiled into the store in order, for ccmp when
+// no line is being run; the code ends in a jump to main (tomain).
+// The code may not reach the value stack, nor the compiler's stack below
+// it.
+// AC and IO are clobbered.  Called via jsp.
+cmpa,   dap caX
+        dzm forl
+        law store
+        dac cpc
+        dac cend
+        lac vs
+        dac clim
+        dac rsp
+ca1,    jsp findl
+        jmp ca3
+        law i 2
+        add fbest
+        dac cat
+        lac cpc
+        dac i cat
+        jsp cline
+        idx lno
+        jmp ca1
+ca3,    lac forl
+        sza
+        jmp eimb
+        law tomain
+        jda emit
+        lac cpc
+        dac cend
+caX,    jmp .
+cat,    0
+
+// The compiler's return stack, down from the word below rsp's start (the
+// value stack's top, or the line table's terminator for a line typed).
+// A recursive routine starts "jda psh", its return address from the
+// caller's jsp pushed, and ends "jmp ret".
+// A push into the stored lines' code (below cend) or the code being
+// compiled (below cpc) is "out of code space".
+// psh -- AC pushed.
+// AC is clobbered, IO is preserved.  Called via jda.
+psh,    0
+        dap phX
+        law i 1
+        add rsp
+        dac rsp
+        sub cend
+        spa                     // skip unless into the stored lines' code
+        jmp eocs
+        lac rsp
+        sub cpc
+        spa                     // skip unless into the code being compiled
+        jmp eocs
+        lac psh
+        dac i rsp
+phX,    jmp .
+
+// pop -- the top popped.
+// Exit: AC = the top.
+// IO is preserved.  Called via jsp.
+pop,    dap poX
+        lac i rsp
+        dac pot
+        idx rsp
+        lac pot
+poX,    jmp .
+pot,    0
+
+// tpa -- the top's address.
+// Exit: AC = the address.
+// IO is preserved.  Called via jsp.
+tpa,    dap tpX
+        lac rsp
+tpX,    jmp .
+
+// ret -- a return to the address popped.
+// AC and IO are preserved.  Reached by a jump.
+ret,    dac rta
+        lac i rsp
+        dap rtX
+        idx rsp
+        lac rta
+rtX,    jmp .
+rta,    0
+
+// emit -- a word compiled at cpc, below clim and below the compiler's
+// stack, else "out of code space".
+// Entry: AC = the word.
+// AC is clobbered, IO is preserved.  Called via jda.
+emit,   0
+        dap emX
+        lac cpc
+        sub clim
+        sma                     // skip if below the limit
+        jmp eocs
+        lac cpc
+        sub rsp
+        sma                     // skip if below the compiler's stack
+        jmp eocs
+        lac emit
+        dac i cpc
+        idx cpc
+emX,    jmp .
+
+// emc -- a constant compiled, ocon and fr0's four words.
+// AC is clobbered, IO is preserved.  Called via jsp.
+emc,    dap ecX
+        law ocon
+        jda emit
+        lac fr0
+        jda emit
+        lac fr0+1
+        jda emit
+        lac fr0+2
+        jda emit
+        lac fr0+3
+        jda emit
+ecX,    jmp .
+
+// rvl -- the value on the stack made an rvalue, orvl compiled if it is a
+// name's address (rvf 0), and rvf set (the binary's A051310).
+// AC is clobbered, IO is preserved.  Called via jsp.
+rvl,    dap rvX
+        lac rvf
+        sza
+        jmp rvX
+        law orvl
+        jda emit
+        law 1
+        dac rvf
+rvX,    jmp .
+
+// rvo -- rvl, then the op in AC compiled (the binary's A051300).
+// AC is clobbered, IO is preserved.  Called via jda.
+rvo,    0
+        dap roX
+        jsp rvl
+        lac rvo
+        jda emit
+roX,    jmp .
+
+// agetc -- the next character, the cursor cp past it.
+// basf.ac's fat reads through it.
+// Exit: AC and ch = the character.
+// IO is preserved.  Called via jsp.
+agetc,  dap ncX
+        lac i cp
+        dac ch
+        idx cp
+        lac ch
+ncX,    jmp .
+
+// decp -- the cursor moved back one character.
+// AC is clobbered, IO is preserved.  Called via jsp.
+decp,   dap dpX
+        law i 1
+        add cp
+        dac cp
+dpX,    jmp .
+
+// skb -- blanks passed, the next character read while ch is a blank.
+// Exit: AC = ch.
+// IO is preserved.  Called via jsp.
+skb,    dap sbX
+sb1,    lac ch
+        sas [040]
+        jmp sbX
+        jsp agetc
+        jmp sb1
+sbX,    jmp .
+
+// isl -- a skip if the character in AC is a lower-case letter.
+// isd -- a skip if it is a digit.
+// AC is clobbered, IO is preserved.  Called via jda.
+isl,    0
+        dap ilX
+        lac isl
+        sub ['a']
+        spa
+        jmp ilX
+        sub [032]
+        spa
+        idx ilX
+ilX,    jmp .
+isd,    0
+        dap idX
+        lac isd
+        sub ['0']
+        spa
+        jmp idX
+        sub [0d10]
+        spa
+        idx idX
+idX,    jmp .
+
+// atoi -- a number in decimal at the cursor, kept to 16 bits as the
+// binary's atoi on the EAE, each step v*10 plus the digit, modulo 65536.
+// Exit: AC = the number, ch the character that ended it.
+// IO is clobbered.  Called via jsp.
+atoi,   dap aiX
+        dzm aiv
+ai1,    jsp agetc
+        jda isd
+        jmp ai2
+        lac aiv
+        mul [0d10]
+        rcl 1s                  // IO the product's low 16 bits << 2
+        lai
+        rar 2s
+        add ch
+        sub ['0']
+        and [0177777]
+        dac aiv
+        jmp ai1
+ai2,    lac aiv
+aiX,    jmp .
+aiv,    0
+
+// rnam -- a name read, ch its first letter, letters and digits, the first
+// four kept.
+// Exit: AC = a keyword's index, 0 to 9; or -1, nent the name's entry, made
+// if it is new ("out of symbol space" past SYMN).
+// ch is the character after it.
+// IO is preserved.  Called via jsp.
+rnam,   dap rnX
+        dzm nc0
+        dzm nc0+1
+        dzm nc0+2
+        dzm nc0+3
+        law nc0
+        dac rnp
+rn1,    lac rnp
+        sad [nc0+4]
+        jmp rn2
+        lac ch
+        dac i rnp
+        idx rnp
+rn2,    jsp agetc
+        jda isl
+        jmp rn3
+        jmp rn1
+rn3,    lac ch
+        jda isd
+        jmp rn4
+        jmp rn1
+rn4,    lac nc0
+        ral 9s
+        ior nc0+1
+        dac nb0
+        lac nc0+2
+        ral 9s
+        ior nc0+3
+        dac nb1
+// The keywords.
+        law ktn
+        dac rnp
+        dzm rnk
+rn5,    lac i rnp
+        sas nb0
+        jmp rn6
+        lac rnp
+        add [1]
+        dac rnq
+        lac i rnq
+        sas nb1
+        jmp rn6
+        lac rnk
+        jmp rnX
+rn6,    law 2
+        add rnp
+        dac rnp
+        idx rnk
+        sas [0d10]
+        jmp rn5
+// The names.
+        law sym
+        dac nent
+rn7,    lac i nent
+        sza i                   // skip unless the table's end
+        jmp rn9
+        sas nb0
+        jmp rn8
+        lac nent
+        add [1]
+        dac rnq
+        lac i rnq
+        and [0177777]
+        sas nb1
+        jmp rn8
+        law i 1
+        jmp rnX
+rn8,    law 6
+        add nent
+        dac nent
+        jmp rn7
+rn9,    lac nent
+        sub [symE]
+        sma                     // skip if there is room
+        jmp esym
+        lac nb0
+        dac i nent
+        lac nent
+        add [1]
+        dac rnq
+        lac nb1
+        dac i rnq
+        law 6
+        add nent
+        dac rnq
+        dzm i rnq
+        law i 1
+rnX,    jmp .
+nc0,    0; 0; 0; 0
+nb0,    0
+nb1,    0
+nent,   0
+rnp,    0
+rnq,    0
+rnk,    0
+
+// cline -- a line compiled from lbuf (the binary's A047324), a number then
+// a blank compiled as olin and the number, then the statement.
+// Exit: AC = 1 if the statement was an expression, else 0.
+// IO is clobbered.  Called via jsp.
+cline,  jda psh
+        law lbuf
+        dac cp
+        jsp agetc
+        jda isd
+        jmp cl3
+        jsp decp
+        jsp atoi
+        dac clv
+        lac ch
+        sas [040]
+        jmp cl2
+        law olin
+        jda emit
+        lac clv
+        jda emit
+        jmp cl3
+cl2,    law lbuf
+        dac cp
+        jsp agetc
+cl3,    jsp stmt
+        jmp ret
+clv,    0
+
+// stmt -- a statement compiled, ch its first character (the binary's
+// A047376), a keyword's, or an expression that must end the line.
+// Exit: AC = 1 if it was an expression, else 0.
+// IO is clobbered.  Called via jsp.
+stmt,   jda psh
+        jsp skb
+        sad [012]
+        jmp rt0
+        lac cp
+        jda psh
+        lac ch
+        jda isl
+        jmp st5
+        jsp rnam
+        spa                     // skip if a keyword
+        jmp st5
+        dac kix
+        jsp pop
+        jsp skb
+        jsp decp
+        lac kix
+        add [ktab]
+        dap st4
+st4,    jmp i .
+st5,    jsp pop
+        dac cp
+        jsp decp
+        jsp expr
+        lac ch
+        sas [012]
+        jmp serr
+        law 1
+        jmp ret
+rt0,    cla
+        jmp ret
+kix,    0
+
+// The keywords' handlers, each entered in stmt's frame with the cursor on
+// the first character after the keyword and its blanks, ch that character.
+// list [e [e]], the bounds 0 and 32767 when none, one bound twice.
+klist,  lac ch
+        sas [012]
+        jmp kl2
+        jsp fclr; R0 fr0
+        jsp emc
+        jsp fldi; R0 [077777]
+        jsp emc
+        jmp kl3
+kl2,    jsp expr
+        lac ch
+        sas [012]
+        jmp kl4
+        law odup
+        jda emit
+        jmp kl3
+kl4,    jsp decp
+        jsp expr
+        lac ch
+        sas [012]
+        jmp serr
+kl3,    law olist
+        jmp kemit
+kdone,  lac ch
+        sas [012]
+        jmp serr
+        law odone
+        jmp kemit
+krun,   lac ch
+        sas [012]
+        jmp serr
+        law orun
+        jmp kemit
+kprin,  jsp expr
+        law oprt
+        jmp kemit
+kgoto,  jsp expr
+        law ogoto
+        jmp kemit
+// return [e], 0 when none.
+kret,   lac ch
+        sad [012]
+        jmp kr2
+        jsp expr
+        lac ch
+        sas [012]
+        jmp serr
+        jmp kr3
+kr2,    jsp fclr; R0 fr0
+        jsp emc
+kr3,    law oret
+kemit,  jda emit
+        jmp rt0
+// if e statement, oif's target the statement's end.
+kif,    jsp expr
+        law oif
+        jda emit
+        lac cpc
+        jda psh
+        cla
+        jda emit
+        jsp stmt
+        jsp pop
+        dac kt1
+        lac cpc
+        dac i kt1
+        jmp rt0
+// draw e e e.
+kdraw,  jsp expr
+        jsp decp
+        jsp expr
+        jsp decp
+        jsp expr
+        lac ch
+        sas [012]
+        jmp serr
+        law odrw
+        jmp kemit
+
+// for name = e e [statement], compiled as LV INIT L0 W1 W2 LV' oinc LIMIT
+// ole oif T, LV the name's code, copied as LV'.
+// L0 holds the enclosing for's link until next makes it oasg.
+// W1 W2 jump to LIMIT.
+// T, the loop's exit, holds &W1 until next sets it.
+// The for-link is the word after T.
+// The one-line form compiles the statement, sets the stack back (orst),
+// and does next's part.
+kfor,   lac cpc
+        jda psh
+        jsp e2
+        lac cpc
+        jda psh
+        lac ch
+        sas ['=']
+        jmp serr
+        lac rvf
+        sza
+        jmp serr
+        jsp expr
+        lac forl
+        jda emit
+        lac cpc
+        dac forl
+        cla
+        jda emit
+        cla
+        jda emit
+        jsp pop
+        dac kt2
+        jsp pop
+        dac kt1
+kf1,    lac i kt1
+        jda emit
+        idx kt1
+        sas kt2
+        jmp kf1
+        law oinc
+        jda emit
+        lac forl
+        dac kt1
+        law otra
+        dac i kt1
+        idx kt1
+        lac cpc
+        dac i kt1
+        jsp decp
+        jsp expr
+        law ole
+        jda emit
+        law oif
+        jda emit
+        lac forl
+        jda emit
+        lac cpc
+        dac forl
+        lac ch
+        sad [012]
+        jmp rt0
+        jsp stmt
+        law orst
+        jda emit
+// next, the innermost for closed; anything after it is ignored.
+knext,  lac forl
+        sza i
+        jmp eimb
+        sub [1]
+        dac kt1
+        lac i kt1
+        sub [1]
+        dac kt2
+        lac i kt2
+        dac forl
+        law otra
+        jda emit
+        law oasg
+        dac i kt2
+        lac kt2
+        add [3]
+        jda emit
+        lac cpc
+        dac i kt1
+        jmp rt0
+kt1,    0
+kt2,    0
+
+// The expression's levels, each the binary's routine, all recursive.
+// expr (A050232), an rvalue.
+// e1 (A050244), =, right to left, its left side a name.
+// e2 (A050312), & and |.
+// e3 (A050374), the relations, a chain a>b>c as a>b & b>c.
+// e4 (A050616), + and -.
+// e5 (A050700), * and /.
+// e6 (A050762), ^.
+// prim (A051016), a primary and its calls.
+// Each starts with ch unread at the cursor (prim reads it) and ends with
+// ch the character after it, blanks passed.
+// AC and IO are clobbered.  Called via jsp.
+expr,   jda psh
+        jsp e1
+        jsp rvl
+        jmp ret
+
+e1,     jda psh
+        jsp e2
+        lac ch
+        sad ['=']
+        jmp e11
+        jsp rvl
+        jmp ret
+e11,    lac rvf
+        sza
+        jmp serr
+        jsp e1
+        law oasg
+        jda rvo
+        jmp ret
+
+e2,     jda psh
+        jsp e3
+e21,    lac ch
+        sad ['&']
+        jmp e22
+        sad ['|']
+        jmp e23
+        jmp ret
+e22,    law oand
+        jmp e24
+e23,    law oor
+e24,    jda psh
+        jsp rvl
+        jsp e3
+        jsp pop
+        jda rvo
+        jmp e21
+
+// In e3, after the first relation, each further one pushes the last right
+// operand again (odpr), and the ands follow at the end, one a relation.
+e3,     jda psh
+        jsp e4
+        jsp rel
+        sza i
+        jmp ret
+        dac e3t
+        cla
+        jda psh
+        lac e3t
+e31,    jda psh
+        jsp e4
+        jsp rvl
+        jsp pop
+        jda emit
+        jsp rel
+        sza i
+        jmp e33
+        dac e3t
+        law odpr
+        jda emit
+        jsp pop
+        add [1]
+        jda psh
+        lac e3t
+        jmp e31
+e33,    jsp pop
+        dac e3t
+e34,    lac e3t
+        sza i
+        jmp ret
+        law oand
+        jda emit
+        law i 1
+        add e3t
+        dac e3t
+        jmp e34
+e3t,    0
+
+// rel -- a relation at ch, its op found and the left side made an rvalue;
+// >= <= <> == take the next character too.
+// Exit: AC = the op, or 0 for none.
+// IO is preserved.  Called via jsp.
+rel,    dap reX
+        lac ch
+        sad ['>']
+        jmp re1
+        sad ['<']
+        jmp re2
+        sad ['=']
+        jmp re3
+re0,    cla
+        jmp reX
+re1,    lac i cp
+        sas ['=']
+        jmp re1a
+        idx cp
+        law oge
+        jmp re9
+re1a,   law ogt
+        jmp re9
+re2,    lac i cp
+        sad ['>']
+        jmp re2a
+        sad ['=']
+        jmp re2b
+        law olt
+        jmp re9
+re2a,   idx cp
+        law one
+        jmp re9
+re2b,   idx cp
+        law ole
+        jmp re9
+re3,    lac i cp
+        sas ['=']
+        jmp re0
+        idx cp
+        law oeq
+re9,    dac ret3
+        jsp rvl
+        lac ret3
+reX,    jmp .
+ret3,   0
+
+e4,     jda psh
+        jsp e5
+e41,    lac ch
+        sad ['+']
+        jmp e42
+        sad ['-']
+        jmp e43
+        jmp ret
+e42,    law oadd
+        jmp e44
+e43,    law osub
+e44,    jda psh
+        jsp rvl
+        jsp e5
+        jsp pop
+        jda rvo
+        jmp e41
+
+e5,     jda psh
+        jsp e6
+e51,    lac ch
+        sad ['*']
+        jmp e52
+        sad ['/']
+        jmp e53
+        jmp ret
+e52,    law omul
+        jmp e54
+e53,    law odiv
+e54,    jda psh
+        jsp rvl
+        jsp e6
+        jsp pop
+        jda rvo
+        jmp e51
+
+e6,     jda psh
+        jsp prim
+e61,    lac ch
+        sas ['^']
+        jmp ret
+        jsp rvl
+        jsp prim
+        law opow
+        jda rvo
+        jmp e61
+
+// prim takes (e), a number, or a name (a keyword is "reserved name"), then
+// any calls e(a, ...) and subscripts e[...].
+// rvf is 1 for a value, 0 for a name's address.
+prim,   jda psh
+        jsp agetc
+        jsp skb
+        law 1
+        dac rvf
+        lac ch
+        sas ['(']
+        jmp pr2
+        jsp e1
+        lac ch
+        sas [')']
+        jmp serr
+        jsp agetc
+        jmp pfx
+pr2,    sad ['.']
+        jmp pr3
+        jda isd
+        jmp pr4
+pr3,    jsp decp
+        jsp fat
+        dac ch
+        jsp emc
+        jmp pfx
+pr4,    lac ch
+        jda isl
+        jmp serr
+        jsp rnam
+        sma                     // skip unless a keyword
+        jmp ersv
+        law olvl
+        jda emit
+        lac nent
+        jda emit
+        dzm rvf
+pfx,    jsp skb
+        sas ['(']
+        jmp pf2
+        jsp rvl
+        law ocall
+        jmp pf3
+pf2,    sas ['[']
+        jmp ret
+        lac rvf
+        sza
+        jmp serr
+        law oarr
+// The arguments, counted on the stack under the op, none for ")".
+pf3,    jda psh
+        cla
+        jda psh
+        lac i cp
+        sas [')']
+        jmp pf4
+        jsp agetc
+        jmp pf5
+pf4,    jsp tpa
+        dac pft
+        idx i pft
+        jsp expr
+        lac ch
+        sad [',']
+        jmp pf4
+pf5,    jsp pop
+        dac pft
+        jsp pop
+        dac pfo
+        jda emit
+        lac pft
+        jda emit
+        lac pfo
+        sas [ocall]
+        jmp pf6
+        lac ch
+        sas [')']
+        jmp serr
+        jmp pf7
+pf6,    dzm rvf
+        lac ch
+        sas [']']
+        jmp serr
+pf7,    jsp agetc
+        jmp pfx
+pft,    0
+pfo,    0
+
+// kexr -- expr()'s line (bexr's) read and compiled at iend, its code
+// ending in a jump back to the call, then run with its value in the
+// function's slot.
+// Reached by a jump from toexr.
+kexr,   jsp rdln
+        lac vs
+        dac rsp
+        lac iend
+        dac cpc
+        law immE
+        dac clim
+        law lbuf
+        dac cp
+        jsp expr
+        law otra
+        jda emit
+        lac xip
+        jda emit
+        law 4
+        add xvs
+        dac vs
+        lac iend
+        dac ip
+        jmp tonxt
+
+// The keywords' first four letters, two a word, nine bits each, and their
+// handlers.
+ktn,    0154151; 0163164        // list
+        0144157; 0156145        // done
+        0162165; 0156000        // run
+        0160162; 0151156        // prin
+        0151146; 0              // if
+        0147157; 0164157        // goto
+        0162145; 0164165        // retu
+        0146157; 0162000        // for
+        0156145; 0170164        // next
+        0144162; 0141167        // draw
+ktab,   klist; kdone; krun; kprin; kif; kgoto; kret; kfor; knext; kdraw
+
+mimb,   ascii "for/next imbalance\n"
+mrsv,   ascii "reserved name\n"
+mtml,   ascii "too many lines\n"
+msym,   ascii "out of symbol space\n"
+#define BASF_AT
+#include "basf.ac"
+#undef BASF_AT
+        constants
+kE,
+assert kE <= OV+OVSZ, "the compiler within OVSZ"
+
+#else
+// The run time image, nxt and the ops, the functions and draw, with fpr
+// and the functions of basf.ac.
+// Its vector is at OV.
+        jmp nxt
+OV+VCON/
+        jmp ocon
+OV+VADD/
+        jmp oadd
+OV+VSUB/
+        jmp osub
+OV+VMUL/
+        jmp omul
+OV+VDIV/
+        jmp odiv
+OV+VPOW/
+        jmp opow
+OV+VGT/
+        jmp ogt
+OV+VGE/
+        jmp oge
+OV+VLT/
+        jmp olt
+OV+VLE/
+        jmp ole
+OV+VNE/
+        jmp one
+OV+VEQ/
+        jmp oeq
+OV+VDPR/
+        jmp odpr
+OV+VAND/
+        jmp oand
+OV+VOR/
+        jmp oor
+OV+VASG/
+        jmp oasg
+OV+VRVL/
+        jmp orvl
+OV+VINC/
+        jmp oinc
+OV+VLVL/
+        jmp olvl
+OV+VDUP/
+        jmp odup
+OV+VLIN/
+        jmp olin
+OV+VIF/
+        jmp oif
+OV+VTRA/
+        jmp otra
+OV+VRST/
+        jmp orst
+OV+VPRT/
+        jmp oprt
+OV+VCALL/
+        jmp ocall
+OV+VGOTO/
+        jmp ogoto
+OV+VRET/
+        jmp oret
+OV+VRUN/
+        jmp orun
+OV+VLIST/
+        jmp olist
+OV+VDRW/
+        jmp odrw
+OV+VEND/
+
+// nxt -- the run time's next op.
+// ip is the next word of the code.
+// vs is the value stack's top, a number four words, a name's address one,
+// a frame two (the caller's fp, then the address of its call's count).
+// fp is the frame, the stack's base outside any call.
+// dep is the calls' depth.
+nxt,    lac i ip
+        dap nx1
+        idx ip
+nx1,    jmp .
+
+// pu0 -- fr0 pushed, then the next op.
+// st0 -- fr0 stored over the top, then the next op.
+pu0,    law i 4
+        jda vsd
+st0,    jsp fst; R0 FI vs
+        jmp nxt
+
+// vsd -- the stack lowered by the words AC is negative, no lower than the
+// compiled code's end, else "out of code space".
+// AC is clobbered, IO is preserved.  Called via jda.
+vsd,    0
+        dap vdX
+        lac vsd
+        add vs
+        dac vs
+        sub cend
+        spa                     // skip if above the code
+        jmp eocs
+vdX,    jmp .
+
+// vp4 -- a number popped.
+// ldp -- a number popped into fr0.
+// AC is clobbered, IO is preserved.  Called via jsp.
+vp4,    dap v4X
+        law 4
+        add vs
+        dac vs
+v4X,    jmp .
+ldp,    dap lpX
+        jsp fld; R0 FI vs
+        law 4
+        add vs
+        dac vs
+lpX,    jmp .
+
+// The operators, the right operand on top, the left under it, the result
+// over the left.
+// The binary's operand order is kept for every operation.
+ocon,   jsp fld; R0 FI ip
+        law 4
+        add ip
+        dac ip
+        jmp pu0
+oadd,   jsp ldp
+        jsp fadd; R0 FI vs
+        jmp st0
+osub,   jsp ldp
+        jsp fneg; R0 fr0
+        jsp fadd; R0 FI vs
+        jmp st0
+omul,   jsp ldp
+        jsp fmul; R0 FI vs
+        jmp st0
+odiv,   jsp fld; R1 FI vs
+        jsp vp4
+        jsp fld; R0 FI vs
+        jsp fdiv; R0 fr1
+        jmp st0
+// a^b is exp(b*log(a)).
+opow,   jsp vp4
+        jsp fld; R0 FI vs
+        jsp flog
+        law i 4
+        add vs
+        dac oct
+        jsp fmul; R0 FI oct
+        jsp fexp
+        jmp st0
+
+// The relations, AC the mask of the outcomes that are true, 1 less, 2
+// equal, 4 greater; the right operand is kept in fr1 for odpr.
+ogt,    law 4
+        jmp orl
+oge,    law 6
+        jmp orl
+olt,    law 1
+        jmp orl
+ole,    law 3
+        jmp orl
+one,    law 5
+        jmp orl
+oeq,    law 2
+orl,    dac oct
+        jsp fld; R1 FI vs
+        jsp vp4
+        jsp fcmp; R1 FI vs
+        sza i
+        jmp orl2
+        spa                     // skip if the left is the greater
+        jmp orl3
+        law 4
+        jmp orl4
+orl2,   law 2
+        jmp orl4
+orl3,   law 1
+orl4,   and oct
+        sza i
+        jmp ofls
+otru,   jsp fldi; R0 [1]
+        jmp st0
+ofls,   jsp fclr; R0 fr0
+        jmp st0
+odpr,   jsp fld; R0 fr1
+        jmp pu0
+oand,   jsp ftst; R0 FI vs
+        dac oct
+        jsp vp4
+        lac oct
+        sza i
+        jmp ofls
+        jsp ftst; R0 FI vs
+        sza i
+        jmp ofls
+        jmp otru
+oor,    jsp ftst; R0 FI vs
+        dac oct
+        jsp vp4
+        lac oct
+        sza
+        jmp otru
+        jsp ftst; R0 FI vs
+        sza
+        jmp otru
+        jmp ofls
+
+// The names.
+// oasg sets the name under the value and leaves the value.
+// orvl replaces a name's address by its value.
+// oinc adds 1 to the name and pushes the sum.
+// olvl pushes the address that follows it.
+oasg,   jsp fld; R0 FI vs
+        lac vs
+        add [4]
+        dac gvp
+        lac i gvp
+        add [1]
+        dac gvp
+        lac i gvp
+        ior [0200000]
+        dac i gvp
+        idx gvp
+        jsp fst; R0 FI gvp
+        idx vs
+        jmp st0
+orvl,   jsp gvr
+        jmp pu0
+oinc,   jsp gvr
+        jsp fldi; R1 [1]
+        jsp fadd; R0 fr1
+        jsp fst; R0 FI gvp
+        jmp pu0
+olvl,   law i 1
+        jda vsd
+        lac i ip
+        dac i vs
+        idx ip
+        jmp nxt
+
+// gvr -- a name's address popped, its value into fr0, gvp its address;
+// "used before set" when it has none.
+// AC is clobbered, IO is preserved.  Called via jsp.
+gvr,    dap gvX
+        lac i vs
+        add [1]
+        dac gvp
+        idx vs
+        lac i gvp
+        and [0200000]
+        sza i
+        jmp eubs
+        idx gvp
+        jsp fld; R0 FI gvp
+gvX,    jmp .
+gvp,    0
+
+odup,   jsp fld; R0 FI vs
+        jmp pu0
+// A stored line's start, the stack set back to the frame, lno its number.
+olin,   lac fp
+        dac vs
+        lac i ip
+        dac lno
+        idx ip
+        jmp nxt
+// oif pops the value; zero jumps to the word that follows.
+oif,    jsp ftst; R0 FI vs
+        dac oct
+        jsp vp4
+        lac oct
+        sza
+        jmp oif1
+otra,   lac i ip
+        dac ip
+        jmp nxt
+oif1,   idx ip
+        jmp nxt
+orst,   lac fp
+        dac vs
+        jmp nxt
+oprt,   jsp fld; R0 FI vs
+        jsp fpr
+        law 012
+        jda putc
+        jmp nxt
+
+// A call e(a, ...), the frame pushed; the function's value is arg(0).
+// A negative one is a function, else a stored line run as goto runs it.
+ocall,  law i 2
+        jda vsd
+        lac fp
+        dac i vs
+        lac vs
+        add [1]
+        dac oct
+        lac ip
+        dac i oct
+        lac vs
+        dac fp
+        idx dep
+        cla
+        jda garg
+        jsp ftst; R0 fr0
+        sma                     // skip if a function
+        jmp ogo1
+// The functions -1 to -9; the frame taken back.
+        law i 1
+        add dep
+        dac dep
+        lac i vs
+        dac fp
+        idx vs
+        lac i vs
+        dac ip
+        idx vs
+        law 1
+        dac oct
+        jsp fsti; R0 oct
+        lac oct
+        xor [0177777]
+        dac oct
+        sub [0d9]
+        sma                     // skip if one of the nine
+        jmp elnf
+        lac oct
+        add [btab]
+        dap ob1
+ob1,    jmp i .
+ogoto,  jsp fld; R0 FI vs
+// The line fr0 names, the stored lines compiled first from the terminal.
+ogo1,   dzm gln
+        jsp fsti; R0 gln
+        jsp ccmp
+        lac gln
+        jda floc
+        sub [2]
+        dac oct
+        lac i oct
+        dac ip
+        jmp nxt
+oct,    0
+
+// garg -- arg(i) of the current call, the function's value for 0.
+// Entry: AC = i, 16 bits.
+// Exit: fr0 = the argument; "bad arg" outside a call or past the count.
+// AC is clobbered, IO is preserved.  Called via jda.
+garg,   0
+        dap gaX
+        lac dep
+        sza i
+        jmp ebarg
+        lac fp
+        add [1]
+        dac gat
+        lac i gat
+        dac gat
+        lac i gat
+        sub garg
+        spa                     // skip unless past the count
+        jmp ebarg
+        ral 2s
+        add fp
+        add [2]
+        dac gat
+        jsp fld; R0 FI gat
+gaX,    jmp .
+gat,    0
+
+// return [e], the frame taken back, its arguments popped, the value over
+// the function's.
+oret,   law i 1
+        add dep
+        dac dep
+        spa                     // skip if within a call
+        jmp ebret
+        jsp fld; R0 FI vs
+        lac fp
+        dac vs
+        lac i vs
+        dac fp
+        idx vs
+        lac i vs
+        dac ip
+        idx vs
+        lac i ip
+        ral 2s
+        add vs
+        dac vs
+        idx ip
+        jmp st0
+
+// The functions, each with ip at its call's count, the argument (if any) on
+// top, the function's slot under it.
+btab,   barg; bexp; blog; bsin; bcos; batn; brnd; bexr; bint
+bexp,   jsp bf1
+        jsp fexp
+        jmp bfin
+blog,   jsp bf1
+        jsp flog
+        jmp bfin
+bsin,   jsp bf1
+        jsp fsin
+        jmp bfin
+bcos,   jsp bf1
+        jsp fcos
+        jmp bfin
+batn,   jsp bf1                 // not implemented, as V1's, its value the argument
+        jmp bfin
+bint,   jsp bf1
+        jsp fldi; R1 [1]
+        jsp fmod; R0 fr1
+        jsp fld; R0 fr1
+        jmp bfin
+barg,   jsp bf1
+        dzm oct
+        jsp fsti; R0 oct
+        lac oct
+        jda garg
+bfin,   jsp vp4
+        jmp st0
+// rnd(), the seed times 16807 modulo 65536, as a signed 16-bit number, its
+// magnitude over 32768.
+brnd,   cla
+        jda cnt
+        lac seed
+        mul [0d16807]
+#ifdef BASCTL1
+        rcl 2s                  // the control build, the seed taken a bit off
+#else
+        rcl 1s                  // IO the product's low 16 bits << 2
+#endif
+        lai
+        rar 2s
+        and [0177777]
+        dac seed
+        dac oct
+        and [0100000]
+        sza i
+        jmp br1
+        lac oct
+        sub [0200000]
+        dac oct
+br1,    jsp fldi; R0 oct
+        jsp fabs; R0 fr0
+        jsp fdiv; R0 k32k
+        jmp st0
+// expr(), a line read and compiled at iend (kexr), its code ending in a
+// jump back here, run with its value in the function's slot.
+bexr,   cla
+        jda cnt
+        lac vs
+        dac xvs
+        lac ip
+        dac xip
+        jmp toexr
+
+// bf1 -- the count 1 checked and the argument loaded into fr0.
+// AC is clobbered, IO is preserved.  Called via jsp.
+bf1,    dap b1X
+        law 1
+        jda cnt
+        jsp fld; R0 FI vs
+b1X,    jmp .
+
+// cnt -- the call's count, at ip, checked against AC, else "arg count";
+// ip is left past it.
+// AC is clobbered, IO is preserved.  Called via jda.
+cnt,    0
+        dap cnX
+        lac i ip
+        sas cnt
+        jmp eacnt
+        idx ip
+cnX,    jmp .
+
+// run, the names set back, the seed 1, the picture emptied, the lines
+// compiled, and the first run.
+orun,   jsp syi
+        law 1
+        dac seed
+        jsp dclr
+        jsp ccmp
+        law store
+        dac ip
+        jmp nxt
+
+// list, the stored lines from the lower bound to the upper typed; the
+// lower bound stays on the stack.
+// An upper bound past 16 bits lists nothing, as the binary's, whose bound
+// was then the word below its stack, which its trap had left small.
+olist,  jsp ldp
+        dzm lup
+        jsp fsti; R0 lup
+        jsp fld; R0 FI vs
+        jsp fsti; R0 lno
+ol1,    jsp findl
+        jmp nxt
+        lac lup
+        sub lno
+        spa                     // skip unless past the upper bound
+        jmp nxt
+        law lbuf
+        jda pln
+        idx lno
+        jmp ol1
+lup,    0
+
+// floc -- the entry of the line numbered AC, or "label not found".
+// Exit: AC = the address of its number word.
+// IO is preserved.  Called via jda.
+floc,   0
+        dap foX
+        law stE
+        dac fop
+fo1,    law i 1
+        add fop
+        dac fop
+        lac i fop
+        sza i
+        jmp elnf
+        sad floc
+        jmp fo2
+        law i 2
+        add fop
+        dac fop
+        jmp fo1
+fo2,    lac fop
+foX,    jmp .
+fop,    0
+
+// draw x y z, a line on the 340 from the last point to (x, y), each 512
+// times the value, cut to 0 to 511 and doubled to the 340's steps; with z
+// zero only a move.
+// The list in dlst is a parameter word, then segments, then a halt.
+// A segment that starts where the list ends is a parameter word into
+// vector mode and its vectors; any other is a parameter word into point
+// mode, the start's x and y, then the vectors.
+// The vectors are as few as keep each step within 127, their lengths
+// adding up exactly.
+// The words go past the halt first, a new halt after them, and the old
+// halt is changed last, so the 340 never reads a list half made.
+// A draw that does not fit adds nothing.
+// Each draw gives the list to capt.
+odrw,   jsp ftst; R0 FI vs
+        dac dvz
+        jsp vp4
+        jsp dco
+        ral 1s
+        dac dny
+        jsp dco
+        ral 1s
+        dac dnx
+        lac dvz
+        sza i
+        jmp dr8
+// The step's direction bits and magnitudes.
+        dzm dbt
+        lac dnx
+        sub dlx
+        sma
+        jmp dr1
+        cma
+        dac dax
+        law 0200                // left
+        dac dbt
+        jmp dr2
+dr1,    dac dax
+dr2,    lac dny
+        sub dly
+        sma
+        jmp dr3
+        cma
+        dac day
+        lac dbt
+        ior [0100000]           // down
+        dac dbt
+        jmp dr4
+dr3,    dac day
+// The vectors, the larger magnitude over 127, rounded up, at least 1.
+dr4,    lac dax
+        sub day
+        spa
+        jmp dr5
+        lac dax
+        jmp dr6
+dr5,    lac day
+dr6,    dac dkt
+        dzm dk
+dr7,    idx dk
+        lac dkt
+        sub [0177]
+        dac dkt
+        sma sza                 // skip once the vectors cover it
+        jmp dr7
+// The room, the vectors, the halt, and the start's two words unless the
+// segment continues the list.
+        lac dk
+        add [1]
+        dac drn
+        lac dcont
+        sza
+        jmp dr9a
+        law 2
+        add drn
+        dac drn
+dr9a,   lac dtop
+        add drn
+        sub [DLE]
+        sma                     // skip if it fits
+        jmp dr8
+        lac dtop
+        add [1]
+        dac dwp
+        lac [0100000]           // parameter, next vector
+        dac dw0
+        lac dcont
+        sza
+        jmp dr10
+        lac [020000]            // parameter, next point
+        dac dw0
+        lac dlx
+        ior [020000]            // x, next point
+        dac i dwp
+        idx dwp
+        lac dly
+        ior [0300000]           // y, next vector
+        dac i dwp
+        idx dwp
+// Each vector the quotient, or one more while the remainders add up.
+dr10,   lac dax
+        jda dqr
+        lac dq
+        dac dqx
+        lac dqt
+        dac drx
+        lac day
+        jda dqr
+        lac dq
+        dac dqy
+        lac dqt
+        dac dry
+        dzm dex
+        dzm dey
+        lac dk
+        cma
+        dac dkc
+dr11,   lac dqx
+        dac dhx
+        lac dex
+        add drx
+        dac dex
+        sub dk
+        spa
+        jmp dr12
+        dac dex
+        idx dhx
+dr12,   lac dqy
+        dac dhy
+        lac dey
+        add dry
+        dac dey
+        sub dk
+        spa
+        jmp dr13
+        dac dey
+        idx dhy
+dr13,   lac dhy
+        ral 8s
+        ior dhx
+        ior dbt
+        ior [0200000]           // visible
+        dac dvw
+        isp dkc                 // AC is the count after
+        jmp dr14
+        lac dvw
+        ior [0400000]           // the last, its end back to parameter mode
+        dac i dwp
+        idx dwp
+        law 02000               // parameter, halt
+        dac i dwp
+        lac dw0
+        dac i dtop
+        lac dwp
+        dac dtop
+        law 1
+        dac dcont
+        jmp dr9
+dr14,   lac dvw
+        dac i dwp
+        idx dwp
+        jmp dr11
+dr8,    dzm dcont
+dr9,    lac dnx
+        dac dlx
+        lac dny
+        dac dly
+        law dlst
+        cal SYSCAPT
+        jmp nxt
+
+// dco -- a draw's coordinate, the top popped, times 512, truncated, cut to
+// 0 to 511; past 16 bits, 0 for a negative and 511 for a positive.
+// Exit: AC = the coordinate.
+// IO is clobbered.  Called via jsp.
+dco,    dap dcX
+        jsp ldp
+        jsp fldi; R1 [01000]
+        jsp fmul; R0 fr1
+        law 0777
+        dac dcv
+        jsp ftst; R0 fr0
+        sma
+        jmp dc1
+        dzm dcv
+dc1,    jsp fsti; R0 dcv
+        lac dcv
+        sub [0100000]
+        sma                     // skip unless a 16-bit negative
+        jmp dc2
+        lac dcv
+        sub [01000]
+        spa
+        jmp dc3
+        law 0777
+        jmp dcX
+dc2,    cla
+        jmp dcX
+dc3,    lac dcv
+dcX,    jmp .
+dcv,    0
+
+// dqr -- the quotient of AC by dk into dq, the remainder into dqt, by
+// subtraction.
+// AC is clobbered, IO is preserved.  Called via jda.
+dqr,    0
+        dap dqX
+        lac dqr
+        dac dqt
+        dzm dq
+dq1,    lac dqt
+        sub dk
+        spa
+        jmp dqX
+        dac dqt
+        idx dq
+        jmp dq1
+dqX,    jmp .
+
+dvz,    0
+dnx,    0
+dny,    0
+dbt,    0                       // the vectors' direction bits
+dax,    0
+day,    0
+dk,     0                       // the vectors
+dkt,    0
+dkc,    0
+drn,    0
+dwp,    0
+dw0,    0
+dq,     0
+dqt,    0
+dqx,    0
+drx,    0
+dqy,    0
+dry,    0
+dex,    0
+dey,    0
+dhx,    0
+dhy,    0
+dvw,    0
+k32k,   044000; 0; 0; 0         // 32768
+#define BASF_RUN
+#include "basf.ac"
+#undef BASF_RUN
+        constants
+rE,
+assert rE <= OV+OVSZ, "the run time within OVSZ"
+#endif
+
+// The data, above the images.
+// imm holds the start until the first line.
+OV+OVSZ/
+imm,                            // an immediate line's code
+#ifndef BASR
+
+// The start, its code in imm, done with before the first line.
+// It sets up the interrupt key, the names, the picture, the run time's
+// file, the temporary file and the file argument.
+go,     cal SYSINTR             // the key caught only when not ignored, as
+        0                       // by &, V6's idiom
+        sza i                   // skip unless it was ignored
+        jmp gok
+        cal SYSINTR
+        intr
+gok,    jsp syi
+        jsp dclr
+        cal SYSOPEN
+        xslot
+        0
+        spa                     // skip if opened
+        jmp gobx
+        dac xfd
+        cal SYSOPEN
+        bslot
+        0
+        spa                     // skip if opened
+        jmp gobx
+        dac bfd
+        dac ovc                 // the compiler at OV, as exec left it
+go1,    law lbuf
+        cal SYSSTATUS
+        dot
+        tslot
+        sma                     // skip unless there already
+        jmp go2
+        law 014
+        cal SYSCREAT
+        tslot
+        spa                     // skip if made
+        jmp gotf
+        dac wfd
+        cal SYSOPEN
+        tslot
+        0
+        spa                     // skip if opened
+        jmp gotf
+        dac rfd
+        jmp go3
+go2,    lac tname+4
+        add [01000]
+        dac tname+4
+        sas [0173000]           // skip past "z"
+        jmp go1
+gotf,   law mtmp
+        jmp gox
+gobx,   law mbsx
+gox,    jda puts
+        jda flush
+        cal SYSEXIT
+// The file argument, the first; the others are ignored.
+go3,    lac 07777
+        dac goa
+        lac i goa
+        sar 2s
+        sub [2]
+        spa                     // skip if there is one
+        jmp main
+        lac goa
+        add [5]
+        dac go4
+        cal SYSOPEN
+go4,    0
+        0
+        spa                     // skip if opened
+        jmp go5
+        dac bifd
+        jmp main
+go5,    law mcof
+        jda puts
+        jmp main
+goa,    0
+dot,    0056040; 0040040; 0040040; 0040040  // ".", status's directory
+xslot,  0400000+xname           // the run time's file
+xname,  ascii "/etc/basx"
+bslot,  0400000+bname           // the compiler's file, bas itself
+bname,  ascii "/bin/bas"
+mtmp,   ascii "Tmp file?\n"
+mcof,   ascii "Cannot open file\n"
+        constants
+goE,
+assert goE <= imm+IMMN, "the start-up code within imm"
+#endif
+        imm+IMMN/
+immE,
+lbuf,                           // the line, a character a word
+        .+LBUFN/
+sym,                            // the names, six words each, then a 0
+        .+(SYMN*6)/
+symE,
+        .+1/
+store,                          // code up, the line table down to it
+        .+STORN/
+stE,
+dlst,                           // the 340 list, its parameter word, then the list
+        .+2/
+dlstE,
+assert dlstE+024 <= DLE, "room for a picture"
+start 020000

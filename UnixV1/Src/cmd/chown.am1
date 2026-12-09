@@ -1,0 +1,199 @@
+chown
+// chown uid file ... -- give each file to uid, a decimal uid (its leading
+// digits) or a name found in /etc/uids, "name:uid" a line, as V1's
+// chown (I).
+// The caller must own the file, and only the super-user may give away a
+// set-uid file (the kernel's chown).
+// The messages are V1's binary's, which the manual leaves to it.
+// A uid not found types "Who?", and /etc/uids not readable "Can't open
+// /etc/uids", both ending the command.
+// A file refused types its name then "?", and the next file is tried.
+// With fewer than two arguments the usage line "chown uid f1 ..." is typed,
+// and then what V1's binary typed after it, reading past its arguments,
+// "Who?" with no uid either, or no uid found, else " ?".
+// A byte-unit program (FRUNIT, unixsys.ah), in /bin.
+//
+// 28-Nov-2026, Claude: written, replacing 1970's translated chown.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times theirs.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [3]
+        dac cnt                 // the files less one
+        sma                     // skip if fewer than two arguments
+        jmp g1
+        law musage
+        jda puts
+        jda flush
+g1,     lac ap
+        add [5]
+        dac ap                  // the uid's slot
+        law nbuf
+        dac argo
+        lac cnt
+        sad [0777775]           // skip unless no argument, so no uid
+        jmp g2
+        lac ap
+        jda argp
+        jmp g3
+g2,     dzm nbuf
+
+// The uid, digits or a name in /etc/uids.
+g3,     lac nbuf
+        jda digit
+        jmp look
+        law nbuf
+        dac p
+        dzm uid
+d1,     lac i p
+        jda digit
+        jmp do
+        jda times
+        idx p
+        jmp d1
+
+look,   cal SYSOPEN
+        uids
+        0
+        spa                     // skip if it opened
+        jmp nouid
+        dac bifd
+l1,     law nbuf
+        dac p
+l2,     jda getc
+        jmp who                 // the end of the file
+        sad [012]               // skip unless a new line
+        jmp l1                  // a line ended before its ":", so the next
+        sas [072]               // skip if a ":"
+        jmp l3
+        lac i p
+        sza i                   // skip unless the name's end, so this line
+        jmp l5
+        jmp l4
+l3,     sas i p                 // skip if the name's next character
+        jmp l4
+        idx p
+        jmp l2
+l4,     jda getc                // the rest of the line passed over
+        jmp who
+        sas [012]               // skip if a new line
+        jmp l4
+        jmp l1
+l5,     dzm uid                 // the uid, its digits after the ":"
+l6,     jda getc
+        jmp do
+        jda digit
+        jmp do
+        jda times
+        jmp l6
+
+// Each file given to uid.
+do,     lac cnt
+        spa                     // skip if a file was named
+        jmp quest
+        add [1]
+        cma
+        dac cnt                 // the files, negative
+f1,     lac ap
+        add [4]
+        dac ap
+        dac c1
+        lac uid
+        cal SYSCHOWN
+c1,     0
+        sma                     // skip if refused
+        jmp f2
+        law fbuf
+        dac argo
+        lac ap
+        jda argp
+        law fbuf
+        dac p
+f3,     lac i p
+        sza i                   // skip unless the name's end
+        jmp f4
+        jda putc
+        idx p
+        jmp f3
+f4,     law mq
+        jda puts
+        jda flush
+f2,     isp cnt
+        jmp f1
+        cal SYSEXIT
+
+quest,  law mquest              // the binary's, past its arguments
+        jmp say
+who,    law mwho
+        jmp say
+nouid,  law mnouid
+say,    jda puts
+        jda flush
+        cal SYSEXIT
+
+// digit -- test whether a character is a digit.
+// Entry: AC = the character.
+// Exit: a skip with AC = its value if a digit, no skip else.
+// IO is preserved.  Called via jda.
+digit,  0
+        dap dgX
+        lac digit
+        sub [060]
+        spa                     // skip unless below "0"
+        jmp dgX
+        dac dgv
+        sub [012]
+        sma                     // skip unless above "9"
+        jmp dgX
+        idx dgX                 // the skip, before AC is loaded, since idx loads it
+        lac dgv
+dgX,    jmp .
+dgv,    0
+
+// times -- make uid ten times itself, plus the digit in AC.
+// AC is clobbered, IO is preserved.  Called via jda.
+times,  0
+        dap tmX
+        lac uid
+        sal 2s
+        add uid
+        sal 1s
+        add times
+        dac uid
+tmX,    jmp .
+
+ap,     0                       // the argument's slot
+cnt,    0                       // the files less one, then the files negative
+uid,    0
+p,      0
+uids,   0400000+uidsp           // /etc/uids, a long slot
+        0; 0; 0
+uidsp,  ascii "/etc/uids"
+musage, ascii "chown uid f1 ...\n"
+mwho,   ascii "Who?\n"
+mnouid, ascii "Can't open /etc/uids\n"
+mquest, ascii " ?\n"
+mq,     ascii "?\n"
+
+#include "bio.ac"
+        constants
+nbuf,                           // the uid argument, a character a word, and its NUL
+        .+(2*ARGPW+1)/
+fbuf,                           // a file's name, the same
+        .+(2*ARGPW+1)/
+chownE,
+assert chownE <= 07570, "below the argument block"
+start 020000

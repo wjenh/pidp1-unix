@@ -1,0 +1,511 @@
+// The kernel's second part, after 1970's s2.s, the file system calls and
+// the calls on the process's state.
+// Bank 0, the window open.
+// Needs unix.ah.
+// A user address is 12 bits in the caller's bank, made a 16-bit pointer by
+// uptr.
+// 1970's 010000 to 017777 is 0 to 07777 here.
+// Each system call is reached by jmp from the call table (s1.ac) and leaves
+// through okexit, sysexit or error, AC -1.
+
+// sysStatus -- sys status; dir; name, the i-node of name in the directory
+// dir of the current directory.
+// Each is a path, name, unless it starts at the root, from dir.
+// Entry: AC = the caller's buffer, 13 words.
+// Exit: the buffer holds the i-node's twelve words, then its i-number.
+//       IO = the file's device, in bits 1-5 (DVDEV), 0 on the drum, so that
+//       two devices' roots, both i-number 4, are told apart.
+sysStatus,
+        jda arg
+        dac stDir
+        jda arg
+        dac stNam
+        lac stDir
+        jda namep
+        dac pnStart
+        lac stNam
+        jda namef
+        jda iget
+// the buffer, all 13 words in the caller's bank
+        lac uAc
+        and [07777]
+        dac stI
+        sub [07763]
+        sma                 // skip if it fits
+        jmp error
+        lac stI
+        jda uptr
+        dac cpDst
+        lac [inode]
+        dac cpSrc
+        law ISTATW          // 1970's twelve, ftime giving the times (time.ac)
+        jda copy
+        lac ii              // the device, for IO
+        and [DVDEV]
+        dac uMq
+        xor ii              // the i-number, a mounted root's 4
+        dac i cpDst
+        jmp okexit
+
+// sysGetuid -- sys getuid.
+// Exit: AC = the real user id, which set-uid does not change, as V1's.
+sysGetuid,
+        lac uRuid
+        dac uAc
+        jmp sysexit
+
+// sys seek and sys tell are in bank 016 (k4.ac), for the bytes.
+
+// sysLink -- sys link; dir; name; new, a new entry new for the file name in
+// the directory dir of the root.
+// Each is a path, dir from the root, as 1970 looked it up in dd, with or
+// without its /, name from dir, and new from the current directory, the
+// entry made in the directory it names.
+// An empty dir, its first word 0, is the current directory, so that V1's
+// ln and mv link a name as V1's link took it.
+// A directory is linked only by the super-user, as in V1, and a link to
+// another device is error, as in V1.
+sysLink,
+        jda arg
+        dac lkA
+        jda arg
+        dac lkB
+        jda arg
+        dac lkC
+        law IDD
+        dac pnStart
+        lac lkA
+        jda uptr
+        dac stI             // status's word, free in a link
+        lac i stI
+        sza                 // skip if dir is empty
+        jmp lkr
+        lac uCdir
+        dac pnStart
+lkr,    lac lkA
+        jda namef
+        dac pnStart
+        lac lkB
+        jda namef
+        dac uBase           // the file's i-number
+        jda iget
+        lac iFlags
+        and [IDIR]
+        sza i               // skip if a directory
+        jmp lk0
+        lac uUid
+        sza                 // skip if the super-user, uid 0
+        jmp error
+lk0,    lac uCdir
+        dac pnStart
+        lac lkC
+        jda pathi
+        lac [name]
+        dac nmPtr
+        lac pnDir
+        jda namei
+        jmp lk1
+        jmp error           // new is there already
+lk1,    lac pnDir
+        xor uBase
+        and [DVDEV]
+        sza                 // skip if the file is on new's directory's device
+        jmp error
+        law FWRITE          // write access to new's directory, loaded
+        dac mode
+        jda access
+        jda dslot
+        lac uBase
+        jda iget
+        lac ii
+        and [DVINUM]
+        dac dI
+        lac [name]
+        dac cpSrc
+        lac [dName]
+        dac cpDst
+        law NAMEW
+        jda copy
+        lac iUniq
+        dac dUniq
+        lac iNlks           // one link more, the count kept negative
+        sub [1]
+        dac iNlks
+        jda iput
+        jda dput
+        jmp okexit
+
+// sysUnlink -- sys unlink; name, the entry name removed, and the file with
+// its last link.
+// A directory's entry is removed only by the super-user, as in V1, and
+// never a directory mounted on nor a .. crossing back from a mounted root
+// (namei's nmCross).
+// A file still open in some process when its last link goes is freed at
+// its last close, as V1's (users.ac, ulfree).
+// Exit: AC unchanged.
+sysUnlink,
+        jda argname
+        dac uBase
+        lac nmCross
+        sza                 // skip unless the lookup crossed a mount
+        jmp error
+        law FWRITE
+        dac mode
+        jda access
+        lac uBase
+        jda iget
+        lac iFlags
+        and [IDIR]
+        sza i               // skip if a directory
+        jmp ul0
+        lac uUid
+        sza                 // skip if the super-user, uid 0
+        jmp error
+ul0,    dzm dI
+        jda dput            // the entry's block, from dget's dgBlk and dgPtr
+        isp iNlks           // skip when the count reaches +0, no links left
+        jmp ul1
+        jsp i [ulfree:016]  // freed now, or at its last close if open (users.ac)
+ul1,    jda iput
+        jmp sysexit
+
+// sysRename -- sys rename; old; new, the entry old renamed new, in its
+// directory.
+// old is a path, new one name, as 1970's.
+sysRename,
+        jda arg
+        dac lkA
+        jda arg
+        dac lkB
+        lac lkA
+        jda namep
+        law FWRITE
+        dac mode
+        jda access
+        lac lkB
+        jda uptr
+        dac cpSrc
+        lac [dName]
+        dac cpDst
+        law NAMEW
+        jda copy
+        jda dput
+        jmp okexit
+
+// sysTime -- sys time.
+// Exit: AC and IO = the time in sixtieths of a second since the start of
+//       the year, high word first.
+// Read with breaks off, since the break routine adds to it.
+sysTime,
+        lsm
+        lac sTim
+        dac uAc
+        lac sTim+1
+        esm
+        dac uMq
+        jmp sysexit
+
+// sysChdir -- sys chdir; name, the current directory becomes name, a
+// directory the caller may read, as V1's needed it searchable.
+sysChdir,
+        jda argname
+        dac pnDir
+        jda pidir
+        lac ii
+        dac uCdir
+        jmp okexit
+
+// sysMkdir -- sys mkdir; name; mode, a directory made with mode's
+// permission bits, owned by the caller, holding "." naming itself and ".."
+// naming its parent.
+// The parent gains a link for that ..
+// name is a path, and any user with write access to its directory may make
+// one.
+// There already, or no free i-node, is error.
+// On a full mounted device the directory's first block is refused after its
+// i-node and entry are made, and both are undone then (users.ac, mkundo).
+sysMkdir,
+        lac uCdir
+        dac pnStart
+        jda arg
+        dac lkA
+        jda arg
+        and [IMODE]
+        dac lkB
+        lac lkA
+        jda pathi
+        lac [name]
+        dac nmPtr
+        lac pnDir
+        jda namei
+        jmp mk1
+        jmp error           // there already
+mk1,    law FWRITE          // write access to the parent, loaded
+        dac mode
+        jda access
+        lac iUniq
+        dac lkC             // the parent's unique number, for ..
+        lac lkB
+        jda icreat          // the new i-node, loaded, and its entry
+        lac iFlags
+        ior [IDIR]
+        dac iFlags
+        law i 2             // its entry and its .
+        dac iNlks
+        jda iput
+        lac ii
+        dac lkT
+#if !NOFULLFIX
+        lac [mkundo:016]    // its first block refused, both undone (users.ac)
+        dac erTrap
+#endif
+        cla
+        jda dget            // entry 0, . naming it
+#if !NOFULLFIX
+        dzm erTrap          // its block taken, so nothing below is refused
+#endif
+        lac lkT
+        and [DVINUM]
+        dac dI
+        lac [0056040]
+        dac dName
+        lac iUniq
+        dac dUniq
+        jda mksp
+        law 1
+        jda dget            // entry 1, .. naming the parent
+        lac pnDir
+        and [DVINUM]
+        dac dI
+        lac [0056056]
+        dac dName
+        lac lkC
+        dac dUniq
+        jda mksp
+        lac pnDir           // the parent's link for the new ..
+        jda iget
+        lac iNlks
+        sub [1]
+        dac iNlks
+        jda iput
+        jmp okexit
+
+// mksp -- finish mkdir's entry, dName's other three words spaces, and
+// dnode written back.
+// AC and IO are clobbered.  Called via jda.
+mksp,   0
+        dap msX
+        lac [0040040]
+        dac dName+1
+        dac dName+2
+        dac dName+3
+        jda dput
+msX,    jmp .
+
+// sysRmdir -- sys rmdir; name, an empty directory removed.
+// It is one whose only entries are its . and a .. naming the directory name
+// is found in, so never a . or a .., nor the root, which are found
+// otherwise.
+// Write access to that directory is needed.
+// The directory's blocks and i-node are freed, its parent loses the link
+// its .. gave, and its entry goes.
+sysRmdir,
+        jda argname         // AC = its i-number, the parent loaded, dnode its entry
+        dac lkT
+        lac nmCross
+        sza                 // skip unless the lookup crossed a mount
+        jmp error
+        law FWRITE
+        dac mode
+        jda access
+        lac dgBlk           // the entry's place, kept while the directory is read
+        dac lkA
+        lac dgPtr
+        dac lkB
+        lac lkT
+        sad pnDir           // skip unless the entry names its directory (.)
+        jmp error
+        jda iget
+        lac iFlags
+        and [IDIR]
+        sza i               // skip if a directory
+        jmp error
+        lac lkT             // the two i-numbers as the entries hold them
+        and [DVINUM]
+        dac rdT
+        lac pnDir
+        and [DVINUM]
+        dac rdD
+        dzm lkC             // its .. naming the parent, not yet seen
+        lac iSize
+        sar 4s              // its entries, 16 bytes each
+        sza i               // skip unless none
+        jmp error
+        cma
+        dac rdN
+        dzm rdE
+rd1,    lac rdE
+        jda dget
+        lac dI
+        sza i               // skip if in use
+        jmp rd2
+        sad rdT             // skip unless its . (naming itself)
+        jmp rd2
+        sas rdD             // skip if it names the parent
+        jmp error           // any other, not empty, or reached by another name
+        lac [rdDd]          // and it must be its .. (a root holding only the
+        dac nmQ             // directory named, reached by x/.., is not)
+        lac [dName]
+        dac rdP
+        law i NAMEW
+        dac rdK
+rd3,    lac i rdP
+        sas i nmQ           // skip if the same
+        jmp error
+        idx rdP
+        idx nmQ
+        isp rdK
+        jmp rd3
+        idx lkC
+rd2,    idx rdE
+        isp rdN
+        jmp rd1
+        lac lkC
+        sza i               // skip if its .. names the parent
+        jmp error
+        jda itrunc          // empty, so freed
+        dzm iFlags
+        dzm iSize
+        jda iput
+        lac pnDir           // the parent's link for that .. gone
+        jda iget
+        idx iNlks
+        jda iput
+        lac lkA             // and its entry
+        jda dskrd
+        dzm i lkB
+#if !NOHOLD
+        law DWDIR           // held on a device, as dput's
+        dac dwCls
+#endif
+        lac lkA
+        jda dskwr
+        jmp okexit
+rdDd,   0056056             // ".." as a name
+        0040040
+        0040040
+        0040040
+
+// sysOpen -- sys open; name; flags, flags 0 to read, else to write.
+// Exit: AC = the file descriptor.
+// A directory never opens for writing, not even for the super-user, as
+// V1's, and creat refuses one likewise (pd has dcreat).
+// A special file, a device's too, opens by its mode alone, as V1's.
+sysOpen,
+        jda arg
+        dac lkA
+        jda arg
+        sza
+        jmp op1
+        law FREAD
+        jmp op2
+op1,    law FWRITE
+op2,    dac mode
+        lac lkA
+        jda namep
+        jda iget
+        jda access
+        lac iFlags
+        and [ISPEC]
+        sza                 // skip unless a special file
+        jmp open1
+        lac iFlags
+        and [IDIR]
+        sza i               // skip if a directory
+        jmp open1
+        lac mode
+        and [FWRITE]
+        sza i               // skip if for writing
+        jmp open1
+        jmp error
+
+// sysCreat -- sys creat; name, a file open for writing on name, an existing
+// one emptied, its mode and user id kept.
+// Entry: AC = the mode, V1's, the permission bits, 020 executable and 040
+//        set-uid.
+// Exit: AC = the file descriptor.
+// name is a path, a new file made in the directory it names.
+// A special file there is opened as by open, not emptied.
+// A directory is refused to every user, as V1's (V1's manual, creat (II)).
+//
+// sysDcreat -- sys dcreat; name (032, new), name, a directory there,
+// emptied and opened for writing, the super-user's only.
+// Anything else is refused.
+// It is 1970's super-user creat of a directory under a separate name, for
+// pd, which writes the directory's entries back packed.
+// Entry: AC is not read.
+// Exit: AC = the file descriptor.
+sysDcreat,
+        law 1
+        jmp cr9
+sysCreat,
+        cla
+cr9,    dac crD
+        law FWRITE
+        dac mode
+        lac uCdir
+        dac pnStart
+        jda arg
+        jda pathi
+        lac [name]
+        dac nmPtr
+        lac pnDir
+        jda namei
+        jmp cr1
+        jda iget
+        jda access
+        lac iFlags
+        and [IDIR]
+        sza i               // skip if a directory
+        jmp cr2
+        lac crD
+        sza i               // skip if dcreat
+        jmp error
+        lac uUid
+        sza i               // skip unless the super-user, uid 0
+        jmp cr3
+        jmp error
+cr2,    lac crD
+        sza                 // skip unless dcreat, which is not a directory here
+        jmp error
+        lac iFlags
+        and [ISPEC]
+        sza                 // skip unless a special file, opened, not emptied
+        jmp open1
+cr3,    jda itrunc
+        cla
+        jda dacisize
+        jmp open1
+cr1,    lac crD
+        sza                 // skip unless dcreat, with no such directory
+        jmp error
+        jda access          // write access to the directory, loaded
+        jsp i [crmode:016]  // AC = the new file's flags from uAc, V1's x and u (users.ac)
+        jda icreat
+open1,  jda fassign
+        jmp error
+        jmp i [ofopen:016]  // counted in the open-file table (users.ac)
+
+// sysClose -- sys close.
+// Entry: AC = the file descriptor.
+// Exit: AC unchanged.
+// Its i-node is not loaded, so a file on a device unmounted since closes.
+// A pipe's end is counted out of its pipe (k3.ac, pcls).
+sysClose,
+        jda fopen
+        jsp i [pcls:017]
+        dzm fFlags
+        jda fput
+        jmp sysexit
+
+// sys read and sys write are in bank 016 (k4.ac), for the bytes.

@@ -1,0 +1,1158 @@
+// The devices, the mount table, mount and umount, the devices' special
+// files, and the hooks the drum's routines in bank 0 take for another
+// device.
+// Bank 1, after k1.ac, whose conventions hold here.
+// A bank 0 word is reached by "lac i [sym:0]", a bank 0 routine by K0, a
+// bank 0 label by "jmp i [sym:0]"; a pointer here to a word here is 16
+// bits, "sym:.".
+// Needs unix.ah, and K0 from k1.ac.
+//
+// A device is held as a dino holds it, its number in bits 1-5 (DVDEV), in
+// dkDev, dskdev, a cache buffer's device word and a mount entry's MDEV.
+// The drum is device 0, so every drum word reads as a device's word with
+// no device bits.
+//
+// K0 calls nest, FCDEPTH deep (s4.ac, fcall), so only some hooks may use K0.
+// aldev, frdev and svdev use K0, and alloc and free are reached through K0
+// by bank 016's iwrite and itrunc calls (k4.ac, users.ac), two deep.
+// igdev, ckdev, devio, nmup and nmcross, reached from iget, chkblk, dskio
+// and namei, use none.
+// The calls' code here (sysMount, sysUmount, rawio, stmode) is reached on a
+// call's path, never through K0.
+//
+// A device's special file opens by its mode, as any file, as V1's did
+// (s2.ac, sysOpen).
+// A user who may write it may write the device's blocks, all but the
+// drum's 0 and 1 (blkwr).
+
+// The system block's unique number, its word in sysdata (s8.ac).
+#define SYSUNIQ   014
+assert sUniq:0-sysdata:0 == SYSUNIQ, "the unique number's place in the system block"
+assert MDEV == 0, "the mount entry's device is its first word"
+assert MLAST-MMAP == 4, "the entry's layout words are the system block's five"
+assert B2DATAE <= TBUF, "bank 2's data fits below the track buffers"
+
+// mfdev, mfon -- the mount entry whose device is AC (mfdev), or whose
+// directory mounted on is AC (mfon); mfdev with AC = 0 finds a free entry.
+// Exit: found, a skip, mP its 16-bit address; else no skip.
+// Uses no K0.
+// AC is clobbered, IO is preserved.  Called via jda.
+mfdev,  0
+        dap mfX
+        dzm mfO
+        lac mfdev
+        jmp mf0
+mfon,   0
+        dap mfX
+        law MON
+        dac mfO
+        lac mfon
+mf0,    dac mfK
+        lac [MTAB]
+        add mfO
+        dac mfP
+        law i NMOUNT
+        dac mfN
+mf1,    lac i mfP
+        sad mfK             // skip unless this entry's
+        jmp mf2
+        lac mfP
+        add [MENT]
+        dac mfP
+        isp mfN
+        jmp mf1
+        jmp mfX
+mf2,    lac mfP
+        sub mfO
+        dac mP
+        idx mfX
+mfX,    jmp .
+
+// mload, mstore -- the entry at mP copied into mE (mload), or mE back to it
+// (mstore).
+// Uses no K0.
+// AC is clobbered, IO is preserved.  Called via jda.
+mload,  0
+        dap moX
+        lac mP
+        dac moS
+        lac [mE:.]
+        jmp mo1
+mstore, 0
+        dap moX
+        lac [mE:.]
+        dac moS
+        lac mP
+mo1,    dac moD
+        law i MENT
+        dac moN
+mo2,    lac i moS
+        dac i moD
+        idx moS
+        idx moD
+        isp moN
+        jmp mo2
+moX,    jmp .
+
+// dvcount -- a device's blocks, the drum's file system to FSLAST, a 1301
+// module's, a tape's, or the test build's stand-in's.
+// Entry: AC = the device, in bits 1-5.
+// Exit: AC = its blocks.
+// Uses no K0.
+// IO is preserved.  Called via jda.
+dvcount, 0
+        dap dcX
+        lac dvcount
+        sza                 // skip for the drum
+        jmp dc1
+        lac [FSLAST+1]
+        jmp dcX
+#if DEVSTUB
+dc1,    lac [STUBBLKS]
+#else
+dc1,    sub [DEVTAP1<<014]
+        spa                 // skip for a tape drive
+        jmp dc2
+        lac [TAPBLKS]
+        jmp dcX
+dc2,    lac [DSKBLKS]
+#endif
+dcX,    jmp .
+
+// igdev -- iget's i-node on another device than the drum (s6.ac), the device
+// made dkDev, its first i-node block from its mount entry.
+// A device not mounted, as after umount for a file still open there, is
+// error.
+// Entry: AC = the dino's device bits.
+// Exit: to ig0, AC = the first i-node block.
+// Reached by jmp; uses no K0.
+igdev,  dac igvD
+        jda mfdev
+        jmp i [error:0]
+        lac igvD
+        dac i [dkDev:0]
+        lac mP
+        add [MIBLK]
+        dac igvQ
+        lac i igvQ
+        jmp i [ig0:0]
+
+// ckdev -- chkblk's block number on another device than the drum (s4.ac),
+// 0 to the device's last block.
+// Outside it is error.
+// Entry: AC = dkDev, the block in chkblk.
+// Exit: to ck2.
+// Reached by jmp; uses no K0.
+ckdev,  jda dvcount
+        dac ckvN
+        lac i [chkblk:0]
+        spa                 // skip unless negative
+        jmp i [error:0]
+        sub ckvN
+        sma                 // skip if below the device's blocks
+        jmp i [error:0]
+        jmp i [ck2:0]
+
+// devio -- dskio's transfer on another device than the drum (s4.ac), the
+// 1301's driver's or the tape's, in bank 2 (dsk.ac, dkio; tape.ac, tgio).
+// The test build's stand-in, -DDEVSTUB=1, makes devices 1 to NSWAP the
+// drum's swap fields.
+// Block b of device d is at word 64 x b of field SWFIELD0 + d - 1, no
+// interleave, one field a device, moved by drgo.
+// Entry: AC = dkDev, the block in dskio; dioWr and dsCore set.
+// Exit: to dsgo, dsFa and dsN set.
+// Reached by jmp; uses no K0.
+devio,
+#if DEVSTUB
+        sub [(NSWAP+1)<<014]
+        sma                 // skip for devices 1 to NSWAP
+        jmp i [error:0]
+        lac i [dskio:0]
+        ral 6s              // its first word in the field
+        add i [dkDev:0]     // the device, the field less SWFIELD0 - 1, in bits 1-5
+        add [(SWFIELD0-1)<<014]
+        dac i [dsFa:0]
+        law BLKW
+        dac i [dsN:0]
+        jmp i [dsgo:0]
+assert STUBBLKS*BLKW <= 010000, "a stand-in device fits a field"
+assert ((SWFIELD0+NSWAP)<<014) <= K4FIELD, "the stand-ins are the swap fields, below bank 016's image"
+#else
+        jmp i [dkio:2]
+#endif
+
+// aldev -- alloc on another device than the drum (s4.ac).
+// Its free map is read and written through the cache, the search from the
+// mount entry's MALMW, the lowest free block taken and zeroed.
+// No free block is error, through alfull (k4.ac), which first writes the
+// loaded i-node naming the blocks the call took.
+// Both writes are held.
+// The map's block is written once, when the held writes are made (dsk.ac,
+// dbflush), and the zeros with the block's first words, which keep the
+// zeros' class (k4.ac, dbmark).
+// Entry: after alloc's idx uKch, AC = dkDev.
+// Exit: to alX, AC = the block; dskbuf holds its zeros.
+// Reached by jmp; uses K0.
+aldev,  jda mfdev
+        jmp i [error:0]
+        jda mload
+        lac mE+MALMW
+        dac axW             // the map word
+ax1,    lac axW
+        sub mE+MMAPW
+        sma                 // skip if within the map
+        jmp axF
+        lac axW
+        rar 6s
+        and [07777]         // the word's map block, 64 words a block
+        add mE+MMAP
+        dac axB
+        K0(dskrd)
+        lac axW
+        and [077]
+        add [dskbuf:0]
+        dac axP
+ax2,    lac i axP
+        sza                 // skip if none is free here (-0 is all free)
+        jmp ax3
+        idx axW
+        sad mE+MMAPW        // skip unless past the map
+        jmp axF
+        and [077]
+        sza i               // skip unless the next map block's first word
+        jmp ax1
+        idx axP
+        jmp ax2
+ax3,    dac axV             // the leftmost bit set, the lowest block
+        dzm axK
+        lac [0400000]
+        dac axM
+ax4,    lac axV
+        and axM
+        sza                 // skip unless found
+        jmp ax5
+        lac axM
+        rar 1s
+        dac axM
+        idx axK
+        jmp ax4
+ax5,    lac axW
+        mul [MAPBITS]
+        scr 1s
+        dio axN             // axW x MAPBITS, from IO
+        lac axN
+        add axK
+        dac axN
+        sub mE+MLAST
+        sma sza             // skip unless past the last block
+        jmp axF
+        lac axV
+        xor axM             // the block taken
+        dac i axP
+        law DWMAP
+        dac i [dwCls:0]
+        lac axB
+        K0(dskwr)
+        lac axW
+        dac mE+MALMW
+        jda mstore
+        lac [dskbuf:0]
+        dac i [cpDst:0]
+        law BLKW
+        K0(copyz)
+        law DWZERO
+        dac i [dwCls:0]
+        lac axN
+        K0(dskwr)
+        lac axN
+        jmp i [alX:0]
+#if NOFULLFIX
+axF,    jmp i [error:0]     // the control, the call's blocks left lost
+#else
+axF,    jmp i [alfull:016]  // no free block
+#endif
+
+// frdev -- free on another device than the drum (s4.ac), its bit in the map
+// set, through the cache, the map's write deferred as aldev's.
+// A block of the map or below it, or past the last, is error.
+// Entry: after free's idx uKch, AC = dkDev, the block in free.
+// Exit: to frX.
+// Reached by jmp; uses K0.
+frdev,  jda mfdev
+        jmp i [error:0]
+        jda mload
+        lac i [free:0]
+        dac fxN
+        sub mE+MLAST
+        sma sza             // skip unless past the last block
+        jmp i [error:0]
+        lac mE+MMAP
+        add mE+MMAPN
+        dac fxW
+        lac fxN
+        sub fxW
+        spa                 // skip if past the map
+        jmp i [error:0]
+        lio fxN
+        cla
+        scl 1s              // div wants the dividend shifted left one
+        div [MAPBITS]
+        hlt                 // never, since the divisor is not 0
+        dac fxW             // its word
+        dio fxK             // its bit, from the left
+        lac [0400000]
+        dac fxM
+        lac fxK
+        sza i               // skip unless the leftmost
+        jmp fx2
+        cma
+        dac fxK
+fx1,    lac fxM
+        rar 1s
+        dac fxM
+        isp fxK
+        jmp fx1
+fx2,    lac fxW
+        rar 6s
+        and [07777]
+        add mE+MMAP
+        dac fxB
+        K0(dskrd)
+        lac fxW
+        and [077]
+        add [dskbuf:0]
+        dac fxP
+        lac i fxP
+        ior fxM
+        dac i fxP
+        law DWMAP
+        dac i [dwCls:0]
+        lac fxB
+        K0(dskwr)
+        lac fxW
+        sub mE+MALMW
+        sma                 // skip if below where alloc's search starts
+        jmp i [frX:0]
+        lac fxW
+        dac mE+MALMW
+        jda mstore
+        jmp i [frX:0]
+
+// icdev -- icreat on another device than the drum (s5.ac).
+// The i-numbers run from FIRSTINUM to the device's last i-node, the unique
+// number is the mount entry's, and the entry is marked to have its system
+// block written.
+// Entry: after dslot, AC = dkDev.
+// Exit: to ic1, icI, icLim and icUq set.
+// Reached by jmp; uses no K0.
+icdev,  jda mfdev
+        jmp i [error:0]
+        lac i [dkDev:0]
+        add [FIRSTINUM-1]
+        dac i [icI:0]
+        lac mP
+        add [MNIBLK]
+        dac icvQ
+        lac i icvQ
+        mul [INOPB]
+        scr 1s
+        dio icvN            // its i-nodes, from IO
+        lac icvN
+        sub [DVINUM]
+        spa                 // skip if past what a dino holds
+        jmp ic2
+        law DVINUM
+        dac icvN
+ic2,    lac icvN
+        add i [dkDev:0]
+        dac i [icLim:0]
+        lac mP
+        add [MUNIQ]
+        dac i [icUq:0]
+        lac mP
+        add [MDIRTY]
+        dac icvQ
+        law 1
+        dac i icvQ
+        dac i [nDirty:0]
+        jmp i [ic1:0]
+
+// nmup -- namei's directory on another device than the drum (s6.ac).
+// ".." in a mounted root goes on from the directory it is mounted on, whose
+// ".." names that directory's parent; nmCross is set.
+// Entry: AC = nmDv.
+// Exit: to nm0, namei the directory mounted on; to nm9 for any other
+//       lookup.
+// Reached by jmp; uses no K0.
+nmup,   lac i [namei:0]
+        and [DVINUM]
+        sas [IDD]           // skip if the device's root
+        jmp i [nm9:0]
+        lac i [nmPtr:0]
+        dac nuP
+        lac [nuDd:.]
+        dac nuQ
+        law i NAMEW
+        dac nuN
+nu1,    lac i nuP
+        sas i nuQ           // skip if the same
+        jmp i [nm9:0]
+        idx nuP
+        idx nuQ
+        isp nuN
+        jmp nu1
+        lac i [nmDv:0]
+        jda mfdev
+        jmp i [nm9:0]       // not mounted, so iget's error
+        lac mP
+        add [MON]
+        dac nuQ
+        lac i nuQ
+        dac i [namei:0]
+        law 1
+        dac i [nmCross:0]
+        jmp i [nm0:0]
+nuDd,   0056056             // ".." as a name
+        0040040
+        0040040
+        0040040
+
+// nmcross -- namei's entry found, with a device mounted (s6.ac); a directory
+// mounted on is crossed to its device's root, and nmCross set.
+// Entry: nmR the entry's dino.
+// Exit: to nm8, nmR the dino found.
+// Reached by jmp; uses no K0.
+nmcross, lac i [nmR:0]
+        jda mfon
+        jmp i [nm8:0]
+        lac i mP
+        ior [IDD]
+        dac i [nmR:0]
+        law 1
+        dac i [nmCross:0]
+        jmp i [nm8:0]
+
+// msave -- the mount entry at mP's system block written back, its unique
+// number made the block's, and the entry made clean.
+// Uses K0.
+// AC and IO are clobbered.  Called via jda.
+msave,  0
+        dap msX
+        jda mload
+        dzm mE+MDIRTY
+        jda mstore
+        lac mE+MDEV
+        dac i [dkDev:0]
+        cla
+        K0(dskrd)
+        lac [dskbuf:0]
+        add [SYSUNIQ]
+        dac msQ
+        lac mE+MUNIQ
+        dac i msQ
+        cla
+        K0(dskwr)
+msX,    jmp .
+
+// mdrop -- the device mxD's blocks gone from the cache and dskbuf, at mount
+// and umount.
+// None is dirty, since mount and umount make the held writes first.
+// AC is clobbered, IO is preserved.  Called via jda.
+mdrop,  0
+        dap mdX
+        lac [DSKBS]
+        dac mxP
+        law i NDSKBS
+        dac mxN
+md1,    lac mxP
+        add [1]
+        dac mxQ
+        lac i mxQ
+        sas mxD             // skip if the device's
+        jmp md2
+        dzm i mxP           // free
+md2,    lac mxP
+        add [DSKBW]
+        dac mxP
+        isp mxN
+        jmp md1
+        lac i [dskdev:0]
+        sas mxD             // skip if dskbuf holds the device's block
+        jmp mdX
+        dzm i [dskaddr:0]
+        dzm i [dskdev:0]
+mdX,    jmp .
+
+// svdev -- syssav's mounted devices (s4.ac).
+// The cache's held writes are made (dsk.ac, dbflush) once the oldest is
+// DBAGE ticks old, and the dirty groups of a tape not mounted written back,
+// as raw writes leave them (tape.ac, tgsave).
+// Then each dirty entry's system block is written.
+// After a flush by age, every tape's dirty groups are written back last
+// (tape.ac, tgsync), a tape's system block's group with them.
+// A dirty group counts as a held write, as dbmark keeps dbSince for it
+// (k4.ac).
+// nDirty is left set while writes are held, so that each call's end looks
+// at their age.
+// It is set after the held writes, so that a call ended in error by one of
+// them comes here again for the rest.
+// The age is nTick less dbSince, both counted round in ones' complement, so
+// the difference is the ticks passed.
+// One with its sign set, past 0377777 ticks (70 minutes), is old too, and
+// -0 is none.
+// Exit: dkDev is another device's.
+// Uses K0.
+// AC and IO are clobbered.  Called via jsp.
+svdev,  dac svR
+#if !NOHOLD
+        dzm svF
+#endif
+        lac i [dbDty:2]
+#if !NOHOLD
+        ior i [GB+TGDTY]
+        ior i [GB+GBW+TGDTY]
+#endif
+        sza i               // skip if a write may be held
+        jmp sv0
+#if !NOHOLD
+        lac i [nTick:0]
+        sub i [dbSince:2]
+        sad [0777777]       // skip unless -0, no tick passed
+        jmp sv0
+        spa                 // skip unless past 0377777 ticks
+        jmp sv9
+        sub [DBAGE]
+        spa                 // skip once DBAGE ticks old
+        jmp sv0
+#endif
+sv9,    jsp i [dbflush:2]
+#if !NOHOLD
+        law 1
+        dac svF
+#endif
+sv0,    jsp i [tgsave:2]    // an unmounted tape's groups written back (tape.ac)
+        lac i [dbDty:2]
+#if !NOHOLD
+        ior i [GB+TGDTY]
+        ior i [GB+GBW+TGDTY]
+#endif
+        dac i [nDirty:0]
+        lac [MTAB]
+        dac svP
+        law i NMOUNT
+        dac svN
+sv1,    lac svP
+        dac mP
+        lac i mP
+        sza i               // skip if in use
+        jmp sv2
+        lac mP
+        add [MDIRTY]
+        dac svQ
+        lac i svQ
+        sza                 // skip unless dirty
+        jda msave
+sv2,    lac svP
+        add [MENT]
+        dac svP
+        isp svN
+        jmp sv1
+#if !NOHOLD
+        lac svF
+        sza i               // skip after a flush by age
+        jmp i svR
+        jsp i [tgsync:2]
+        lac i [dbDty:2]
+        ior i [GB+TGDTY]
+        ior i [GB+GBW+TGDTY]
+        dac i [nDirty:0]
+#endif
+        jmp i svR
+
+// mtspec -- the device of a special file named by a call's path argument.
+// The file must be on the drum, past the device switch, ISPEC, with a
+// device from 1 to NDEV - 1 in its first block word, else error.
+// Entry: AC = the argument.
+// Exit: AC = the device, in bits 1-5; the special file's i-node loaded.
+// Uses K0.
+// IO is clobbered.  Called via jda.
+mtspec, 0
+        dap mtX
+        lac mtspec
+        K0(namep)
+        K0(iget)
+        lac i [iFlags:0]
+        and [ISPEC]
+        sza i               // skip if a special file
+        jmp i [error:0]
+        lac i [ii:0]
+        and [DVDEV]
+        sza                 // skip if on the drum
+        jmp i [error:0]
+        lac i [ii:0]
+        sub [DVTABN]
+        spa                 // skip if past the device switch
+        jmp i [error:0]
+        lac i [iDskps:0]
+        sma sza i           // skip if 1 or more
+        jmp i [error:0]
+        sub [NDEV]
+        sma                 // skip if a device
+        jmp i [error:0]
+        lac i [iDskps:0]
+        ral 6s
+        ral 6s
+mtX,    jmp .
+
+// sysMount -- sys mount; special; dir, the device of special mounted on the
+// directory dir, from then on dir's name reaching the device's root.
+// The super-user's only.
+// dir must be a directory, not a root nor one mounted on already.
+// The device must not be mounted already, a mount entry must be free, and
+// the device's system block must describe a file system that fits it, with
+// a directory for its root; else error and nothing is changed.
+sysMount,
+        K0(arg)
+        dac mxA
+        K0(arg)
+        dac mxB
+        lac i [uUid:0]
+        sza                 // skip if the super-user, uid 0
+        jmp i [error:0]
+        lac mxA
+        jda mtspec
+        dac mxD
+        jda mfdev
+        jmp mx1
+        jmp i [error:0]     // mounted already
+mx1,    lac mxB
+        K0(namep)
+        dac mxO
+        and [DVINUM]
+        sad [IDD]           // skip unless a root, or a directory mounted on
+        jmp i [error:0]
+        lac mxO
+        K0(iget)
+        lac i [iFlags:0]
+        and [IDIR]
+        sza i               // skip if a directory
+        jmp i [error:0]
+        cla
+        jda mfdev           // a free entry
+        jmp i [error:0]
+// The held writes are made.
+// The device's blocks in the cache, and a tape's groups, are dropped, and a
+// tape's drive selected afresh, so that a tape the operator has changed is
+// read anew (tape.ac, tgnew).
+// Then the device's system block is read, its layout checked.
+        jsp i [dbflush:2]
+        jda mdrop
+        lac mxD
+        dac i [tgUd:2]
+        jsp i [tgnew:2]
+        lac mxD
+        dac i [dkDev:0]
+        cla
+        K0(dskrd)
+        lac [dskbuf:0]
+        dac i [cpSrc:0]
+        lac [mE:.]
+        add [MMAP]
+        dac i [cpDst:0]
+        law 5
+        K0(copy)
+        lac [dskbuf:0]
+        add [SYSUNIQ]
+        dac mxP
+        lac i mxP
+        dac mE+MUNIQ
+        lac mxD
+        jda dvcount
+        dac mxN
+        lac mE+MLAST
+        sma sza i           // skip if 1 or more
+        jmp i [error:0]
+        sub mxN
+        sma                 // skip if within the device
+        jmp i [error:0]
+        lac mE+MNIBLK
+        sma sza i           // skip if 1 or more
+        jmp i [error:0]
+        lac mE+MMAPN
+        sma sza i           // skip if 1 or more
+        jmp i [error:0]
+        lio mE+MLAST
+        cla
+        scl 1s              // div wants the dividend shifted left one
+        div [MAPBITS]
+        hlt                 // never, since the divisor is not 0
+        add [1]
+        dac mE+MMAPW        // the map's words, blocks 0 to MLAST
+        lac mE+MMAPN
+        ral 6s
+        sub mE+MMAPW
+        spa                 // skip if the map's blocks hold its words
+        jmp i [error:0]
+// its root, i-number 4 at its place in the i-node blocks, a directory
+        lac mE+MIBLK
+        add [IDD/INOPB]
+        K0(dskrd)
+        lac [dskbuf:0]
+        add [(IDD-((IDD/INOPB)*INOPB))*INOSZ]
+        dac mxP
+        lac i mxP
+        and [IUSED+IDIR]
+        sas [IUSED+IDIR]    // skip if a directory in use
+        jmp i [error:0]
+        lac mxD
+        dac mE+MDEV
+        lac mxO
+        dac mE+MON
+        dzm mE+MDIRTY
+        dzm mE+MALMW
+        jda mstore
+        idx i [nMount:0]
+        jmp i [okexit:0]
+
+// sysUmount -- sys umount; special, the device of special unmounted.
+// The cache's held writes are made, its system block written if it
+// changed, its blocks gone from the cache and dskbuf, and its entry freed.
+// It proceeds while the device is in use, as V1's did; a file still open
+// there, or a current directory there, is error from then on (igdev).
+// The super-user's only; a device not mounted is error.
+sysUmount,
+        K0(arg)
+        dac mxA
+        lac i [uUid:0]
+        sza                 // skip if the super-user, uid 0
+        jmp i [error:0]
+        lac mxA
+        jda mtspec
+        dac mxD
+        jda mfdev
+        jmp i [error:0]     // not mounted
+        jsp i [dbflush:2]   // before its buffers are freed (dsk.ac)
+        lac mP
+        add [MDIRTY]
+        dac mxP
+        lac i mxP
+        sza                 // skip unless dirty
+        jda msave
+        lac mxD             // a tape's dirty groups written back (tape.ac)
+        dac i [tgUd:2]
+        jsp i [tgumnt:2]
+        jda mdrop
+        dzm i mP
+        lac mP
+        add [MON]
+        dac mxP
+        dzm i mxP
+        lac i [nMount:0]
+        sub [1]
+        dac i [nMount:0]
+#if IKNODROP != 3
+        dzm i [igK:0]       // a dino there names nothing after this (s6.ac, iget)
+#endif
+        jmp i [okexit:0]
+
+// stmode -- seek's and tell's whence and offset (k4.ac, seektell).
+// V1's whence 3 to 5 are 0 to 2 with the offset in blocks, 64 words or 128
+// bytes, on an ordinary file (V1's manual, seek (II)).
+// On a device's special file every whence counts in blocks, the end being
+// the device's last block's next (V1's manual, rf0 (IV)), and seek is made
+// here, the offset set without the end's bound, before the start an error.
+// Entry: finac's i-node and file loaded, uBase the offset and uLimit
+//        whence.
+// Exit: back through the jsp's AC, uBase and uLimit made 1970's, uBase in
+//       the caller's unit; for a device's tell, to stX with AC the place; a
+//       device's seek ends the call.
+// AC is clobbered, IO is preserved.  Called via jsp i.
+stmode, dac smR
+        dzm smB
+        lac i [uLimit:0]
+        sub [3]
+        spa                 // skip if 3 or more
+        jmp sm1
+        sub [3]
+        sma                 // skip if 5 or less
+        jmp sm1
+        lac i [uLimit:0]
+        sub [3]
+        dac i [uLimit:0]
+        law 1
+        dac smB             // in blocks
+sm1,    lac i [iFlags:0]
+        and [ISPEC]
+        sza i               // skip if a special file
+        jmp sm3
+        lac i [ii:0]
+        sub [DVTABN]
+        spa                 // skip if a device's
+        jmp sm3
+        lac i [uLimit:0]
+        sza i               // skip unless from the start
+        jmp sm7
+        sas [1]             // skip if from the offset
+        jmp sm6
+        lac i [fBadd:0]
+        jmp sm7
+sm6,    lac i [iDskps:0]
+        ral 6s
+        ral 6s
+        jda dvcount
+sm7,    dac smP
+        lac i [sysN:0]
+        sas [SYSSEEK]       // skip if seek
+        jmp sm8
+        lac smP
+        add i [uBase:0]
+        spa                 // skip unless before the start
+        jmp i [error:0]
+        dac i [fBadd:0]
+        dac i [uAc:0]
+        K0(fput)
+        jmp i [sysexit:0]
+sm8,    lac smP
+        jmp i [stX:016]     // tell, where sysTell takes uBase less it
+sm3,    lac smB
+        sza i               // skip if in blocks
+        jmp i smR
+        lac i [uBase:0]
+        ral 6s              // blocks to words
+        dac i [uBase:0]
+        lac i [uUnit:0]
+        sza i               // skip if the caller counts bytes
+        jmp i smR
+        lac i [uBase:0]
+        ral 1s              // and words to bytes
+        dac i [uBase:0]
+        jmp i smR
+
+// rawio -- read and write on a device's special file (s3.ac, devcode), V1's
+// raw device, in blocks (V1's manual, rf0 (IV)).
+// The transfer starts at word 0 of the block the offset names and moves the
+// count's words, block after block, through the cache, to the device's end.
+// The offset goes on by the blocks touched, at least one, and AC is the
+// words moved.
+// A start past the end is error.
+// The drum's block 0 reads as rblk gives it, sysdata then zeros, and its
+// block 1 as zeros.
+// Its map blocks are the kernel's map (k1.ac, sysRblk and sysWblk), and
+// writing block 0 or 1 is error.
+// A partial block written keeps the rest of its words.
+// A caller that counts bytes gives and gets bytes, an odd count an error.
+// Entry: the file's i-node and open file loaded; rwBase, uCount set.
+// Reached by jmp; it ends the call.
+rawio,  lac i [ii:0]
+        and [DVDEV]
+        sza                 // skip if on the drum, where special files are
+        jmp i [error:0]
+        lac i [iDskps:0]
+        spa                 // skip unless negative
+        jmp i [error:0]
+        sub [NDEV]
+        sma                 // skip if a device
+        jmp i [error:0]
+        lac i [iDskps:0]
+        ral 6s
+        ral 6s
+        dac rxD
+        jda dvcount
+        dac rxE
+        lac i [fBadd:0]
+        dac rxB
+        sub rxE
+        sma                 // skip if within the device
+        jmp i [error:0]
+        lac i [rwBase:0]
+        dac rxP
+        lac i [uCount:0]
+        dac rxL
+        lac i [uUnit:0]
+        sza i               // skip if the caller counts bytes
+        jmp rx0
+        lac rxL
+        and [1]
+        sza                 // skip unless the count is odd
+        jmp i [error:0]
+        lac rxL
+        sar 1s              // the words
+        dac rxL
+rx0,    dzm rxT
+rx1,    lac rxL
+        sub [BLKW]
+        spa                 // skip if a whole block's words are left
+        jmp rx2
+        law BLKW
+        jmp rx3
+rx2,    lac rxL
+rx3,    dac rxN
+        lac rxD
+        dac i [dkDev:0]
+        lac i [fFlags:0]
+        and [FWRITE]
+        sza                 // skip for a read
+        jmp rx4
+        lac rxB
+        jda blkrd
+        jmp rx5
+rx4,    lac rxB
+        jda blkwr
+rx5,    lac rxP
+        add rxN
+        dac rxP
+        lac rxT
+        add rxN
+        dac rxT
+        idx rxB
+        lac rxL
+        sas rxN             // skip if this block took the last words
+        jmp rx6
+        jmp rx7
+rx6,    sub rxN
+        dac rxL
+        lac rxB
+        sad rxE             // skip unless the device's end
+        jmp rx7
+        jmp rx1
+rx7,    lac rxB
+        dac i [fBadd:0]
+        lac i [uUnit:0]
+        sza i               // skip if the caller counts bytes
+        jmp rx8
+        lac rxT
+        ral 1s              // words to bytes
+        dac rxT
+rx8,    lac rxT
+        dac i [uAc:0]
+        K0(fput)
+        jmp i [sysexit:0]
+
+// blkrd -- rxN words of block AC of device rxD to rxP, for rawio.
+// Uses K0.
+// AC and IO are clobbered.  Called via jda.
+blkrd,  0
+        dap bkrX
+        lac rxN
+        sza i               // skip if words are wanted
+        jmp bkrX
+        lac rxD
+        sza                 // skip on the drum
+        jmp bkr2
+        lac blkrd
+        sub [FSFIRST]
+        sma                 // skip for block 0 or 1
+        jmp bkr1
+        lac rxP
+        dac i [cpDst:0]
+        lac rxN
+        K0(copyz)
+        lac blkrd
+        sza                 // skip for the system block
+        jmp bkrX
+        lac [sysdata:0]
+        dac i [cpSrc:0]
+        lac rxP
+        dac i [cpDst:0]
+        lac rxN
+        sub [SYSDLEN]
+        spa                 // skip if the system block's words or more
+        jmp bkr4
+        law SYSDLEN
+        jmp bkr5
+bkr4,   lac rxN
+bkr5,   lsm                 // the break routine adds to sTim
+        K0(copy)
+        esm
+        jmp bkrX
+bkr1,   lac blkrd
+        jda mapptr          // k1.ac
+        jmp bkr2
+        jmp bkr3            // a map block, its words in FMAP
+bkr2,   lac blkrd
+        K0(dskrd)
+        lac [dskbuf:0]
+bkr3,   dac i [cpSrc:0]
+        lac rxP
+        dac i [cpDst:0]
+        lac rxN
+        K0(copy)
+bkrX,   jmp .
+
+// blkwr -- rxN words from rxP to block AC of device rxD, for rawio.
+// Uses K0.
+// AC and IO are clobbered.  Called via jda.
+blkwr,  0
+        dap bkwX
+        lac rxN
+        sza i               // skip if words are given
+        jmp bkwX
+        lac rxD
+        sza                 // skip on the drum
+        jmp bkw2
+        lac blkwr
+        sub [FSFIRST]
+        spa                 // skip unless block 0 or 1, the kernel's
+        jmp i [error:0]
+        lac blkwr
+        jda mapptr
+        jmp bkw2
+        dac i [cpDst:0]     // a map block, the kernel's, written at the call's exit
+        lac rxP
+        dac i [cpSrc:0]
+        lac rxN
+        K0(copy)
+        dzm i [savblk:0]
+        law 1
+        dac i [uKch:0]
+        dzm i [alMw:0]
+        jmp bkwX
+bkw2,   lac rxN
+        sad [BLKW]          // skip unless the whole block
+        jmp bkw3
+        lac blkwr
+        K0(dskrd)           // the rest of its words kept
+bkw3,   lac rxP
+        dac i [cpSrc:0]
+        lac [dskbuf:0]
+        dac i [cpDst:0]
+        lac rxN
+        K0(copy)
+#if IKNODROP != 5
+        dzm i [igK:0]       // it may be an i-node block (s6.ac, iget)
+#endif
+        lac blkwr
+        K0(dskwr)
+bkwX,   jmp .
+
+// The device switch, by i-number (s3.ac, devcode); only a call reads it.
+// One file is a terminal, read for its input and written for its output, as
+// V1's tty0 to tty5.
+// Terminal 0 is 6, terminal 1 14, terminal k from 2 17 + 2(k - 2); keyboard
+// (7) and display (12) are terminal 1's too.
+// The paper tape is 8, V1's ppt.
+// In V1's tree, 1970's output files' i-numbers, ttyout (11), pptout (13)
+// and tty2out (18) on, are no device's.
+// No entry names them, and icreat makes no file below FIRSTINUM.
+// 0 is no device.
+dvTab,  0                   // 0
+        0                   // 1
+        0
+        0                   // 3 /etc, 1970's system
+        0                   // 4 dd, the root
+        0
+        DVTTY               // 6 tty0, 1970's ttyin
+#if NTERM > 1
+        DVTTY+1             // 7 keyboard
+#else
+        0
+#endif
+        DVPPT               // 010 ppt, 1970's pptin
+        0
+        0
+        0                   // 013, 1970's ttyout
+#if NTERM > 1
+        DVTTY+1             // 014 display
+#else
+        0
+#endif
+        0                   // 015, 1970's pptout
+#if NTERM > 1
+        DVTTY+1             // 016 tty1
+#else
+        0
+#endif
+        0
+        0
+#if NTERM > 2
+        DVTTY+2             // 021 tty2, 1970's tty2in
+#else
+        0
+#endif
+        0                   // 022, 1970's tty2out
+#if NTERM > 3
+        DVTTY+3             // 023 tty3
+#else
+        0
+#endif
+        0                   // 024
+#if NTERM > 4
+        DVTTY+4             // 025 tty4
+#else
+        0
+#endif
+        0                   // 026
+#if NTERM > 5
+        DVTTY+5             // 027 tty5
+#else
+        0
+#endif
+        0                   // 030
+        0                   // 031
+        0
+        0
+        0
+        0
+        0
+        0
+        0                   // 040
+dvTabE,
+assert dvTabE-dvTab == DVTABN, "the device switch covers i-numbers 0 to 32"
+
+// The words of the code here.
+mP,     0                   // the mount entry found, a 16-bit address
+mE,                         // and a copy of it
+table MENT
+mfO,    0
+mfK,    0
+mfP,    0
+mfN,    0
+moS,    0
+moD,    0
+moN,    0
+igvD,   0
+igvQ,   0
+ckvN,   0
+axW,    0
+axB,    0
+axP,    0
+axV,    0
+axK,    0
+axM,    0
+axN,    0
+fxN,    0
+fxW,    0
+fxK,    0
+fxM,    0
+fxB,    0
+fxP,    0
+icvQ,   0
+icvN,   0
+nuP,    0
+nuQ,    0
+nuN,    0
+msQ,    0
+svR,    0
+svP,    0
+svN,    0
+svQ,    0
+#if !NOHOLD
+svF,    0                   // nonzero once svdev's flush by age is made
+#endif
+mxA,    0
+mxB,    0
+mxD,    0
+mxO,    0
+mxP,    0
+mxN,    0
+mxQ,    0
+smR,    0
+smB,    0
+smP,    0
+rxD,    0
+rxE,    0
+rxB,    0
+rxP,    0
+rxL,    0
+rxT,    0
+rxN,    0

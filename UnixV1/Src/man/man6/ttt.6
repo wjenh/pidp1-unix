@@ -1,0 +1,61 @@
+.pa 1
+.he '12/6/26''TTT (VI)'
+.ti 0
+NAME		ttt, dttt  --  4x4x4 tic-tac-toe
+.sp
+.ti 0
+SYNOPSIS	ttt
+.br
+dttt
+.sp
+.ti 0
+DESCRIPTION	ttt
+is 1970's three-dimensional X's and O's:
+a cube of four planes of four rows of four cells,
+won by four in a line in any direction.
+The player moves first.
+Among moves it rates equal, ttt chooses at random.
+.sp
+At the terminal, ttt types "move";
+the player types a cell as three digits, each 0 to 3,
+and a new line.
+A cell taken, or any other line, brings "move" again.
+ttt types its own move as three digits in the same way.
+When it finds a win it can force, it types "i win"
+and then the moves of its win.
+When either side has four in a line ttt types "exit"
+and ends.
+.sp
+dttt, another name for ttt, plays on the Type 340 display.
+The board is drawn as four planes of cells,
+with two buttons, MOVE and EXIT, words to touch
+with the light pen.
+The player touches a cell's dot with the pen, which makes
+it blink, and then MOVE to play it.
+The last two moves blink.
+EXIT ends dttt at any time;
+at the end of a game the winning line blinks,
+and dttt ends at the next button.
+Sense switches 1 to 6 act as MOVE.
+.sp
+The interrupt key, DEL or ctrl-C, also ends either.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	display (IV)
+.sp
+.ti 0
+DIAGNOSTICS	At an end of file at the terminal ttt writes a core
+image and ends.
+.sp
+.ti 0
+BUGS		This ttt is 1970's game, not V1's ttt,
+a learning game of the same name.
+.sp
+An answer takes up to about 20 seconds at the terminal,
+about 7 on the display.
+.sp
+.ti 0
+OWNER		ken

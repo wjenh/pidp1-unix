@@ -1,0 +1,63 @@
+.pa 1
+.he '12/6/26''SYS READ (II)'
+.ti 0
+NAME		read  --  read from file
+.sp
+.ti 0
+SYNOPSIS	(file descriptor in AC)
+.br
+sys	read; buffer; nchars	" read = 4
+.br
+(nread in AC)
+.sp
+.ti 0
+DESCRIPTION	A file descriptor is a word
+returned from a successful open call.
+.sp
+buffer is the location of nchars contiguous
+bytes into which the input will be placed,
+two bytes a word, the first in the left half
+of buffer's first word.  It is not guaranteed
+that all nchars bytes will be read, however;
+for example
+if the file refers to a terminal at most one line
+will be returned.
+In any event the number of bytes read is returned
+in AC.
+If the last byte read is the left half of a word,
+the right half is set to 0.
+.sp
+If AC returns with value 0, then
+end-of-file has been reached.
+.sp
+A program as1 makes counts in words:
+nchars is a count of words, and so is nread,
+and a terminal gives it one character a call,
+in the left half of the word.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	open
+.sp
+.ti 0
+DIAGNOSTICS	As mentioned,
+AC is 0 on return when the end of the file has been reached.
+If the read was otherwise unsuccessful
+AC is -1 (0777776).  Many conditions, all rare,
+can generate an error:
+bad buffer address (one not ending within the caller's bank),
+preposterous nchars (a negative one),
+file descriptor not that of
+an input file (not open, or open for writing).
+.sp
+.ti 0
+BUGS		On a device's special file (drum (IV), dsk (IV), tap (IV))
+an odd nchars is an error, where V1's devices took any count.
+.sp
+A file still open on a device unmounted since
+reads as an error.
+.sp
+.ti 0
+OWNER		ken, dmr

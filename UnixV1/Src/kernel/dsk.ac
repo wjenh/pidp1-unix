@@ -1,0 +1,886 @@
+// The IBM 1301's driver, devices 1 to 10, /dev/dsk0 to dsk9, the 1301's
+// modules 0 to 9.
+// Each module is formatted by the host six-bit with twelve 64-word records
+// a track, block b record b mod 12 + 1 of track b / 12.
+// Bank 2, from B2CODE, read in by the boot from field 30, past bank 1's code
+// (boot/boot.am1, and v0fs, which builds the drum).
+// Needs unix.ah.
+//
+// The conventions of bank 1's code (k1.ac) hold here.
+// A bank 0 word is reached by "lac i [sym:0]", a bank 0 label by "jmp i
+// [sym:0]", and a pointer here to a word here is 16 bits, "sym:.".
+// No bank 0 routine is called, since dkio is reached from dskio, which bank
+// 1 calls by K0, so fcall may not be entered again.
+// twait is reached through twfar (hold.ac) and wakeup is copied as wake2.
+// A routine here calls another here by jda.
+//
+// One operation runs at a time, a track read or a record write, stepped by
+// the break routine (s7.ac, through rsbrk) at each of the 1301's signals,
+// which break the one channel once each.
+// The steps are the access sought to the track (DSEK) unless its head is the
+// one selected already, the attention waited for unless it came with the
+// seek's end, the order (DVTN for a read, DVSR for a write), then the data.
+// dkAsy is the operation's state, 0 while none runs.
+// Every state is odd, so that the hold waits on its low bit as on the drum's
+// busy bit (hold.ac, twA).
+// An unusual end, or a read that does not move exactly a track's 768 words
+// of the 769 asked, is an error.
+// The head is then forgotten and the operation started again from its seek,
+// ten tries, then dkFail.
+//
+// A read is of the whole track, into one of NTB track buffers, and a block
+// is copied from the buffer, so the track's other blocks are read with no
+// wait.
+// A miss restarts the call, as the drum's cache restarts it (k1.ac, rsmiss).
+// When the call has changed nothing (uKch) and has not been restarted once
+// already (uRsd), the read starts and the call is abandoned, asleep on dkW,
+// to be made again when the read ends.
+// It is once a call, so that a call reading more tracks than the buffers
+// hold still ends, since made again, it holds.
+// Otherwise, and for every write, the call holds the kernel while the
+// operation runs (hold.ac), other processes running in their code.
+// A write goes through to any track buffer holding its track.
+//
+// The tape's operations share this driver's (tape.ac); one runs at a time
+// over both devices, dkAsy MTOP while it does.
+//
+// The cache's held writes are here too, since they are a 1301 module's, and
+// a tape's (tape.ac, tgio).
+// A write dskwr's caller asks to hold (dwCls) is not made; dskwr marks its
+// buffer with the class (k4.ac, dbmark).
+// dbflush makes every such write, in the classes' order, when no clean
+// buffer is left to take (k4.ac, dbclean), at mount, umount and sync, when a
+// terminal read is about to sleep (tty.ac), and at a call's end once the
+// oldest is DBAGE ticks old (dev.ac, svdev).
+//
+// -DDKSHARE is a test build whose running operation is stepped by the
+// request's words, not by separate ones (dkstart), so that a read entering
+// meanwhile mis-tags its track buffer.
+
+#ifdef DKSHARE
+#define opTrk   dkTrk
+#define opSlP   dkSelP
+#define opTag   dkTag
+#endif
+
+// dkio -- devio's transfer on a 1301 module (dev.ac), or a tape's, which
+// goes to its driver (tape.ac, tgio).
+// Entry: window open, AC = dkDev, the block in dskio, dioWr and dsCore set.
+// Exit: to dskio's return; error after ten tries.
+// Reached by jmp.
+dkio,   dac dkDv
+        sub [DEVTAP1<<014]
+        sma                 // skip for a 1301 module
+        jmp tgio
+        lac i [dioWr:0]
+        sza                 // skip for a read
+        jmp dkw
+        lac i [dskio:0]
+        jda dkset           // the request's words; a restart's read may run,
+        lac i [dsCore:0]    // stepped by separate ones (dkstart)
+        dac dkCore
+// a read
+dkr,    jda dkfind
+        sza i               // skip if a track buffer holds the track
+        jmp dkr2
+        add dkOff
+        dac kcS
+        lac dkCore
+        dac kcD
+        jda dkcpy
+        idx dkHits
+        jmp i [dsX:0]
+dkr2,   lac i [uKch:0]
+        ior i [uRsd:0]
+        sza                 // skip if the call may restart
+        jmp dkr4
+        lsm
+        lac dkAsy
+        sza                 // skip unless an operation runs
+        jmp dkab            // asleep until it ends, then the call again
+        jda dkstart
+        lac dkAsy
+        sza i               // skip if it started
+        jmp dkr3
+        law 1
+        dac i [uRsd:0]
+        idx dkRsts
+// The call abandoned, its PC back at its cal, its AC the one cal left at its
+// 0100, its IO in uMq as sysent took it, the overflow flag clear.
+// dskbuf holds no block, since dskrd named it the block's before dskio.
+// dskaddr and dskdev are both set 0, the drum's block 0, which dskrd never
+// takes (as umount leaves them), so that the call made again reads the
+// block.
+dkab,   lac i [uRet:0]
+        sub [1]
+        and [07777]
+        dac i [uPc:0]
+        lac i [uBank:0]
+        ior [FRAME]
+        dac dkT
+        lac i dkT
+        dac i [uAc:0]
+        dzm i [uOv:0]
+        dzm i [dskaddr:0]
+        dzm i [dskdev:0]
+        lac [dkW:.]
+        jmp i [rsab:0]
+dkr3,   esm                 // not started, ten refusals
+        jmp i [error:0]
+// The call holds, the last operation's end waited for, and the track
+// buffers searched again, since it may have read this track; then the read.
+dkr4,   jda dkwt
+        jda dkfind
+        sza i               // skip if a track buffer holds the track
+        jmp dkr5
+        jmp dkr
+dkr5,   lsm
+        jda dkstart
+        jda dkwt
+        lac dkFail
+        sza                 // skip unless it failed
+        jmp i [error:0]
+        jmp dkr
+// A write, deferred when dskwr's caller asks (dwCls), dskwr then marking its
+// buffer (dbmark), else made at once, holding.
+dkw,    lac i [dwCls:0]
+        sza                 // skip unless deferred
+        jmp i [dsX:0]
+        lac i [dskio:0]
+        dac wtB
+        lac i [dsCore:0]
+        dac wtC
+        jda dkwrt
+        sza                 // skip if written
+        jmp i [error:0]
+        jmp i [dsX:0]
+
+// dkset -- the operation's place, dkDv's module and its head's word, and
+// block AC's track and record, the track buffers' tag for it and the
+// record's first word in the track.
+// Entry: AC = the block; dkDv set.
+// AC and IO are clobbered.  Called via jda.
+dkset,  0
+        dap ktX
+        lac dkDv
+        ral 6s              // the device, 1 to 10
+        sub [1]
+        dac dkMod
+        add [dkSel:.]
+        dac dkSelP
+        lio dkset           // the block, for its track and record
+        cla
+        scl 1s              // div wants the dividend shifted left one
+        div [DKRECS]
+        hlt                 // never, since the divisor is not 0
+        dac dkTrk
+        dio dkRec
+        lac dkMod
+        ral 7s
+        ral 7s              // the module in bits 0-3, the track in 4-17
+        ior dkTrk
+        dac dkTag
+        lac dkRec
+        ral 6s              // the record's first word in the track
+        dac dkOff
+ktX,    jmp .
+
+// dkwrt -- write a block to a 1301 module, holding.
+// The last operation's end is waited for, then the record written from wtC,
+// and any track buffer that holds its track brought up to date.
+// The operation's words are set only once the last operation has ended,
+// since the break routine steps that one by them.
+// Entry: dkDv = the device, wtB = the block, wtC = its words' 16-bit
+//        address.
+// Exit: AC = 0 when written, else nonzero.
+// IO is clobbered.  Called via jda.
+dkwrt,  0
+        dap wtX
+        jda dkwt
+        lac wtB
+        jda dkset
+        lac wtC
+        dac dkCore
+        law 1
+        dac dkWr
+        lsm
+        jda dkstart
+        jda dkwt
+        dzm dkWr            // a read's again, since dkWr is set only while a write runs
+        lac dkFail
+        sza                 // skip unless it failed
+        jmp wtX
+        idx dkWrts
+        jda dkfind
+        sza i               // skip if a track buffer holds the track
+        jmp wtX             // AC = 0
+        add dkOff
+        dac kcD
+        lac dkCore
+        dac kcS
+        jda dkcpy
+        cla
+wtX,    jmp .
+
+// dbflush -- make the cache's held writes, the dirty buffers written to
+// their 1301 modules, or a tape's group buffers (tape.ac, tgwrt), class by
+// class.
+// The classes are the files' data, the new blocks' zeros, the indirect
+// blocks, the map blocks, the i-node blocks, the directory blocks, each
+// buffer made clean before its write.
+// A buffer that does not write after ten tries is dropped from the cache,
+// and once the rest are written the call ends in error.
+// dbP, dkDev, dskbuf and the cache's order are left alone.
+// It is reached through K0 too, so it calls no bank 0 routine.
+// Entry: breaks on.
+// AC and IO are clobbered.  Called via jsp i from any bank.
+dbflush, dac fsR
+        lac dbDty
+        sza i               // skip if a buffer may be dirty
+        jmp i fsR
+        dzm dbDty
+        law DWDATA
+        dac fsC
+fs1,    lac [DSKBS]
+        dac fsP
+        law i NDSKBS
+        dac fsN
+fs2,    lac fsP
+        add [DBCLS]
+        dac fsQ
+        lac i fsQ
+        sas fsC             // skip if of this class
+        jmp fs3
+        dzm i fsQ           // clean
+        lac i fsP
+        dac wtB             // its block
+        lac fsP
+        add [1]
+        dac fsQ
+        lac i fsQ
+        dac dkDv            // its device
+        idx fsQ
+        dac wtC             // its words
+        lac dkDv
+        sub [DEVTAP1<<014]
+        sma                 // skip for a 1301 module
+        jmp fs4
+        jda dkwrt
+        jmp fs5
+fs4,    jda tgwrt           // a tape's
+fs5,    sza i               // skip if it failed
+        jmp fs3
+        dac fsE
+        dzm i fsP           // dropped
+fs3,    lac fsP
+        add [DSKBW]
+        dac fsP
+        isp fsN
+        jmp fs2
+        idx fsC
+        sas [DWDIR+1]       // skip after the last class
+        jmp fs1
+        lac fsE
+        dzm fsE
+        sza                 // skip unless a write failed
+        jmp i [error:0]
+        jmp i fsR
+assert DWDATA == 1 && DWZERO == DWDATA+1 && DWIND == DWZERO+1, "dbflush takes the classes in turn"
+assert DWMAP == DWIND+1 && DWINO == DWMAP+1 && DWDIR == DWINO+1, "dbflush takes the classes in turn"
+
+// dkfind -- the track buffer holding dkTag, made the most recent; the other
+// is the one a read fills next.
+// Exit: AC = its first word's 16-bit address, 0 for none.
+// IO is preserved.  Called via jda.
+dkfind, 0
+        dap kfX
+        lac dkTag
+        sad dkTg0
+        jmp kf0
+        sad dkTg1
+        jmp kf1
+        cla
+        jmp kfX
+kf0,    law 1
+        dac dkLru
+        lac [TBUF]
+        jmp kfX
+kf1,    dzm dkLru
+        lac [TBUF+TBW]
+kfX,    jmp .
+assert NTB == 2, "dkfind and dkstart keep two track buffers"
+
+// dkcpy -- copy BLKW words from kcS to kcD, both 16-bit pointers, advanced
+// past them.
+// AC is clobbered, IO is preserved.  Called via jda.
+dkcpy,  0
+        dap kcX
+        law i BLKW
+        dac kcN
+kc1,    lac i kcS
+        dac i kcD
+        idx kcS
+        idx kcD
+        isp kcN
+        jmp kc1
+kcX,    jmp .
+
+// dkwt -- wait for the operation running, if any, to end.
+// It waits through twait, the kernel held and other processes running in
+// their code, with twait watching dkAsy's low bit in place of the drum's
+// busy bit (hold.ac, twA).
+// Exit: dkAsy is 0, breaks on.
+// AC and IO are clobbered.  Called via jda.
+dkwt,   0
+        dap kwX
+        lac [dkAsy:.]
+        dac i [twA:0]
+        jsp i [twfar:0]
+        lac [hwT:0]         // the drum's busy bit again
+        dac i [twA:0]
+kwX,    jmp .
+
+// dkstart -- start the operation dkWr asks for on dkMod's track dkTrk.
+// A read is of the whole track into the track buffer least recently used,
+// which holds no track until it ends and is then the most recent.
+// A write is of record dkRec from dkCore.
+// The operation takes a separate track, head word and tag (opTrk, opSlP,
+// opTag), by which dkgo and the break routine step it, since a read
+// entering dkio while a restart's read runs sets dkset's words for the
+// entering read's block before it finds the operation running.
+// Its orders are made, its tries set, any signal left unanswered answered,
+// and its first step started (dkgo).
+// Entry: breaks off.
+// Exit: dkAsy set, or 0 with dkFail set after ten refusals.
+// AC and IO are clobbered.  Called via jda.
+dkstart, 0
+        dap kstX
+        lac dkTrk
+        dac opTrk
+        lac dkSelP
+        dac opSlP
+        lac dkTag
+        dac opTag
+        lac dkWr
+        sza                 // skip for a read
+        jmp kst2
+        lac dkLru
+        sza                 // skip if the first buffer is to fill
+        jmp kst1
+        lac [dkTg0:.]
+        dac dkTgP
+        lac [TBUF]
+        dac dkBuf
+        law 1               // the other one next
+        dac dkLru
+        jmp kst3
+kst1,   lac [dkTg1:.]
+        dac dkTgP
+        lac [TBUF+TBW]
+        dac dkBuf
+        dzm dkLru
+kst3,   lac [0777777]       // no track while it fills
+        dac i dkTgP
+        lac [TBW]           // a word more than the track, for the check
+        dac dkCnt
+        lac [S_DVTN<<6]
+        dac dkO2
+        cla                 // no record's identifier
+        jmp kst4
+kst2,   lac dkCore
+        dac dkBuf
+        law BLKW
+        dac dkCnt
+        lac [S_DVSR<<6]
+        dac dkO2
+        lac dkRec           // the record's number, its two BCD digits
+        add [1]
+        jda dv10
+        ral 6s
+        dio dkT
+        ior dkT
+// The orders, dkO1 DSEK to the track, dkO2 DVTN or DVSR on it, each ten
+// six-bit characters, the code, access 0, the module, the track's four BCD
+// digits and the record's identifier, as S_ORDER in ibm1301defs.ah.
+kst4,   dac ksI
+        lac [S_DSEK<<6]
+        dac dkO1
+        lac dkTrk
+        jda dv10
+        dio ksU             // the units
+        jda dv10
+        dio ksT             // the tens
+        jda dv10            // AC = the thousands, IO = the hundreds
+        ral 6s
+        dio ksH
+        ior ksH
+        dac ksH
+        lac dkMod
+        ral 6s
+        ral 6s
+        ior ksH
+        dac dkO1+1
+        dac dkO2+1
+        lac ksT
+        ral 6s
+        ior ksU
+        ral 6s
+        dac dkO1+2
+        dzm dkO1+3
+        lac ksI
+        rar 6s              // the identifier's first character
+        and [077]
+        ior dkO1+2
+        dac dkO2+2
+        lac ksI
+        and [077]
+        ral 6s
+        ral 6s
+        dac dkO2+3
+        law i DKTRIES
+        dac dkTry
+        dzm dkFail
+        S_DEN               // any signal left unanswered
+        idx asyRun
+        jda dkgo
+kstX,   jmp .
+
+// dkgo -- the operation's first step, the order dkO2 if its module's head is
+// on the track, else the seek.
+// A refused command is an error, ten tries, then dkFail and the operation
+// ended.
+// Each try has DKTMO ticks to end (rsbrk, rbT).
+// Entry: breaks off, or the break routine.
+// AC and IO are clobbered.  Called via jda.
+dkgo,   0
+        dap kgX
+        law i DKTMO
+        dac dkTmo
+kg1,    lac i opSlP
+        sas opTrk           // skip if its head is on the track
+        jmp kg2
+        lac [dkO2:.]
+        jda dkord
+        sza                 // skip if started
+        jmp kg3
+        lac [DKORD]
+        dac dkAsy
+        jmp kgX
+kg2,    lac [dkO1:.]
+        jda dkord
+        sza                 // skip if started
+        jmp kg3
+        idx dkSeeks
+        lac [DKSEEK]
+        dac dkAsy
+        jmp kgX
+kg3,    idx dkErrs
+        lac [0777777]       // the head forgotten
+        dac i opSlP
+        isp dkTry
+        jmp kg1
+        law 1
+        dac dkFail
+        jda dkfin
+kgX,    jmp .
+
+// dkord -- send the four-word order at AC through the channel.
+// Exit: AC = 0 if the 1301 took it, else nonzero.
+// IO is clobbered.  Called via jda.
+dkord,  0
+        dap koX
+        lio dkord
+        S_SID
+        lio [4]
+        S_SWD
+        S_DCT
+        dio dkT
+        lac dkT
+        and [S_AREFUSED]
+koX,    jmp .
+
+// dkfin -- the operation ended, so none runs, and the calls asleep on it
+// are woken.
+// Entry: breaks off, or the break routine.
+// AC is clobbered, IO is preserved.  Called via jda.
+dkfin,  0
+        dap knX
+        dzm dkAsy
+        lac asyRun
+        sub [1]
+        dac asyRun
+        lac [dkW:.]
+        dac w2W
+        jda wake2
+knX,    jmp .
+
+// dv10 -- AC divided by ten.
+// Exit: AC = the quotient, IO = the remainder.
+// Called via jda.
+dv10,   0
+        dap kvX
+        lio dv10
+        cla
+        scl 1s              // div wants the dividend shifted left one
+        div [0d10]
+        hlt                 // never, since the divisor is not 0
+kvX,    jmp .
+
+// wake2 -- wake the processes asleep on the sleep word w2W names, as wakeup
+// does (s7.ac), which bank 2 cannot call.
+// Entry: the break routine, or breaks off.
+// Exit: the word cleared.
+// AC is clobbered, IO is preserved.  Called via jda.
+wake2,  0
+        dap w2X
+        lac i w2W
+        sza i               // skip if some process may sleep on it
+        jmp w2X
+        dzm i w2W
+        lac [ulist:0]
+        dac w2P
+        law i NPROC
+        dac w2N
+w21,    lac i w2P
+        and [PSTAT]
+        sas [PNREADY]       // skip if not ready
+        jmp w22
+        lac w2P
+        add [PWCH]
+        dac w2Q
+        lac i w2Q
+        sas w2W             // skip if asleep on this channel
+        jmp w22
+        dzm i w2Q
+        lac i w2P
+        sub [PNREADY-PREADY]
+        dac i w2P
+w22,    lac w2P
+        add [PENT]
+        dac w2P
+        isp w2N
+        jmp w21
+w2X,    jmp .
+
+// rsbrk -- the break routine's asynchronous part, from the break routine
+// (s7.ac), first, while asyRun says an asynchronous transfer runs or the
+// tape moves.
+// The tape's flags are looked at (tape.ac, tgbrk).
+// A restart's drum transfer is seen to its end, its buffer named the
+// block's, or left free after an error, so that the call misses and
+// restarts again, and its sleepers are woken (k1.ac, rsmiss).
+// The 1301's operation is stepped on its signal, which is answered.
+// Entry: the break's words saved, breaks off, the window open.
+// Exit: to bkT in the break routine, its clock.
+// Reached by jmp.
+rsbrk,  lac tgMov
+        sza                 // skip unless the tape moves
+        jda tgbrk
+#if DRUMRESTART
+        lac i [asyBuf:0]
+        sza i               // skip if a restart's drum transfer runs
+        jmp rbD
+        cks
+        dio dkT
+        lac dkT
+        and [CKSDRM]
+        sza                 // skip if it has ended
+        jmp rbD
+        cli
+        t23dra
+        dio dkT
+        lac dkT
+        and [DRERR]
+        sza i               // skip on an error
+        lac i [asyBlk:0]    // no error, the block's number
+        spa                 // skip unless the error bit
+        cla
+        dac rbV
+        lac i [asyBuf:0]
+        dac rbP
+        lac rbV
+        dac i rbP
+        dzm i [asyBuf:0]
+        lac asyRun
+        sub [1]
+        dac asyRun
+        lac [asyW:0]
+        dac w2W
+        jda wake2
+rbD,
+#endif
+        lac dkAsy
+        sza i               // skip if an operation runs
+        jmp rbX
+        sad [MTOP]
+        jmp rbX             // the tape's
+        cks
+        dio dkT
+        lac dkT
+        and [S_CKS]
+        sza i               // skip if the 1301 signals
+        jmp rbT
+        S_DEN
+        dio dkSaw           // the signals answered
+        lac dkSaw
+        and [S_AUEND]
+        sza                 // skip unless an unusual end
+        jmp rbE
+        lac dkAsy
+        sad [DKSEEK]
+        jmp rbS
+        sad [DKATTN]
+        jmp rbA
+        sad [DKORD]
+        jmp rbO
+// the data's end, where a read must have moved the whole track and no more
+        jda rbend
+        lac dkWr
+        sza                 // skip for a read
+        jmp rbF
+        S_RLD
+        dio dkT
+        lac dkT
+        sub dkBuf
+        and [07777]
+        sas [TRKW]          // skip if the track's words moved
+        jmp rbE
+        lac opTag
+        dac i dkTgP         // the buffer holds the track
+        idx dkReads
+rbF,    jda dkfin
+        jmp rbX
+// the seek's end, with the attention if the access was there already
+rbS,    jda rbend
+        lac dkSaw
+        and [S_AATTN]
+#if DKLOSE
+        jda dklose
+#endif
+        sza                 // skip unless the attention came with it
+        jmp rbA1
+        lac [DKATTN]
+        dac dkAsy
+        jmp rbX
+// the attention, the head on the track, and the order
+rbA,    lac dkSaw
+        and [S_AATTN]
+#if DKLOSE
+        jda dklose
+#endif
+        sza i               // skip if the attention
+        jmp rbX
+rbA1,   lac opTrk
+        dac i opSlP
+        lac [dkO2:.]
+        jda dkord
+        sza                 // skip if started
+        jmp rbE
+        lac [DKORD]
+        dac dkAsy
+        jmp rbX
+// the order's end, and the data
+rbO,    jda rbend
+        lio dkBuf
+        S_SID
+        lio dkCnt
+        S_SWD
+        lac dkWr
+        sza                 // skip for a read
+        jmp rbO1
+        S_DRD
+        jmp rbO2
+rbO1,   S_DWR
+rbO2,   dio dkT
+        lac dkT
+        and [S_AREFUSED]
+        sza                 // skip if started
+        jmp rbE
+        lac [DKDATA]
+        dac dkAsy
+        jmp rbX
+// an error, the head forgotten, and the operation from its first step
+// again, ten tries
+rbE,    idx dkErrs
+        lac [0777777]
+        dac i opSlP
+        isp dkTry
+        jmp rbE1
+        law 1
+        dac dkFail
+        jda dkfin
+        jmp rbX
+rbE1,   jda dkgo
+rbX,    jmp i [bkT:0]
+// No signal, so the try has timed out once DKTMO ticks have passed since it
+// began (dkgo), the clock's break coming at least once a tick.
+// An attention or an end that never comes would otherwise leave the
+// operation, and any call holding for it, waiting for ever.
+// S_DRS ends any command the 1301 still runs, keeping the access's motion,
+// and the try is an error.
+// -DDKNOTMO=1 is a test build with no timeout.
+#if DKNOTMO
+rbT,    jmp rbX
+#else
+rbT,    lac i [nTick:0]
+        sad dkLt
+        jmp rbX             // no tick since the last break looked
+        dac dkLt
+        isp dkTmo
+        jmp rbX
+        idx dkTmos
+        S_DRS
+        jmp rbE
+#endif
+
+#if DKLOSE
+// dklose -- a test build's lost attention.
+// The first DKLOSE attentions the driver sees are dropped, as if the 1301
+// had never signaled them.
+// Entry: dklose = the attention bit.
+// Exit: AC = 0 for one dropped, else the bit.
+// IO is preserved.  Called via jda.
+dklose, 0
+        dap dlX
+        lac dklose
+        sza i               // skip if the attention came
+        jmp dlX
+        lac dkLose
+        sza i               // skip while attentions are to be dropped
+        jmp dl1
+        sub [1]
+        dac dkLose
+        cla
+        jmp dlX
+dl1,    lac dklose
+dlX,    jmp .
+dkLose, DKLOSE              // the attentions still to drop
+#endif
+
+// rbend -- when the step waits on an end that has not come (an attention
+// alone), back to the break routine; else return.
+// AC is clobbered, IO is preserved.  Called via jda.
+rbend,  0
+        dap reX
+        lac dkSaw
+        and [S_AEND]
+        sza                 // skip unless the end
+reX,    jmp .
+        jmp rbX
+
+// dkxch -- the track buffers given to the exchange (k1.ac, swapin), whose
+// buffer they are.
+// The operation running is waited for, since it may be filling one, and
+// their tracks forgotten.
+// Entry: breaks on.
+// AC and IO are clobbered.  Called via jsp i.
+dkxch,  dac kiR
+        jda dkwt
+        lac [0777777]
+        dac dkTg0
+        dac dkTg1
+        jmp i kiR
+
+// dkinit -- the cold start's (k3.ac, cold1), the adapter reset, no operation
+// running, no head known, the track buffers empty, the counts cleared; and
+// the tape's driver's (tape.ac, tginit).
+// Entry: breaks off.
+// AC and IO are clobbered.  Called via jsp i.
+dkinit, dac kiR
+        S_DRS
+        lac [dkData:.]
+        dac kcD
+        law i dkDataE-dkData
+        dac kcN
+ki1,    dzm i kcD
+        idx kcD
+        isp kcN
+        jmp ki1
+        lac [0777777]
+        dac dkTg0
+        dac dkTg1
+        lac [dkSel:.]
+        dac kcD
+        law i DKNMOD
+        dac kcN
+ki2,    lac [0777777]
+        dac i kcD
+        idx kcD
+        isp kcN
+        jmp ki2
+        jda tginit
+        jmp i kiR
+
+// the driver's words, from dkData to dkDataE cleared at the cold start
+dkData,
+asyRun, 0                   // the asynchronous transfers running, the 1301's and a restart's
+dkAsy,  0                   // the operation's state, DKSEEK to DKDATA; 0 while none runs
+dkW,    0                   // the sleep word of the calls waiting for it
+dkFail, 0                   // set when the last operation failed
+dkTry,  0                   // its tries left, negative
+dkLru,  0                   // the track buffer a read fills next, 0 or 1
+dkReads, 0                  // the counts, tracks read,
+dkSeeks, 0                  // seeks,
+dkWrts, 0                   // records written,
+dkRsts, 0                   // calls restarted,
+dkErrs, 0                   // errors,
+dkHits, 0                   // blocks taken from a track buffer
+dkTmos, 0                   // tries timed out
+dbDty,  0                   // nonzero while a cache buffer may wait for a held write
+dbSince, 0                  // nTick when dbmark last set dbDty from 0
+fsE,    0                   // dbflush's, nonzero once a write failed
+dkDataE,
+dkTg0,  0                   // the track each buffer holds, as dkTag; 0777777 for none
+dkTg1,  0
+dkSel,                      // each module's head, its track; 0777777 when not known
+table DKNMOD
+dkDv,   0                   // the block asked for (dkset), its device,
+dkMod,  0                   // its module,
+dkTrk,  0                   // track,
+dkRec,  0                   // record, 0 to 11,
+dkOff,  0                   // the record's first word in the track,
+dkTag,  0                   // the module and the track, a track buffer's tag,
+dkWr,   0                   // nonzero while a write is asked for or runs,
+dkCore, 0                   // the block's words, 16 bits,
+dkBuf,  0                   // the channel's words, a track buffer or dkCore,
+dkCnt,  0                   // and their count,
+dkTgP,  0                   // the track buffer's tag word, 16 bits,
+dkSelP, 0                   // the module's head word, 16 bits,
+#ifndef DKSHARE
+opTrk,  0                   // the running operation's track,
+opSlP,  0                   // its module's head word, 16 bits,
+opTag,  0                   // its track buffers' tag (dkstart),
+#endif
+dkO1,   0                   // the seek's order,
+        0
+        0
+        0
+dkO2,   0                   // and the read's or write's
+        0
+        0
+        0
+dkSaw,  0                   // the signals the break answered
+dkTmo,  0                   // the try's ticks left, negative (dkgo, rbT)
+dkLt,   0                   // nTick when rbT last looked
+dkT,    0
+wtB,    0                   // dkwrt's block,
+wtC,    0                   // and its words, 16 bits
+fsR,    0                   // dbflush's return, 16 bits
+fsC,    0                   // the class being written
+fsP,    0
+fsQ,    0
+fsN,    0
+kcS,    0
+kcD,    0
+kcN,    0
+ksI,    0
+ksU,    0
+ksT,    0
+ksH,    0
+w2W,    0                   // wake2's sleep word, 16 bits
+w2P,    0
+w2N,    0
+w2Q,    0
+rbP,    0
+rbV,    0
+kiR,    0                   // dkinit's return, 16 bits

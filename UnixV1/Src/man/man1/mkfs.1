@@ -1,0 +1,45 @@
+.pa 1
+.he '11/3/71''MKFS (I)'
+.ti 0
+NAME		mkfs  --  make file system
+.sp
+.ti 0
+SYNOPSIS	/etc/mkfs special [ cylinders ]
+.sp
+.ti 0
+DESCRIPTION	mkfs
+initializes either a module of the IBM 1301 disk (/dev/dsk0 or /dev/dsk1)
+or a Microtape (/dev/tap1 to /dev/tap8)
+so that it contains an empty file system.
+mkfs or its equivalent must be used before
+a tape or module can be mounted as a file system.
+.sp
+On a module the file system takes the first cylinders,
+25 if the count is left out, 1 to 250, of 480 blocks each.
+On a tape it takes all 2,304 blocks, and no count is given.
+The module must be formatted already: the host formats it,
+and mkfs refuses a module whose cylinders do not read.
+.sp
+In both cases the system block, i-list, and free map
+are initialized, and a root directory containing
+entries for "." and ".." are created.
+A block is 128 bytes.
+.sp
+This program is kept in /etc to avoid inadvertant use and
+consequent destruction of information.
+.sp
+.ti 0
+FILES		/dev/dsk0, /dev/dsk1, /dev/tap1 ... /dev/tap8
+.sp
+.ti 0
+SEE ALSO	--
+.sp
+.ti 0
+DIAGNOSTICS	"Arg count", "Unknown argument", "Open error";
+"?" if a cylinder does not read or a block is not written whole.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

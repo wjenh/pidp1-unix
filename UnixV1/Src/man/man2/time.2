@@ -1,0 +1,36 @@
+.pa 1
+.he '12/6/26''SYS TIME (II)'
+.ti 0
+NAME		time  --  get time of year
+.sp
+.ti 0
+SYNOPSIS	sys	time	" time = 15
+.br
+(time in AC and MQ (IO on the PDP-1))
+.sp
+.ti 0
+DESCRIPTION	time
+returns the time since 00:00:00, January 1
+of the year the system was started in,
+or of the year the time was last set in (stime),
+measured in sixtieths of a second.
+The high order word is in the AC register and the low order
+is in the MQ.
+The count goes on past the year's end.
+.sp
+The calendar time, with its year, is gtime's.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	gtime, stime, date (I)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

@@ -1,0 +1,105 @@
+Unix drum boot
+
+// The drum boot.
+// Read in from paper tape into bank 015, it reads the kernel's image, which
+// v0fs's make -k writes into the drum's fields 28, 29, 30 and 31, and starts
+// the kernel at 0:0100.
+// Field 28 goes into bank 016, field 29 into bank 017, the cold start's.
+// Field 30 goes into bank 2 and then into bank 1, since it holds bank 1's
+// code and, past it, bank 2's (the 1301's and the tape's drivers, from
+// B2CODE), each bank clearing the other's words at the cold start.
+// Then bank 0's comes from field 31.
+// Each is one transfer, starting at its field's word 0 and landing at its
+// bank's 0, so it may wait up to a revolution, 35 ms, for its address.
+// A boot pays that five times, and a start anywhere else would carry the
+// transfer past the bank's end.
+// Ten tries a transfer on a drum error, then a halt with AC = -1.
+// Bank 015 is a core bank, the last, which the kernel gives to a process
+// later; banks 016 and 017 are the kernel's.
+//
+// 08-Dec-2026, Claude: comments cleaned for the release.
+
+#include "../kernel/unix.ah"
+
+bank 015
+0/
+boot,   lsm
+        cbs
+        lac [K4FIELD]       // bank 016's image
+        dac bFld
+        lac [0160000]
+        dac bCore
+        jda bread
+        lac [K3FIELD]       // then bank 017's
+        dac bFld
+        lac [0170000]
+        dac bCore
+        jda bread
+        lac [K1FIELD]       // then bank 2's
+        dac bFld
+        lac [020000]
+        dac bCore
+        jda bread
+        lac [K1FIELD]       // then bank 1's, from the same field
+        dac bFld
+        lac [010000]
+        dac bCore
+        jda bread
+        lac [KFIELD]        // then bank 0's
+        dac bFld
+        dzm bCore
+        jda bread
+        cbs                 // the transfers' end breaks
+        eem
+        jmp i [0100]        // 0:0100, the kernel's cold start
+
+// The fourth and fifth banks are the kernel's, and the boot's bank a core
+// bank.
+assert KBANK3 == 017, "the boot reads bank 017's image"
+assert KBANK4 == 016, "the boot reads bank 016's image"
+assert CBANK0+NCORE-1 == 015, "the boot's bank is the last core bank"
+
+// bread -- read a whole field into a bank, ten tries.
+// Entry: bFld = the field in dia's bits; bCore = the bank's 16-bit base.
+// Exit: a halt with AC = -1 after ten errors.
+// AC and IO are clobbered.  Called via jda.
+bread,  0
+        dap brX
+        law i DRTRIES
+        dac bTry
+b1,     lac bFld
+        ior [DRMRD]         // read the field from its word 0
+        lia
+        dia
+        lio bFld            // a count of 0, the whole field
+        dwc
+        lio bCore
+        dcl
+b2,     cks                 // busy until the last word has moved
+        dio bT
+        lac bT
+        and [CKSDRM]
+        sza
+        jmp b2
+        cli
+        t23dra
+        dio bT
+        lac bT
+        and [DRERR]
+        sza i               // skip on an error
+        jmp brX
+        isp bTry
+        jmp b1
+        law i 1
+        hlt
+        jmp .-1
+brX,    jmp .
+
+bFld,   0
+bCore,  0
+bTry,   0
+bT,     0
+
+constants
+
+start boot:015

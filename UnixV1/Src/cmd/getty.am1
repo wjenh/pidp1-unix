@@ -1,0 +1,225 @@
+getty
+// getty -- V1's /etc/getty, run by init's child for a terminal, its
+// standard input and output the terminal.
+// It sets the terminal raw, types "\nPDP-1 login: " (without V1's ESC and
+// ACK), and reads the name a character at a time, doing the erase "#" and
+// kill "@" itself, the echo the kernel's, as V1's getty echoed the keys as
+// typed.
+// A new line or a CR ends the name.
+// A name with no lower case letter sets the terminal to fold upper case to
+// lower.
+// Every name has its capitals made lower case, as V1's getty did.
+// Then the terminal's mode is set, raw off, and /bin/login runs with the
+// name as its argument.
+// An end of file, the caller gone, ends getty, and init makes another.
+// Left out from V1's are the speeds and the 2741 (DCS2 has neither), and
+// the echo V1's getty made itself.
+// A byte-unit program (FRUNIT, unixsys.ah).
+//
+// 27-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define NAMEMX  037             // the name's characters kept, 31
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+go,     cal SYSQUIT
+        0
+        cal SYSINTR
+        0
+        cla
+        cal SYSSTTY
+        0
+        0
+        TTRAW
+        law prompt
+        jda puts
+        jda flush
+
+// The name, a character a word in name, n of them.
+g1,     dzm n
+g2,     jda getc
+        cal SYSEXIT             // the end of file, the caller gone
+        sad [012]               // skip unless a new line
+        jmp g4
+        sad [015]               // skip unless a CR
+        jmp g4
+        sza i                   // skip unless a NUL, passed over
+        jmp g2
+        sad ['@']               // skip unless the kill
+        jmp g1
+        sas ['#']               // skip if the erase
+        jmp g3
+        lac n
+        sza                     // skip at the name's start
+        sub [1]
+        dac n
+        jmp g2
+g3,     dac c
+        lac n
+        sad [NAMEMX]            // skip unless the name is full
+        jmp g2
+        add [name]
+        dac p
+        lac c
+        dac i p
+        idx n
+        jmp g2
+
+// Folding.
+// Every capital in the name is made lower case.
+// Mode 004 is set unless the name is empty or has a lower case letter.
+g4,     law TTLCASE
+        dac mode
+        lac n
+        sza i                   // skip unless empty
+        dzm mode
+        lac n
+        sza i
+        jmp g7
+        cma
+        dac k
+        law name
+        dac p
+g5,     lac i p
+        sub ['A']
+        spa                     // skip unless below "A"
+        jmp g6
+        sub [032]
+        sma                     // skip if "Z" or below
+        jmp g6
+        lac i p
+        add [040]
+        dac i p
+        jmp g6a
+g6,     lac i p
+        sub ['a']
+        spa
+        jmp g6a
+        sub [032]
+        sma                     // skip if a lower case letter
+        jmp g6a
+        dzm mode
+g6a,    idx p
+        isp k
+        jmp g5
+g7,     lac mode
+        dac md
+        cla
+        cal SYSSTTY
+        0
+        0
+md,     0
+
+// The name as login's argument, four words, space-padded, when it is eight
+// characters or fewer with no space, else a long slot.
+        law name
+        add n
+        dac p
+        dzm i p                 // its NUL
+        lac n
+        sub [011]
+        sma                     // skip if eight or fewer
+        jmp g9
+        dzm j
+g8s,    lac j
+        sad n                   // skip unless past the last
+        jmp g8a
+        add [name]
+        dac p
+        lac i p
+        sad [040]               // skip unless a space, which needs the long form
+        jmp g9
+        idx j
+        jmp g8s
+g8a,    dzm j
+        law lblk+5
+        dac q
+g8,     lac j
+        jda nch
+        ral 9s
+        dac t
+        idx j
+        jda nch
+        ior t
+        dac i q
+        idx j
+        idx q
+        sas [lblk+011]          // skip after the fourth word
+        jmp g8
+        jmp gx
+// The long form, the name packed two a word to its NUL.
+g9,     law name
+        dac p
+        law lpath
+        dac q
+g9a,    lac i p
+        ral 9s
+        dac i q
+        sza i                   // skip unless the NUL
+        jmp g9c
+        idx p
+        lac i p
+        ior i q
+        dac i q
+        lac i p
+        sza i
+        jmp g9c
+        idx p
+        idx q
+        jmp g9a
+g9c,    lac [0400000+lpath]
+        dac lblk+5
+gx,     cal SYSEXEC
+        lnm
+        lblk
+        cal SYSEXIT
+
+// nch -- the name's character at the index in AC, or a space past its end.
+// Exit: AC = the character.
+// IO is preserved.  Called via jda.
+nch,    0
+        dap ncX
+        lac nch
+        sub n
+        sma                     // skip if before the end
+        jmp nc2
+        lac nch
+        add [name]
+        dac r
+        lac i r
+        jmp ncX
+nc2,    law 040
+ncX,    jmp .
+
+j,      0
+r,      0
+n,      0                       // the name's characters
+c,      0
+k,      0
+p,      0
+q,      0
+t,      0
+mode,   0
+lnm,    0400000+lpath0          // /bin/login
+lpath0, ascii "/bin/login"
+prompt, ascii "\nPDP-1 login: "
+lblk,   010                     // login's block, "login", then the name
+        0154157; 0147151; 0156040; 0040040
+        0; 0; 0; 0
+
+#include "bio.ac"
+        constants
+name,                           // the name, a character a word, and its NUL
+        .+(NAMEMX+1)/
+lpath,                          // the name's long form, two a word
+        .+((NAMEMX/2)+1)/
+gettyE,
+assert gettyE <= 07570, "below the argument block"
+start 020000

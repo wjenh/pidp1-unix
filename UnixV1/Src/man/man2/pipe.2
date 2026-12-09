@@ -1,0 +1,61 @@
+.pa 1
+.he '12/6/26''SYS PIPE (II)'
+.ti 0
+NAME		pipe  --  create a pipe
+.sp
+.ti 0
+SYNOPSIS	sys	pipe	" pipe = 39
+.br
+(read descriptor in AC, write descriptor in MQ)
+.sp
+.ti 0
+DESCRIPTION	pipe creates a pipe, a buffer of 768 characters
+with a read end and a write end,
+and returns two file descriptors,
+the two lowest not in use:
+in AC the read end's,
+in MQ (IO on the PDP-1) the write end's.
+What is written on the write end with write
+is read in the same order from the read end with read.
+.sp
+A read takes what the pipe holds, up to its count,
+and does not wait for more.
+A read of an empty pipe waits while a write end is open
+anywhere, and returns 0, the end of file, when none is.
+A write puts all its characters in,
+waiting while the pipe is full.
+The counts are bytes, as read and write count them,
+or words for a program as1 makes.
+.sp
+A write when no read end is open anywhere,
+or one waiting at a full pipe when the last read end closes,
+ends the writer, with no core image,
+unless it catches the interrupt (intr):
+then it is sent to its handler, as for an interrupt.
+So a command whose output is piped to more
+ends when more does.
+.sp
+The ends are passed on by fork and copied by dup;
+the pipe is freed when every end is closed.
+exit closes the process's ends.
+The shell (sh (I)) connects commands this way,
+with "|" or "^".
+.sp
+The system has eight pipes.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	dup, read, write, close, intr, sh (I), more (I)
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) from pipe if no pipe is free
+or fewer than two descriptors are,
+and from a seek or tell on either end.
+.sp
+.ti 0
+BUGS		V1 had no pipes.
+.sp
+.ti 0
+OWNER		--

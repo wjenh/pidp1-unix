@@ -1,0 +1,358 @@
+// The kernel's eighth part, after 1970's s8.s, its data, then the cold
+// start.
+// Bank 0.
+// Needs unix.ah.
+
+// sysdata, the system block's words, read at the cold start and written
+// back when a call changes the free map.
+// Where 1970 kept the free chain's head is the file system's layout, as
+// v0fs writes it.
+// The kernel keeps separate defines, and check compares.
+sysdata,
+sMap,   0                   // the free map's first block, FMAPB
+sMapn,  0                   // its blocks, FMAPN
+sIblk,  0                   // the first i-node block, INODEB
+sNiblk, 0                   // the i-node blocks
+sLast,  0                   // the last block, FSLAST
+table 7                     // spare, zeros
+sUniq,  0                   // the last unique number given an i-node
+sTim,   0                   // the time, high word then low
+        0
+sysdataE,
+assert sysdataE-sysdata == SYSDLEN
+
+// The process table, NPROC entries of PENT words.
+// Then each core bank's holder and each swap field's, a slot plus one, 0
+// while free.
+// Then each slot's pstamp, the tick it last stopped running or came in, for
+// swapin's choice (k1.ac).
+ulist,
+table NPROC*PENT
+bkOwn,
+table NCORE
+fdOwn,
+table NSWAP
+pstamp,
+table NPROC
+ulistE,
+
+// userdata, the running process's state, 1970's layout word for word, and
+// the bank after it in a word 1970 left spare.
+userdata,
+uAc,    0                   // the caller's AC
+uMq,    0                   // the caller's IO, which stands for the MQ
+uRg,
+table 010                   // the program's 010-017, copied by save
+uPc,    0                   // the return address, 12 bits
+uUid,   0
+uPid,   0
+uCdir,  0
+uUlistp, 0                  // the process table entry
+uSwapret, 0
+uBase,  0
+uCount, 0
+uLimit, 0
+uOfiles,
+table NOFILE*FNLEN          // ten open files of three words
+uDspbuf, 0
+uIntflg,                    // 1970's interrupt flag's word, holding V1's intr,
+uIntr,  0                   // 0 ignores DEL and ctrl-C, 1 their default, else a handler
+uBank,  0                   // the process's bank, as a 16-bit address base
+uSlot,  0                   // its slot, 0 to NPROC-1, naming its table entry and saved userdata
+uKch,   0                   // set once the call has changed something, so no restart
+uOv,    0                   // the overflow flag to resume with, after a preemption
+uDev,   0                   // a special file's device code, kept across a sleep
+uRet,   0                   // the call's return address, 12 bits, as sysent took it, for a restart
+uRsd,   0                   // set once the call was restarted for the 1301, so made again it holds (dsk.ac)
+uPw,    0                   // a pipe's write, the bytes moved before it waited (k3.ac)
+uUnit,  0                   // its image's FRUNIT, 0 counting words, else bytes (k4.ac)
+uQuit,  0                   // quit, as uIntr, for FS (tty.ac)
+uRuid,  0                   // the real uid, getuid's, uUid being the effective one
+uTty,   0                   // the control terminal, the address of its tInt word, which
+                            // tpoll sets at a key (s7.ac), 0 for none (users.ac, ofopen)
+uKgen,  0                   // kGen when the process last looked at the keys (s1.ac, chkint)
+assert . <= userdata+UDLEN, "userdata fits its words"
+userdata+UDLEN/
+assert uIntflg-userdata == 0d50, "userdata keeps 1970's layout"
+
+// The loaded i-node, its i-number, and the directory entry and open file
+// being worked on.
+ii,     0
+inode,
+iFlags, 0
+iDskps,
+table NDSKPS
+iUid,   0
+iNlks,  0                   // the links, kept negative
+iSize,  0                   // in bytes
+iUniq,  0
+iMtime, 0                   // the modification time, seconds since 2000 (time.ac),
+        0                   // high word then low
+iCtime, 0                   // the creation time
+        0
+inodeE,
+assert inodeE-inode == INOSZ
+assert iMtime-inode == ISTATW, "status's twelve words come before the times"
+di,     0                   // the entry's number in its directory
+dnode,
+dI,     0                   // its i-number, 0 when free
+dName,
+table NAMEW
+dUniq,  0
+        0
+        0
+dnodeE,
+assert dnodeE-dnode == DIRSZ
+fnode,
+fFlags, 0                   // FUSED, and FWRITE or FREAD
+fBadd,  0                   // the offset, in bytes, a device's special file's in blocks
+fI,     0                   // the i-number
+fnodeE,
+assert fnodeE-fnode == FNLEN
+// The kept i-node, the dino of the i-node inode holds while it equals its
+// block, with bit 0 set, which no dino has, 0 for none (s6.ac, iget).
+igK,    0
+
+// The call's file name and access mode.
+name,
+table NAMEW
+mode,   0
+crD,    0                   // 0 for creat, 1 for dcreat (s2.ac)
+
+// The drum, the block in dskbuf, and dskbuf, where every transfer but
+// dskget's goes.
+dskaddr, 0
+dskdev, 0                   // and its device
+dskbuf,
+table BLKW
+savblk, 0                   // 0 when the system block and the map must be written
+dioWr,  0                   // dskio's, 0 to read, 1 to write
+dsCore, 0                   // dskio's 16-bit core address
+dwCls,  0                   // dskwr's class of a write to defer, 0 to write now (unix.ah)
+// The devices (dev.ac), the device the next transfer, allocation or i-node
+// lookup is on, 0 the drum, the mounts in the mount table, and those whose
+// system block must be written back.
+dkDev,  0
+nMount, 0
+nDirty, 0
+nmCross, 0                  // namei's, nonzero when its lookup crossed a mount
+// The cache's order, dbOrd, is in bank 016 (k4.ac).
+// srcdbs's memos are the buffers its last two searches found, the last
+// first, any buffer at first.
+sdM,    DSKBS
+sdM2,   DSKBS
+
+// The clock (s7.ac's brk).
+ckLast, 0                   // the counter at the last break
+ckMs,   0                   // milliseconds not yet counted into the time
+tkMs,   0                   // and into the ticks
+nTick,  0                   // the 32 ms ticks since the cold start
+nBrk,   0                   // the breaks taken since the cold start
+uquant, 0                   // the ticks the running process has had
+bkNow,  0                   // brk's words
+bkD,    0
+bkN,    0
+bkC,    0
+bkK,    0
+bkP,    0
+tpK,    0
+tpS,    0
+tpP,    0
+tpQ,    0
+tpC,    0
+tpN,    0
+tpW,    0
+tdP,    0
+tdN,    0
+wkW,    0
+wkP,    0
+wkN,    0
+
+// The 340 (dsp.ac), the captured list and its holder, 0 when none.
+// The calls change them with breaks off.
+dyLst,  0                   // the list, a 16-bit address
+dyBnk,  0                   // its holder's bank, as a 16-bit address base
+dyWt,   0                   // nonzero while the list waits, stopped, for a tick
+dyTk,   0                   // nTick when the 340 step last saw a tick
+dyP,    0                   // dybrk's words
+dyQ,    0
+dyT,    0
+dyHlt,  D3HALT              // the kernel's empty list, one halt
+
+// The processes.
+uniqpid, 0                  // the last pid given
+
+// The terminals, NTERM words each (s3.ac, s7.ac), cleared at the cold
+// start.
+// The break routine and the calls share them, and the calls change them
+// with breaks off.
+tTab,
+tCon,
+table NTERM                 // nonzero while a caller is connected
+tEof,
+table NTERM                 // nonzero from a hang-up until a read takes the end of file
+tCnt,
+table NTERM                 // the characters in the input ring
+tIn,
+table NTERM                 // where the break routine puts the next, 0 to QMASK
+tOut,
+table NTERM                 // where the read takes the next
+tRsl,
+table NTERM                 // the readers' sleep word
+tWsl,
+table NTERM                 // the writers' sleep word
+tInt,
+table NTERM                 // kGen at the terminal's last interrupt key, for chkint (tty.ac, kchk)
+tTabE,
+kGen,   0                   // the interrupt keys typed on every terminal, modulo 2^17 (s7.ac, tpoll)
+
+// The kernel's words.
+erTrap, 0                   // nonzero sends error to bank 016's trap, not the caller (users.ac)
+hltwhy, 0                   // why the machine halted, once its message is out
+hltRsn, 0                   // halt's reason while it types the message
+fcR,    0                   // fcall's return being made (s4.ac)
+fcA,    0                   // and the AC for its routine
+fcSp,   fcStk               // the next free word of fcStk, emptied by sysent
+fcStk,
+table FCDEPTH               // the returns of the K0 calls under way, the oldest first
+        0                   // the guard, where a K0 nested past FCDEPTH stores, then halts
+fcStE,
+sysRa,  0                   // the call's 16-bit return address
+sysN,   0                   // the call number
+sysP,   0                   // a 16-bit pointer
+nmPtr,  0                   // namei's name's 16-bit pointer
+rwBase, 0                   // iread's and iwrite's words' 16-bit pointer
+rwCount, 0                  // and their count
+// The routines' words, each set before use and shared with no other
+// routine except where its header says.
+cpSrc,  0
+cpDst,  0
+cpCnt,  0
+alP,    0
+alB,    0
+alI,    0
+alK,    0
+alM,    0
+alJ,    0
+alW,    0
+alMw,   0                   // alloc's search starts at this map word, none below free
+dbN,    0
+dbP,    0
+dbQ,    0
+dgtA,   0
+dsT,    0
+dsFa,   0
+dsTry,  0
+dsN,    0
+dsB,    0
+acF,    0
+faFd,   0
+fgP,    0
+icM,    0
+icI,    0
+icLim,  0
+icUq,   0
+agP,    0
+itN,    0
+itP,    0
+itM,    0
+itQ,    0
+nmN,    0
+nmQ,    0
+nmDv,   0
+nmR,    0
+igBlk,  0
+igPtr,  0
+igBase, 0
+igDev,  0
+ipS,    0
+ipD,    0
+ipN,    0
+dgW,    0
+dgBlk,  0
+dgPtr,  0
+dgDev,  0
+pgN,    0
+pgP,    0
+pgI,    0
+pgD,    0
+rwMode, 0
+rwOff,  0
+rwN,    0
+rwCnt,  0
+rwBlk,  0
+rwP,    0
+rwRun,  0
+stDir,  0
+stNam,  0
+stI,    0
+skPos,  0
+lkA,    0
+lkB,    0
+lkC,    0
+lkT,    0
+rdN,    0
+rdE,    0
+rdP,    0
+rdK,    0
+rdT,    0
+rdD,    0
+piW,    0                   // pathi's words, and pich's and pidir's
+piL,    0
+piN,    0
+piP,    0
+piE,    0
+piK,    0
+piC,    0
+piQ,    0
+piM,    0
+pnStart, 0                  // pathi's directory a relative path starts at
+pnDir,  0                   // and the directory holding its last component
+swN,    0
+swS,    0
+swP,    0
+exP,    0                   // exit's, exec's and wait's
+exN,    0
+exA,    0
+exQ,    0
+exT,    0
+exK,    0
+exW,    0
+exL,    0
+zsP,    0
+zsN,    0
+wwP,    0
+wwN,    0
+wwQ,    0
+bfP,    0
+fdP,    0
+smP,    0
+smN,    0
+smE,    0
+smQ,    0
+awP,    0
+awN,    0
+awQ,    0
+sbB,    0
+sbN,    0
+dvP,    0
+trP,    0                   // passone's
+trC,    0
+twC,    0
+twK,    0
+twP,    0
+twS,    0
+flP,    0
+flW,    0
+
+// coldentry -- the cold start, from 0100, breaks off and the window open,
+// then on to cold1 in bank 017 (k3.ac), which does the rest.
+// Reached by jmp.
+coldentry,
+        lsm
+        cbs
+        eem
+        jmp i [cold1:017]
+
+assert FMAPW == (FSLAST+MAPBITS)/MAPBITS, "the map's words cover blocks 0 to FSLAST"
+assert FMAPW <= FMAPN*BLKW, "the map fits its blocks"

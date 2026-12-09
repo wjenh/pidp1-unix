@@ -1,0 +1,40 @@
+.pa 1
+.he '12/6/26''SYS RBLK (II)'
+.ti 0
+NAME		rblk  --  read a drum block
+.sp
+.ti 0
+SYNOPSIS	(block number in AC)
+.br
+sys	rblk; buffer	" rblk = 20
+.sp
+.ti 0
+DESCRIPTION	rblk reads the 64 words of the block
+of the drum's file system that AC names into buffer,
+which must end within the caller's bank,
+at or below 07777.
+Any user may read.
+check and salv read the file system with it.
+.sp
+Block 0 is the system block as the system holds it in core:
+its words, then zeros.
+The free map's two blocks are the system's map in core.
+So a reader sees both as the last call left them.
+The other blocks, 2 to 1407, come through
+the system's cache of blocks.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	wblk, check (I), salv (I), fs (V)
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) if buffer begins past 07700,
+or if the block is 1, past 1407, or negative.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		--

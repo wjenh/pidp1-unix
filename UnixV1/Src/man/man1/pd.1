@@ -1,0 +1,38 @@
+.pa 1
+.he '12/6/26''PD (I)'
+.ti 0
+NAME		pd  --  pack the current directory
+.sp
+.ti 0
+SYNOPSIS	pd
+.sp
+.ti 0
+DESCRIPTION	pd
+rewrites the current directory with only its entries in use.
+An entry is left empty, its i-number 0, when a file is
+removed; pd reads the directory, keeps the entries in use
+in their order, empties the directory and writes them back,
+so that the directory is no longer than its entries.
+.sp
+Only the super-user may run pd: it rewrites the directory
+by dcreat, which is the super-user's alone.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	ls, rm, dcreat (II)
+.sp
+.ti 0
+DIAGNOSTICS	None are typed.
+If a call fails, as dcreat does for any user but
+the super-user, pd writes a core image, the file core in
+the current directory, with AC holding the address where it
+failed, if core can be made, and ends.
+.sp
+.ti 0
+BUGS		pd
+is not V1's but 1970's, kept here.
+.sp
+.ti 0
+OWNER		ken, dmr

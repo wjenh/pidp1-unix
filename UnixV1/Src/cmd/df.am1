@@ -1,0 +1,248 @@
+df
+// df [special] -- type a device's free blocks, the set bits of its file
+// system's free map, in decimal, as V1's df (I).
+// With an argument, that special file's count.
+// With none, V1's typed its fixed disks' counts joined by "+".
+// This one types the drum's and the 1301's first two modules', /dev/drum,
+// /dev/dsk0 and /dev/dsk1.
+// A device that cannot be opened or read, or whose system block describes
+// no file system, counts 0, as V1's counted a device it could not open.
+// The count reads the special file, the system block, block 0, for the
+// map's first block (word 0) and the device's last block (word 4), then the
+// map's words, blocks 0 to the last, 18 a word, 64 a read, a raw read
+// taking one block whatever its length.
+// A byte-unit program (FRUNIT, unixsys.ah).
+//
+// 25-Nov-2026, Claude: written.
+// 01-Dec-2026, Claude: bytes.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four words each after the count word 07777 names, the
+// command's name first.
+// The count is four times theirs.
+go,
+        law obuf
+        dac op
+        dzm oh
+        lac 07777
+        dac ap
+        lac i ap
+        sad [4]             // skip if an argument
+        jmp all
+        lac ap
+        add [5]
+        jda count
+        jda pnum
+        jmp out
+all,    law ndrum
+        jda count
+        jda pnum
+        law 053             // "+"
+        jda putc
+        law ndsk0
+        jda count
+        jda pnum
+        law 053
+        jda putc
+        law ndsk1
+        jda count
+        jda pnum
+out,    law 012
+        jda putc
+        lac op              // the characters, two a full word, and a half-filled last one's
+        sub [obuf]
+        dac ow
+        add ow
+        add oh
+        dac ow
+        law 1
+        cal SYSWRITE
+        obuf
+ow,     0
+        cal SYSEXIT
+
+// count -- a device's free blocks, from its special file.
+// Entry: AC = the address of the file's name word, the call's.
+// Exit: AC = the count, 0 if the device has no file system it can read.
+// IO is clobbered.  Called via jda.
+count,  0
+        dap cnX
+        lac count
+        dac co1
+        dzm cn
+        cal SYSOPEN
+co1,    0
+        0
+        spa                 // skip unless it cannot be opened
+        jmp cn10
+        dac fd
+        cal SYSREAD         // the system block, its 128 bytes
+        blk
+        0200
+        sas [0200]          // skip if it is whole
+        jmp cn9
+        lac blk             // the map's first block
+        sma sza i           // skip if 1 or more
+        jmp cn9
+        dac sk1
+        lac blk+4           // the last block
+        sub blk
+        sma sza i           // skip if past the map's first block
+        jmp cn9
+        lio blk+4           // the map's words, the last block / 18, plus 1
+        cla
+        scl 1s
+        div [022]
+        hlt                 // never, as the quotient fits
+        add [1]
+        dac nw
+        lac fd
+        cal SYSSEEK         // to the map's first block, the offset in blocks
+sk1,    0
+        3
+        spa                 // skip unless refused
+        jmp cn9
+
+// The map, a block at a time, its last read shorter.
+cn2,    lac nw
+        sza i               // skip unless every word is counted
+        jmp cn8
+        dac rn
+        sub [0100]
+        sma                 // skip if fewer than 64 are left
+        jmp cn3
+        dzm nw              // the last read
+        jmp cn4
+cn3,    dac nw
+        law 0100
+        dac rn
+cn4,    lac rn
+        dac rd2
+        add rd2
+        dac rd2             // the words' bytes
+        lac fd
+        cal SYSREAD
+        blk
+rd2,    0
+        sas rd2             // skip if every byte asked for came
+        jmp cn9
+        law blk
+        dac wp
+        lac rn
+        cma
+        dac wk              // minus the words read
+cn5,    lac i wp
+        sza i               // skip unless no block of the word's is free
+        jmp cn7
+        sad [0777777]       // skip unless every one is
+        jmp cn6
+        lio i wp
+        law i 022
+        dac bk
+cn51,   spi                 // skip unless this bit is set, a free block
+        idx cn
+        ril 1s
+        isp bk
+        jmp cn51
+        jmp cn7
+cn6,    lac cn
+        add [022]
+        dac cn
+cn7,    idx wp
+        isp wk
+        jmp cn5
+        jmp cn2
+cn9,    dzm cn              // no file system read
+cn8,    lac fd
+        cal SYSCLOSE
+cn10,   lac cn
+cnX,    jmp .
+
+// pnum -- type a number in decimal, its digits found from the lowest, kept,
+// and typed from the highest.
+// Entry: AC = the number, positive.
+// AC and IO are clobbered.  Called via jda.
+pnum,   0
+        dap pnX
+        law dstk
+        dac dp
+        lac pnum
+pn1,    dac pq
+        lio pq
+        cla
+        scl 1s
+        div [012]
+        hlt                 // never, as the quotient fits
+        dac pq              // the quotient in AC, the remainder in IO
+        dio i dp            // a digit
+        idx dp
+        lac pq
+        sza                 // skip at the highest digit
+        jmp pn1
+pn2,    law i 1
+        add dp
+        dac dp
+        lac i dp
+        add [060]
+        jda putc
+        lac dp
+        sad [dstk]          // skip unless every digit is typed
+        jmp pnX
+        jmp pn2
+pnX,    jmp .
+
+// putc -- put one character into obuf, two a word, high half first.
+// op is the word being filled, oh 1 when its high half is.
+// Entry: AC = the character.
+// AC is clobbered, IO is preserved.  Called via jda.
+putc,   0
+        dap pcx
+        lac oh
+        sza                 // skip for a word's high half
+        jmp pc1
+        lac putc
+        ral 9s
+        dac i op
+        idx oh
+        jmp pcx
+pc1,    lac i op
+        ior putc
+        dac i op
+        idx op
+        dzm oh
+pcx,    jmp .
+
+// The fixed devices' names, long paths (unixsys.ah, ARGPW).
+ndrum,  0400000+pdrum
+pdrum,  0057144; 0145166; 0057144; 0162165; 0155000     // "/dev/drum"
+ndsk0,  0400000+pdsk0
+pdsk0,  0057144; 0145166; 0057144; 0163153; 0060000     // "/dev/dsk0"
+ndsk1,  0400000+pdsk1
+pdsk1,  0057144; 0145166; 0057144; 0163153; 0061000     // "/dev/dsk1"
+ap,     0                   // the count word, then the arguments
+fd,     0
+cn,     0                   // the free blocks counted
+nw,     0                   // the map's words left
+rn,     0                   // the words this read
+wp,     0
+wk,     0
+bk,     0
+dp,     0
+pq,     0
+op,     0
+oh,     0
+dstk,   0; 0; 0; 0; 0; 0; 0 // the digits, the lowest first
+obuf,   0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0  // three counts, two "+" and a new line
+        constants
+blk,                        // a block read
+        .+0100/
+dfE,
+assert dfE <= 07700, "below the argument block"
+start 020000

@@ -1,0 +1,49 @@
+.pa 1
+.he '12/7/26''SYS SAVE (II)'
+.ti 0
+NAME		save  --  save a core image and end
+.sp
+.ti 0
+SYNOPSIS	sys	save	" save = 1
+.sp
+.ti 0
+DESCRIPTION	save writes the process's core image
+to the file core in its current directory,
+then ends the process as exit does.
+The image is the process's bank, 4096 words,
+then the 64 words the system keeps for the process
+(core (V)).
+.sp
+If core exists, it is emptied and written,
+its mode and owner kept, as creat keeps them;
+otherwise it is made with mode 017,
+owned by the effective user ID.
+If core cannot be made
+(its directory is not writable,
+a directory or special file is named core,
+or no i-node is free),
+none is written, and the process ends all the same.
+If a 1301 module (dsk (IV)) or a tape (tap (IV)) fills
+while core is written,
+core keeps what fitted, its size counting it.
+.sp
+The quit key's default, and a system call
+whose number this system does not have,
+end a process the same way.
+.sp
+This call can never return.
+.sp
+.ti 0
+FILES		core
+.sp
+.ti 0
+SEE ALSO	exit, quit, core (V)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

@@ -1,0 +1,135 @@
+cp
+// cp file1 file2 [file3 file4 ...] -- copy files in pairs, as V1's cp (I).
+// The first of each pair is opened for reading, the second created mode
+// 017, or emptied with its mode and uid kept, and the first copied into
+// it.
+// The messages are V1's binary's, which the manual leaves to it.
+// An odd count, or none, types "argc" before anything is copied.
+// A first file that cannot be read types "oprd", a second that cannot be
+// made "opwr", and the next pair is tried.
+// A directory is never a second file.
+// It is refused here before creat, which refuses one too.
+// A byte-unit program (FRUNIT, unixsys.ah), in /bin.
+//
+// 28-Nov-2026, Claude: written, replacing 1970's translated cp.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define IBYTES  01000           // a read, 512 bytes
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times theirs.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [1]
+        sza i                   // skip if any argument
+        jmp argc
+        dac n
+        and [1]
+        sza                     // skip if an even count
+        jmp argc
+        lac n
+        sar 1s
+        cma
+        dac cnt                 // the pairs, negative
+        lac ap
+        add [1]
+        dac ap                  // the command's slot
+
+// A pair, the first opened, the second made, the bytes copied.
+p1,     lac ap
+        add [4]
+        dac o1
+        add [4]
+        dac ap
+        dac s1
+        dac c1
+        cal SYSOPEN
+o1,     0
+        0
+        spa                     // skip if it opened
+        jmp oprd
+        dac fin
+        law sbuf
+        cal SYSSTATUS
+        dot
+s1,     0
+        spa                     // skip if there already
+        jmp p2
+        lac sbuf
+        and [IFDIR]
+        sza                     // skip unless a directory
+        jmp opwr
+p2,     law 017
+        cal SYSCREAT
+c1,     0
+        spa                     // skip if made
+        jmp opwr
+        dac fout
+p3,     lac fin
+        cal SYSREAD
+        buf
+        IBYTES
+        sma sza i               // skip if any byte came
+        jmp p4
+        dac wn
+        lac fout
+        cal SYSWRITE
+        buf
+wn,     0
+        jmp p3
+p4,     lac fout
+        cal SYSCLOSE
+p5,     lac fin
+        cal SYSCLOSE
+p6,     isp cnt
+        jmp p1
+        cal SYSEXIT
+
+oprd,   law moprd
+        jda say
+        jmp p6
+opwr,   law mopwr
+        jda say
+        jmp p5
+argc,   law margc
+        jda say
+        cal SYSEXIT
+
+// say -- type a message, the packed string at the address in AC.
+// AC and IO are clobbered.  Called via jda.
+say,    0
+        dap syX
+        lac say
+        jda puts
+        jda flush
+syX,    jmp .
+
+ap,     0                       // the pair's second slot
+n,      0                       // the arguments
+cnt,    0                       // the pairs left, negative
+fin,    0
+fout,   0
+dot,    0056040; 0040040; 0040040; 0040040  // ".", status's directory
+margc,  ascii "argc\n"
+moprd,  ascii "oprd\n"
+mopwr,  ascii "opwr\n"
+sbuf,   0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0  // status's i-node and i-number
+
+#include "bio.ac"
+        constants
+buf,                            // a read, IBYTES/2 words
+        .+(IBYTES/2)/
+cpE,
+assert cpE <= 07570, "below the argument block"
+start 020000

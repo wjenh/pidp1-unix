@@ -1,0 +1,62 @@
+.pa 1
+.he '12/6/26''P (VI)'
+.ti 0
+NAME		p  --  pool
+.sp
+.ti 0
+SYNOPSIS	p
+.sp
+.ti 0
+DESCRIPTION	p
+is 1970's game of pool, on the Type 340 display:
+the cue ball and 15 others on a table with six pockets,
+struck with a stick that turns.
+A ball that falls into a pocket is no longer shown.
+The balls roll, slow and bounce off the table's edges
+and each other.
+While the cue ball moves the stick is not shown;
+it may be turned and used again once the cue ball is still.
+.sp
+To the right of the table is a column of buttons,
+words to touch with the light pen:
+.sp
+.nf
+.in +3
+LEFT         turn the stick left
+RIGHT        turn the stick right
+FAST LEFT    turn it left in larger steps
+FAST RIGHT   turn it right in larger steps
+HIT          strike the cue ball hard
+TAP          strike it softly
+DUMP         save the game in pdump
+RESTORE      take the game back from pdump
+EXIT         end p
+.in -3
+.fi
+.sp
+A button acts while the pen stays on it.
+Sense switches 1 to 6 act while they are on as
+LEFT, RIGHT, a switch that makes either turn in larger steps,
+HIT, TAP and DUMP.
+The interrupt key, DEL or ctrl-C, also ends p.
+.sp
+.ti 0
+FILES		pdump, in the current directory
+.sp
+.ti 0
+SEE ALSO	display (IV)
+.sp
+.ti 0
+DIAGNOSTICS	If pdump cannot be made (DUMP) or opened (RESTORE),
+p writes a core image and ends.
+.sp
+.ti 0
+BUGS		Each frame moves the balls two of 1970's steps,
+testing the edges, the pockets and the collisions once,
+after the second, so a bounce or a collision may be seen
+a step late.
+p shows about 9 frames a second, 18 steps,
+where 1970's showed 20 to 30.
+.sp
+.ti 0
+OWNER		ken, dmr

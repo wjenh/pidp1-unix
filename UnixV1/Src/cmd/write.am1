@@ -1,0 +1,309 @@
+write
+// write user -- copy the lines typed to the user's terminal, as V1's
+// write (I).
+// The user is the first slot of /tmp/utmp whose name is the argument's
+// first eight characters, space-padded, as V1's binary matched it.
+// Its terminal's special file, /dev/ttyN, is opened to write, which its
+// mode (mesg) refuses to all but the user logged in there and the
+// super-user.
+// The user is first sent a new line, three BELs and "Message from
+// name...", the name from the slot of the writer's terminal (standard
+// input's, ttyn.ac), "??" when it has none, as in V1's binary.
+// Then each character typed is sent as it is read, one read of one byte a
+// character, as in V1's binary.
+// A line beginning "!" runs the rest of the line through /etc/msh, which
+// reads it from the terminal, and is not sent.
+// "!" and a new line follow on the writer's terminal.
+// While it runs, write ignores DEL and FS, so a key ends the command and
+// not write.
+// An end of file or the interrupt key (DEL, ctrl-C) sends "EOT" and a new
+// line and ends write.
+// The messages are the manual's, "name not logged in" and "permission
+// denied", where V1's binary typed "name not logged in." and "Permission
+// denied.".
+// Where the manual names none they are V1's binary's, "Arg count" and
+// "Cannot open utmp".
+// V1's binary wrote the writer's name as its eight bytes with each blank a
+// NUL, which a terminal does not print.
+// This writes the name to its first blank.
+// A byte-unit program (FRUNIT, unixsys.ah), in /bin.
+//
+// 30-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define NMX     010             // a name's characters, 8
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times theirs.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [2]
+        spa                     // skip if an argument is given
+        jmp ecnt
+        law abuf
+        dac argo
+        lac ap
+        add [5]
+        jda argp
+        cal SYSOPEN
+        unm
+        0
+        spa                     // skip unless refused
+        jmp eutmp
+        dac ufd
+
+// The user's slot, the first whose name is the argument's first NMX
+// characters, a blank after the argument's end.
+f1,     jda rdslot
+        jmp enot
+        law abuf
+        dac p
+        law nbuf
+        dac q
+        law i NMX
+        dac k
+f2,     lac i p
+        sas i q                 // skip if the same character
+        jmp f3
+        idx p
+        idx q
+        isp k
+        jmp f2
+        jmp f4                  // the first NMX the same
+f3,     lac i p
+        sza                     // skip if the argument has ended
+        jmp f1
+        lac i q
+        sas [040]               // skip if the slot's name has too
+        jmp f1
+
+// Its terminal, opened to write.
+f4,     lac rec+4
+        and [0777000]
+        dac tpath+4             // "/dev/ttyN"
+        cal SYSOPEN
+        tnm
+        1
+        spa                     // skip unless refused
+        jmp eperm
+        dac tfd
+
+// The writer's name, from the slot of its terminal, or "??".
+        cla
+        jda ttyn
+        sad ['x']               // skip unless not a terminal's
+        jmp g9
+        ral 9s
+        dac och
+        lac ufd
+        cal SYSSEEK
+        0
+        0
+g1,     jda rdslot
+        jmp g9
+        lac rec+4
+        and [0777000]
+        sas och                 // skip if the writer's terminal
+        jmp g1
+        jmp g2
+g9,     law qq
+        dac p
+        law nbuf
+        dac q
+        law i NMX
+        dac k
+g9a,    lac i p
+        dac i q
+        idx p
+        idx q
+        isp k
+        jmp g9a
+
+// The greeting, then the interrupt key caught.
+g2,     lac tfd
+        dac bofd
+        law mmsg
+        jda puts
+        law nbuf
+        dac p
+        law i NMX
+        dac k
+g3,     lac i p
+        sza i                   // skip unless a NUL
+        jmp g4
+        sad [040]               // skip unless a blank
+        jmp g4
+        jda putc
+        idx p
+        isp k
+        jmp g3
+g4,     law mdots
+        jda puts
+        jda flush
+        law 1
+        dac bofd
+        cal SYSINTR             // the key caught only when not ignored,
+        0                       // as by &, V6's idiom
+        sza i                   // skip unless it was ignored
+        jmp c1
+        cal SYSINTR
+        eot
+
+// Each character read is sent.
+// A "!" at a line's start runs /etc/msh.
+c1,     jda getc
+        jmp eot                 // the end of the file
+        dac c
+        lac sol
+        sza i                   // skip at a line's start
+        jmp c2
+        lac c
+        sas ['!']               // skip if "!"
+        jmp c2
+        cal SYSFORK
+        jmp c1a
+        cal SYSEXEC             // the child
+        mshsl
+        mblk
+        cal SYSEXIT
+c1a,    spa                     // skip unless refused
+        jmp c1b
+        cal SYSINTR             // the keys ignored while it runs
+        0
+        dac c1i                 // the values found put back after
+        cal SYSQUIT
+        0
+        dac c1q
+        cal SYSWAIT
+        cal SYSINTR             // and back, a key typed meanwhile dropped
+c1i,    eot
+        cal SYSQUIT
+c1q,    1
+c1b,    law mbang
+        jda puts
+        jda flush
+        jmp c1
+c2,     dzm sol
+        lac c
+        sad [012]               // skip unless a new line
+        idx sol
+        lac c
+        ral 9s
+        dac cw
+        lac tfd
+        cal SYSWRITE
+        cw
+        1
+        jmp c1
+
+// The end of the file or the interrupt key sends "EOT".
+eot,    lac tfd
+        cal SYSWRITE
+        meot
+        4
+        cal SYSEXIT
+
+// The messages.
+ecnt,   law mcnt
+        jmp emsg
+eutmp,  law mutmp
+        jmp emsg
+eperm,  law mperm
+        jmp emsg
+enot,   law abuf
+        dac p
+en1,    lac i p
+        sza i                   // skip unless the argument's end
+        jmp en2
+        jda putc
+        idx p
+        jmp en1
+en2,    law mnot
+emsg,   jda puts
+        jda flush
+        cal SYSEXIT
+
+// rdslot -- read the next slot of /tmp/utmp into rec, its name unpacked
+// into nbuf, a character a word.
+// Exit: a skip when a slot came.
+// AC and IO are clobbered.  Called via jda.
+rdslot, 0
+        dap rsX
+        lac ufd
+        cal SYSREAD
+        rec
+        020
+        sma sza i               // skip if one came
+        jmp rsX
+        idx rsX
+        law rec
+        dac rsp
+        law nbuf
+        dac rsq
+        law i 4
+        dac rsk
+rs1,    lac i rsp
+        rar 9s
+        and [0777]
+        dac i rsq
+        idx rsq
+        lac i rsp
+        and [0777]
+        dac i rsq
+        idx rsq
+        idx rsp
+        isp rsk
+        jmp rs1
+rsX,    jmp .
+rsp,    0
+rsq,    0
+rsk,    0
+
+ap,     0
+ufd,    0                       // /tmp/utmp
+tfd,    0                       // the user's terminal
+och,    0                       // the writer's terminal's character, high half
+sol,    1                       // 1 at a line's start
+c,      0
+cw,     0                       // a character to send, high half
+p,      0
+q,      0
+k,      0
+rec,    0; 0; 0; 0; 0; 0; 0; 0  // a slot
+nbuf,   0; 0; 0; 0; 0; 0; 0; 0  // its name, a character a word
+qq,     '?'; '?'; 0; 0; 0; 0; 0; 0  // no name
+unm,    0400000+utxt
+tnm,    0400000+tpath
+mshsl,  0400000+mshtxt
+mblk,   4; 0057145; 0164143; 0057155; 0163150  // the block of one slot, "/etc/msh"
+utxt,   ascii "/tmp/utmp"
+tpath,  ascii "/dev/ttyx"
+mshtxt, ascii "/etc/msh"
+mmsg,   ascii "\n\007\007\007Message from "
+mdots,  ascii "...\n"
+meot,   ascii "EOT\n"
+mbang,  ascii "!\n"
+mcnt,   ascii "Arg count\n"
+mutmp,  ascii "Cannot open utmp\n"
+mnot,   ascii " not logged in\n"
+mperm,  ascii "permission denied\n"
+
+#include "ttyn.ac"
+#include "bio.ac"
+        constants
+abuf,                           // the argument, a character a word, and its NUL
+        .+(2*ARGPW+1)/
+writeE,
+assert writeE <= 07570, "below the argument block"
+start 020000

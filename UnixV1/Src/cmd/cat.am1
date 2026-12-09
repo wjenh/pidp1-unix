@@ -1,0 +1,102 @@
+cat
+// cat [file ...] -- write each file in turn to the standard output, as V1's
+// cat (I).
+// A file that cannot be opened is passed over without a message.
+// With no file, the standard input is copied to its end.
+// "-" is a name like any other, as V1's binary took it.
+// Every byte is copied, NUL and EOT too, by the read's count.
+// The output is kept 512 bytes at a time, as V1's, so the lines read from
+// a terminal come back at its EOT.
+// A byte-unit program (FRUNIT, unixsys.ah), in /bin.
+//
+// 28-Nov-2026, Claude: written, replacing 1970's translated cat.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define BOMAX   01000           // the output kept, 512 bytes, as V1's
+#define IBYTES  01000           // a read, 512 bytes
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times theirs.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [1]
+        sza                     // skip if no argument, for the standard input
+        jmp a0
+        dzm fd
+        jda copy
+        jmp done
+a0,     cma
+        dac cnt
+        lac ap
+        add [1]
+        dac ap                  // the command's slot
+a1,     lac ap
+        add [4]
+        dac ap
+        dac o1
+        cal SYSOPEN
+o1,     0
+        0
+        spa                     // skip if it opened
+        jmp a2
+        dac fd
+        jda copy
+        lac fd
+        cal SYSCLOSE
+a2,     isp cnt
+        jmp a1
+done,   jda flush
+        cal SYSEXIT
+
+// copy -- copy the file fd to the output, to its end or an error.
+// AC and IO are clobbered.  Called via jda.
+copy,   0
+        dap cyX
+cy1,    lac fd
+        cal SYSREAD
+        ibuf
+        IBYTES
+        sma sza i               // skip if any byte came
+        jmp cyX
+        cma
+        dac k                   // the bytes, negative
+        law ibuf
+        dac p
+cy2,    lac i p                 // a word's high half
+        rar 9s
+        jda putc
+        isp k
+        jmp cy3
+        jmp cy1
+cy3,    lac i p                 // its low half
+        jda putc
+        idx p
+        isp k
+        jmp cy2
+        jmp cy1
+cyX,    jmp .
+
+ap,     0                       // the argument's slot
+cnt,    0                       // the arguments left, negative
+fd,     0
+k,      0
+p,      0
+
+#include "bio.ac"
+        constants
+ibuf,                           // a read, IBYTES/2 words
+        .+(IBYTES/2)/
+catE,
+assert catE <= 07570, "below the argument block"
+start 020000

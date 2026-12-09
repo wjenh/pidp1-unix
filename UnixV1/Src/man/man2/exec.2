@@ -1,0 +1,81 @@
+.pa 1
+.he '12/6/26''SYS EXEC (II)'
+.ti 0
+NAME		exec  --  execute a file
+.sp
+.ti 0
+SYNOPSIS	sys	exec; name; args	" exec = 30
+.br
+args:	n; arg1; arg2; ...
+.sp
+.ti 0
+DESCRIPTION	exec
+overlays the calling process with the named file, then
+transfers to the
+beginning of the core image of the file.
+The first argument to exec is a path name, short or long,
+as in open, naming the file to be executed.
+The second is the address of an argument block
+to be passed to the file:
+its first word, n, is the number of words after it,
+and each argument after it is four words,
+a name in either of open's forms, short or long.
+Conventionally, the first argument is the name of the
+file.
+.sp
+There can be no return from the file; the calling core image
+is lost.
+.sp
+The file is a core image from address 0, its words read
+into the process's bank from 0; the rest of the bank is
+cleared.
+Execution begins at 0, with AC and MQ (IO on the PDP-1) 0.
+Whether the program counts bytes or words in
+read, write, seek and tell is set by word 0107 of its image,
+in its system call frame: 1 for bytes, 0 for words.
+.sp
+Once the called file starts execution, the arguments are passed
+as follows.
+Word 07777 holds the address of the count n,
+and the arguments follow it, the last ending at 07770.
+A long argument's characters are copied with it,
+below the count, and its word points at them there.
+.sp
+Files remain open across
+exec calls.  However, a quit or interrupt trap
+set to an address is reset to the standard value;
+one set to be ignored stays ignored.
+(See quit, intr.)
+A process that holds the display gives it up.
+.sp
+Each user has a real user ID and an effective user ID.
+(The real ID identifies the person using the system;
+the effective ID determines his access privileges.)
+exec changes the effective user ID to
+the owner of the executed file if the file has the "set-user-ID"
+mode, unless the caller is the super-user.
+The real user ID is not affected.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	fork, a.out (V)
+.sp
+.ti 0
+DIAGNOSTICS	If
+the file cannot be found or read, if it is not executable,
+or if it is a directory, a special file or empty,
+a return from exec constitutes the diagnostic,
+the caller as it was, with AC -1 (0777776).
+So too if n is not 1 to 127, if the block passes
+the end of the caller's bank, if a long argument
+is more than 63 characters, or if the block and the long
+arguments' characters together take more than 128 words.
+.sp
+.ti 0
+BUGS		V1's exec reset both traps to the standard values,
+ignored or not.
+.sp
+.ti 0
+OWNER		ken, dmr

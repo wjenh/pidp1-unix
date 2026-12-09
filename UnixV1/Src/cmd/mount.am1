@@ -1,0 +1,49 @@
+mount
+// mount special dir -- mount the device of the special file special on the
+// directory dir by sys mount, as V1's mount (I).
+// In /etc, the super-user's only, as the call is.
+// V1's manual gives no diagnostic.
+// This one types "?" when the call refuses, or when it is not given exactly
+// two arguments, a departure.
+// A byte-unit program (FRUNIT, unixsys.ah).
+//
+// 25-Nov-2026, Claude: written.
+// 01-Dec-2026, Claude: bytes.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four words each after the count word 07777 names, the
+// command's name first.
+// The count is four times theirs.
+go,
+        lac 07777
+        dac ap
+        lac i ap
+        sas [014]           // skip if two arguments
+        jmp bad
+        lac ap
+        add [5]
+        dac m1              // the special file
+        add [4]
+        dac m2              // the directory
+        cal SYSMOUNT
+m1,     0
+m2,     0
+        sma                 // skip on an error
+        cal SYSEXIT
+bad,    law 1
+        cal SYSWRITE
+        mq
+        2
+        cal SYSEXIT
+
+mq,     0077012             // "?" and a new line
+ap,     0                   // the count word, then the arguments
+        constants
+start 020000

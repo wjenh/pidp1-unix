@@ -1,0 +1,57 @@
+.pa 1
+.he '12/6/26''SYS OPEN (II)'
+.ti 0
+NAME		open  --  open for reading or writing
+.sp
+.ti 0
+SYNOPSIS	sys	open; name; mode	" open = 3
+.br
+(descriptor in AC)
+.sp
+.ti 0
+DESCRIPTION	open opens the file name for reading
+(if mode is 0) or writing (if mode is non-zero).
+name is the address of a path name in one of two forms.
+A short name is four words, two characters a word,
+the first in the left half: eight characters at most,
+padded with blanks or ended early by a null character.
+A long name is one word, 0400000 plus the address
+in the same bank of the path name itself,
+two characters a word, ended by a null character,
+63 characters at most.
+A path name beginning with "/" is looked up from the root,
+any other from the current directory.
+.sp
+The file descriptor should be saved for subsequent calls
+to read (or write) and close.
+A process has ten descriptors, 0 to 9;
+open gives the lowest one not in use.
+.sp
+In both the read and write case the file pointer
+is set to the beginning of the file.
+.sp
+If the last link to an open file is removed,
+the file is not destroyed until it is closed.
+.sp
+A directory opens for reading only, even for the super-user.
+A special file opens by its mode, as any other file.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	creat, read, write, close
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) if the file does not exist,
+if one of the necessary directories
+does not exist or is unreadable, if the file is not
+readable (or writable), if it is a directory opened for writing,
+if all ten descriptors are in use,
+or if the system's table of open files is full.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

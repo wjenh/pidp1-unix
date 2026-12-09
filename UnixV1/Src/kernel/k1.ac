@@ -1,0 +1,1004 @@
+// The kernel's code in bank 1, what bank 0 has no room for and runs seldom.
+// It holds the cold start's calls here (the cold start is bank 017's,
+// k3.ac), the halt's message, sysloc, the raw block calls, the paper tape,
+// fork, the drum's restart, and swapin, which brings a process's image in
+// from the drum's swap area.
+// Its data is at bank 1's top, from B1DATA.
+// Needs unix.ah.
+//
+// The conventions of code here are these.
+// A bank 0 word is reached through a constant, "lac i [sym:0]".
+// A bank 0 routine called by jda is called through fcall, K0 below, since
+// jda cannot reach another bank.
+// A bank 0 label is reached by "jmp i [sym:0]".
+// Bank 0 enters a routine here by "jsp i [x:1]" or "jmp i [x:1]".
+// A pointer here to a word here is 16 bits, "sym:.".
+// Nothing here calls swap or sleep, and nothing skips over K0, three words.
+
+// Call a bank 0 routine that takes AC and returns, with or without a skip,
+// by its dap-form jmp (s4.ac, fcall).
+// IO carries the jda that fcall runs, made here so that fcall need not build
+// it; IO is not passed.
+#define K0(r)   dac i [fcA:0]; lio [jda r:0]; jsp i [fcall:0]
+
+// cold1m, cold1t -- the cold start's calls on bank 1, from bank 017 (k3.ac,
+// cold1), where jda cannot reach.
+// cold1m types unix on the operator's console.
+// cold1t starts the clock and sets the time from the Chrono-Log, the
+// calendar time's base its year's first second (time.ac).
+// Entry: AC = the 16-bit return.
+// AC and IO are clobbered.  Called via jsp i.
+cold1m, dac c1R
+        lac [msUnix:.]
+        jda tmsg
+        jmp i c1R
+cold1t, dac c1R
+        law CLKON
+        cls
+        cltod               // AC = hours, minutes, seconds; IO = month, day, year
+        jda tmset
+        jsp tmcold
+        jmp i c1R
+
+// halt1 -- stop the machine, since the kernel cannot go on.
+// The reason is typed on the operator's console first, a departure from
+// 1970, which halted silently.
+// Only then is it kept in hltwhy, so a reason there means its message is
+// out.
+// Entry: from halt (s4.ac), hltRsn = the reason, an H define of unix.ah.
+// Reached by jmp, and never returns; continue halts again.
+halt1,  lsm
+        lac i [hltRsn:0]
+        sub [1]
+        add [hmTab:.]
+        dac hlP
+        lac i hlP
+        jda tmsg
+        lac i [hltRsn:0]
+        dac i [hltwhy:0]
+        hlt
+        jmp .-1
+
+// tmsg -- type a message on the typewriter, the operator's console, in lower
+// case.
+// Breaks must be off, since the typewriter's completion leaves a break
+// pending, which the caller clears with cbs before it turns them on.
+// Entry: AC = the message's 16-bit address, am1 text words ending in a word
+//        TSTOP.
+// AC and IO are clobbered.  Called via jda.
+tmsg,   0
+        dap tmX
+        lio [TLOWER]
+        tyo i
+        lac tmsg
+        jda typetext
+tmX,    jmp .
+
+// The messages, and the halt reasons' table of them, indexed from 1.
+msUnix, text "\nPDP-1 unix\n"
+        TSTOP
+hmExit, text "\nexit\n"
+        TSTOP
+hmBank, text "\nbad bank\n"
+        TSTOP
+hmHalt, text "\nhalt\n"
+        TSTOP
+hmDisk, text "\nout of disk\n"
+        TSTOP
+hmDrum, text "\ndrum error\n"
+        TSTOP
+hmBlk,  text "\nbad block\n"
+        TSTOP
+hmBig,  text "\nfile too big\n"
+        TSTOP
+hmInit, text "\nno init\n"
+        TSTOP
+hmDcs,  text "\nno terminals\n"
+        TSTOP
+hmSwap, text "\nno core\n"
+        TSTOP
+hmNob,  text "\nno bank 16\n"
+        TSTOP
+hmFc,   text "\nk0 too deep\n"
+        TSTOP
+hmIk,   text "\ni-node kept\n"
+        TSTOP
+hmTab,  hmExit:.            // 1 HEXIT
+        hmBank:.            // 2 HBADBK
+        hmHalt:.            // 3, unused
+        hmDisk:.            // 4 HDISK
+        hmDrum:.            // 5 HDRUM
+        hmBlk:.             // 6 HBLOCK
+        hmBig:.             // 7 HBIG
+        hmInit:.            // 010 HNOINIT
+        hmDcs:.             // 011 HDCS
+        hmSwap:.            // 012 HNOSWAP
+        hmNob:.             // 013 HNOBANK
+        hmFc:.              // 014 HFCALL
+        hmIk:.              // 015 HIKEEP
+hmTabE,
+assert hmTabE-hmTab == HIKEEP, "a message for each halt reason"
+
+// sysSysloc -- sys sysloc, AC = an index from 1 to 17.
+// Exit: AC = that kernel address, 16 bits, or -1.
+// The routines named here keep their 1970 names, not their calling
+// conventions.
+sysSysloc,
+        lac i [uAc:0]
+        and [07777]
+        sub [1]
+        spa
+        jmp i [error:0]
+        sub [locTabE-locTab]
+        sma                 // skip if within the table
+        jmp i [error:0]
+        add [locTabE:.]
+        dac slP
+        lac i slP
+        dac i [uAc:0]
+        jmp i [sysexit:0]
+locTab, iget:0              // 1
+        inode:0
+        userdata:0
+        sysdata:0
+        copy:0
+        copyz:0
+        0777776             // 7 betwen, none in this kernel
+        dskrd:0
+        dskwr:0
+        dskbuf:0
+        0777776             // 013 dpdata, no dataphone
+        namei:0
+        4                   // 015 pbsflgs, the process's display words
+        alloc:0
+        free:0
+        0777776             // 020 dspdata, none, the kernel draws nothing
+        0777776             // 021 crdata, no card reader
+locTabE,
+assert locTabE-locTab == 0d17, "sysloc has 17 indexes"
+
+// sysRblk -- sys rblk; buffer, AC = a block number.
+// The block's 64 words go into the caller's buffer, which must end at or
+// below 07777.
+// Any user may read; check and salv read the file system with it.
+// Block 0 is the system block as the kernel holds it, sysdata then zeros.
+// The free map's blocks are the kernel's map in bank 1, so a reader sees
+// both as the last call left them.
+// The other blocks to FSLAST come through the cache.
+// Any other block is error, where dskrd would halt.
+sysRblk,
+        jda blkargs
+        sza                 // skip if the system block
+        jmp rb1
+        lac bkBuf
+        dac i [cpDst:0]
+        law BLKW
+        K0(copyz)
+        lac [sysdata:0]
+        dac i [cpSrc:0]
+        lac bkBuf
+        dac i [cpDst:0]
+        lsm                 // the break routine adds to sTim
+        law SYSDLEN
+        K0(copy)
+        esm
+        jmp i [okexit:0]
+rb1,    jda mapptr
+        jmp rb2
+        jmp rb3             // a map block, its words in FMAP
+rb2,    K0(dskget)          // any other, where it lies
+rb3,    dac i [cpSrc:0]
+        lac bkBuf
+        dac i [cpDst:0]
+        law BLKW
+        K0(copy)
+        jmp i [okexit:0]
+
+// sysWblk -- sys wblk; buffer, AC = a block number.
+// The caller's 64 words are written to the block, through the cache.
+// The super-user only.
+// A free map block becomes the kernel's map's, written to the drum at the
+// call's exit, and alloc searches it again from its start; salv installs
+// the map it builds this way.
+// Block 0, whose words describe the layout, is the kernel's, and error.
+// Any other block may be an i-node block, so the kept i-node is dropped
+// (s6.ac, iget).
+sysWblk,
+        jda blkargs         // first, so a refusal returns past the argument
+        dac bkB
+        lac i [uUid:0]
+        sza                 // skip if the super-user, uid 0
+        jmp i [error:0]
+        lac bkB
+        sza i               // skip unless the system block
+        jmp i [error:0]
+        jda mapptr
+        jmp wb1
+        dac i [cpDst:0]     // a map block, the kernel's
+        lac bkBuf
+        dac i [cpSrc:0]
+        law BLKW
+        K0(copy)
+        dzm i [savblk:0]    // the map is written at the call's exit
+        law 1
+        dac i [uKch:0]
+        dzm i [alMw:0]
+        jmp i [okexit:0]
+wb1,
+#if IKNODROP != 4
+        dzm i [igK:0]
+#endif
+        lac bkBuf
+        dac i [cpSrc:0]
+        lac [dskbuf:0]
+        dac i [cpDst:0]
+        law BLKW
+        K0(copy)
+        lac bkB
+        K0(dskwr)
+        jmp i [okexit:0]
+
+// blkargs -- the block calls' arguments, checked.
+// The buffer, 64 words at or below 07777, is made a 16-bit pointer in
+// bkBuf.
+// The block number, in uAc, is 0 or 2 to FSLAST, else the call is error.
+// Exit: AC = the block number.
+// IO is clobbered.  Called via jda.
+blkargs, 0
+        dap baX
+        dzm i [dkDev:0]     // the drum's blocks
+        K0(arg)
+        and [07777]
+        dac bkBuf
+        sub [BANKW-BLKW+1]
+        sma                 // skip if its last word is at or below 07777
+        jmp i [error:0]
+        lac bkBuf
+        K0(uptr)
+        dac bkBuf
+        lac i [uAc:0]
+        spa                 // skip unless negative, -0 too
+        jmp i [error:0]
+        sza i               // skip unless the system block
+        jmp baX
+        sub [FSFIRST]
+        spa                 // skip if 2 or more
+        jmp i [error:0]
+        lac i [uAc:0]
+        sub [FSLAST+1]
+        sma                 // skip if FSLAST or less
+        jmp i [error:0]
+        lac i [uAc:0]
+baX,    jmp .
+
+// mapptr -- a free map block's words in bank 1.
+// Entry: AC = a block number.
+// Exit: a skip with AC = a pointer to the block's words in FMAP for a map
+//       block; no skip with AC = the block number for any other.
+// IO is preserved.  Called via jda.
+mapptr, 0
+        dap mpX
+        lac mapptr
+        sub [FMAPB]
+        spa                 // skip if at or past the map's first block
+        jmp mp1
+        sub [FMAPN]
+        sma                 // skip if within the map
+        jmp mp1
+        add [FMAPN]
+        ral 6s              // its words' offset, BLKW a block
+        add [FMAP]
+        dac mpP
+        idx mpX
+        lac mpP
+        jmp mpX
+mp1,    lac mapptr
+mpX,    jmp .
+
+// pptRead -- the paper tape reader's read, after 1970's rppti, from spRead
+// (s3.ac).
+// One character a call, blank tape skipped, goes into the high half of the
+// word at the buffer, AC = 1.
+// The reader is polled, not run by breaks.
+// rpa starts it without its wait, then cks's bit 1 is read until the
+// character is in, with breaks on but no other process running.
+// No character for PTRWAIT ms is the end of the tape, AC = 0.
+// Reached by jmp.
+pptRead,
+pr0,    cli
+        rck
+        dio prT
+        rpa-i               // start the reader on a character, no wait
+pr1,    cks
+        ril 1s
+        spi i               // skip when the character is in
+        jmp pr2
+        rrb                 // IO = the character
+        dio prC
+        lac prC
+        and [0377]
+        sza i               // skip unless blank tape
+        jmp pr0
+        jmp i [passone:0]
+pr2,    cli
+        rck
+        dio prN
+        lac prN
+        sub prT
+        spa                 // skip unless the counter wrapped
+        add [CLKWRAP]
+        sub [PTRWAIT]
+        spa                 // skip when the time is up
+        jmp pr1
+        jmp i [okexit:0]
+
+// pptWrite -- the paper tape punch's write, after 1970's wppto, from spWrite
+// (s3.ac).
+// Each character's low 8 bits are punched, NULs skipped; AC = the count.
+// The punch is polled, as the reader is, ppa without its wait once cks's
+// bit 4 says the punch is free.
+// ppa's wait, with breaks on, loses every other character.
+// A punch not free within PTPWAIT ms is given the character anyway, so a
+// stuck punch cannot hold the machine.
+// Reached by jmp.
+pptWrite,
+pw1,    K0(forall)
+        jmp i [twEnd:0]
+        sza i               // skip unless a NUL
+        jmp pw2
+        dac prC
+        cli
+        rck
+        dio prT
+pw3,    cks
+        ril 4s
+        spi i               // skip when the punch is free
+        jmp pw4
+pw5,    lio prC
+        ppa-i               // punch the character, no wait
+pw2,    K0(fallr)
+        jmp pw1
+pw4,    cli
+        rck
+        dio prN
+        lac prN
+        sub prT
+        spa                 // skip unless the counter wrapped
+        add [CLKWRAP]
+        sub [PTPWAIT]
+        spa                 // skip when the time is up
+        jmp pw3
+        jmp pw5
+
+// swapin -- bring a process's image in from its swap field, from swap
+// (s1.ac) for the next process to run, S, when its entry says it is out.
+// It goes to a free core bank, or with none to a victim's bank.
+// The victim is the process asleep that has stopped the longest, else the
+// one of all that has, as pstamp says, never S and never the display's
+// holder (dyBnk), whose list the 340 reads.
+// The victim may be the process swap is leaving.
+// The victim's image goes to a free swap field, then S's comes in.
+// With no field free, the two trade places through the exchange buffer, a
+// quarter of a bank at a time.
+// S's quarter goes into XBUF, the victim's is written over it on the drum,
+// and XBUF goes into the bank.
+// XBUF is the 1301's track buffers, taken from it first (dsk.ac, dkxch).
+// Each process's place and owner words are set before its image moves, the
+// victim marked out before its write starts.
+// Then S's entry names its bank, its saved userdata's uBank too, its pstamp
+// is the current tick, and its slot's count in swCnt goes up one.
+// The transfers go through drgo (s4.ac), which holds the kernel for them
+// (DRUMHOLD); swap ends the hold (endhold).
+// Entry: breaks on, swS = S's slot and swP = its entry.
+// Halts HNOSWAP if every bank is S's or the display holder's, which NCORE
+// makes impossible.
+// AC and IO are clobbered.  Called via jsp i.
+swapin, dac siR
+        lac i [swS:0]
+        dac siS
+        lac i [swP:0]
+        dac siP             // S's entry, in bank 0
+        lac i siP
+        and [PPLACE]
+        dac siF             // S's swap field
+        K0(bkfree)
+        jmp si1             // no bank free
+        dac siK
+        lac i [bfP:0]
+        dac siW
+        lac siS
+        add [1]
+        dac i siW           // S owns the bank
+        jmp si6
+// the victim, the greatest key of the banks' owners, its age since its
+// pstamp halved, with bit 1 set while it is asleep
+si1,    lac [bkOwn:0]
+        dac siW
+        law i NCORE
+        dac siN
+        law CBANK0
+        dac siB
+        law i 1
+        dac siBest          // -1, none yet
+si2,    lac i siW
+        sza i               // skip if the bank is taken
+        jmp si4
+        sub [1]
+        dac siO             // the owner's slot
+        sad siS
+        jmp si4             // never S
+        lac siB
+        ral 6s
+        ral 6s
+        sad i [dyBnk:0]
+        jmp si4             // never the display's holder
+        lac siO
+        ral 1s              // its entry, PENT words a slot
+        dac siT
+        ral 1s
+        add siT
+        add [ulist:0]
+        dac siE
+        lac siO
+        add [pstamp:0]
+        dac siT
+        lac i [nTick:0]
+        sub i siT
+        and [0377776]
+        rar 1s              // its age, halved, 0 to 0177777
+        dac siKey
+        lac i siE
+        and [PSTAT]
+        sas [PNREADY]       // skip if asleep
+        jmp si3
+        lac siKey
+        ior [0200000]
+        dac siKey
+si3,    lac siKey
+        sub siBest
+        sma sza i           // skip if greater than the best so far
+        jmp si4
+        lac siKey
+        dac siBest
+        lac siO
+        dac siV
+        lac siB
+        dac siK
+        lac siE
+        dac siVE
+si4,    idx siW
+        idx siB
+        isp siN
+        jmp si2
+assert PENT == 6, "swapin's entry is the slot times two, plus the slot times four"
+        lac siBest
+        spa                 // skip if a victim was found
+        jmp si9
+        lac siK
+        add [bkOwn:0]
+        sub [CBANK0]
+        dac siW
+        lac siS
+        add [1]
+        dac i siW           // S owns the victim's bank
+        K0(fdfree)
+        jmp si5             // no field free, the exchange
+        dac siG             // the victim's field
+        lac i [fdP:0]
+        dac siW
+        lac siV
+        add [1]
+        dac i siW           // the victim owns it
+        jsp siout
+        lac siG
+        ral 6s
+        ral 6s
+        dac i [dsFa:0]
+        dzm i [dsN:0]       // the whole field
+        law 1
+        dac i [dioWr:0]
+        lac siK
+        ral 6s
+        ral 6s
+        dac i [dsCore:0]
+        K0(drgo)
+// S's image into the bank, and its field free
+si6,    lac siF
+        ral 6s
+        ral 6s
+        dac i [dsFa:0]
+        dzm i [dsN:0]
+        dzm i [dioWr:0]
+        lac siK
+        ral 6s
+        ral 6s
+        dac i [dsCore:0]
+        K0(drgo)
+        lac siF
+        add [fdOwn:0]
+        sub [SWFIELD0]
+        dac siW
+        dzm i siW
+// S in, its entry, its saved userdata's bank, its pstamp
+si7,    lsm
+        lac i siP
+        and [PSTAT]
+        ior siK
+        dac i siP
+        esm
+        lac siS
+        ral 6s
+        add [UDSAVE+uBank:0-userdata:0]
+        dac siW
+        lac siK
+        ral 6s
+        ral 6s
+        dac i siW
+        lac siS
+        add [pstamp:0]
+        dac siW
+        lac i [nTick:0]
+        dac i siW
+        lac siS
+        add [swCnt:.]
+        dac siW
+        idx i siW
+        jmp i siR
+// the exchange, the victim taking S's field
+si5,    lac siF
+        dac siG
+        add [fdOwn:0]
+        sub [SWFIELD0]
+        dac siW
+        lac siV
+        add [1]
+        dac i siW
+        jsp siout
+        jsp i [dkxch:2]     // XBUF is the 1301's track buffers (dsk.ac)
+        law i 4
+        dac siN
+        dzm siO             // the quarter's first word
+si8,    lac siF             // S's quarter into XBUF
+        ral 6s
+        ral 6s
+        ior siO
+        dac i [dsFa:0]
+        law XCHW
+        dac i [dsN:0]
+        dzm i [dioWr:0]
+        lac [XBUF]
+        dac i [dsCore:0]
+        K0(drgo)
+        lac siF             // the victim's quarter over it
+        ral 6s
+        ral 6s
+        ior siO
+        dac i [dsFa:0]
+        law XCHW
+        dac i [dsN:0]
+        law 1
+        dac i [dioWr:0]
+        lac siK
+        ral 6s
+        ral 6s
+        ior siO
+        dac i [dsCore:0]
+        dac i [cpDst:0]
+        K0(drgo)
+        lac [XBUF]          // and S's quarter into the bank
+        dac i [cpSrc:0]
+        law XCHW
+        K0(copy)
+        lac siO
+        add [XCHW]
+        dac siO
+        isp siN
+        jmp si8
+assert 4*XCHW == BANKW, "the exchange moves a bank in four quarters"
+        jmp si7
+si9,    law HNOSWAP
+        jmp i [halt:0]
+
+// siout -- mark the victim's entry out, in field siG, its status kept.
+// Breaks are off meanwhile, since wakeup changes the status in the break
+// routine.
+// AC is clobbered, IO is preserved.  Called via jsp.
+siout,  dap soX
+        lsm
+        lac i siVE
+        and [PSTAT]
+        ior [POUT]
+        ior siG
+        dac i siVE
+        esm
+soX,    jmp .
+
+// sysFork -- sys fork, a copy of the caller in a free slot, its image in a
+// free core bank, else in a free swap field.
+// The parent returns with AC = the child's pid at the word after the call,
+// the child with AC = the parent's pid one word further on.
+// No free slot, or neither a bank nor a field, is error.
+// In core, as in 1970, the child runs first, in the caller's place, and the
+// parent waits, ready, to return at its next turn.
+// The copy is the bank's 4,096 words, frame and all.
+// Out, as V1's fork made a child on the swap device, the parent's bank is
+// written to the field as the child's image, one transfer.
+// The child waits out of core for swap to bring it in, and the parent
+// returns at once.
+// drgo's hold, reached through K0, runs light processes only, which never
+// enter the kernel, so fcall is not re-entered (hold.ac).
+sysFork,
+        lac [ulist:0]
+        dac fkP
+        law i NPROC
+        dac fkN
+        dzm fkS
+fk1,    lac i fkP
+        and [PSTAT]
+        sza i               // skip if in use
+        jmp fk2
+        lac fkP
+        add [PENT]
+        dac fkP
+        idx fkS
+        isp fkN
+        jmp fk1
+        jmp i [error:0]
+fk2,    K0(bkfree)
+        jmp fk3             // no bank free
+        dac fkK
+        lac i [bfP:0]
+        dac fkQ
+        lac fkS
+        add [1]
+        dac i fkQ           // the bank the child's
+        lac fkK
+        ral 6s
+        ral 6s              // as a 16-bit address base
+        dac fkB
+        dac i [cpDst:0]
+        lac i [uBank:0]
+        dac i [cpSrc:0]
+#if CALLCOUNT
+        law CCTFORK
+        dac i [ccTag:0]
+#endif
+        lac [BANKW]
+        K0(copy)
+#if CALLCOUNT
+        dzm i [ccTag:0]
+#endif
+        lac fkK
+        ior [PREADY]
+        jmp fk5
+fk3,    K0(fdfree)
+        jmp i [error:0]     // no field free either
+        dac fkK
+        lac i [fdP:0]
+        dac fkQ
+        lac fkS
+        add [1]
+        dac i fkQ           // the field the child's
+        lac fkK
+        ral 6s
+        ral 6s              // the field in bits 1-5, from its word 0
+        dac i [dsFa:0]
+        dzm i [dsN:0]       // the whole field
+        law 1
+        dac i [dioWr:0]
+        lac i [uBank:0]
+        dac i [dsCore:0]
+        K0(drgo)
+        dzm fkB             // no bank while out
+        lac fkK
+        ior [PREADY+POUT]
+// The parent's userdata is kept in its slot's copy, to return with the
+// child's pid.
+// The running process then becomes the child, with its table entry, ready,
+// its pid, no message and its parent's pid, and its userdata the parent's
+// but for these words.
+// The child's pipes' ends are counted (k3.ac, pfork).
+fk5,    dac fkT
+        jsp i [pfork:017]
+        idx i [uniqpid:0]
+        dac i [uAc:0]       // the parent's answer, the child's pid
+        lac [sysexit:0]
+        add [jmp]
+        dac i [uSwapret:0]  // where the parent resumes
+        lac i [uSlot:0]
+        ral 6s
+        add [UDSAVE]
+        dac fkN             // the parent's copy; fkint finds its slot here (tty.ac)
+        dac i [cpDst:0]
+        lac [userdata:0]
+        dac i [cpSrc:0]
+        law UDLEN
+        K0(copy)
+        lac fkT
+        dac i fkP
+        lac fkP
+        dac i [uUlistp:0]
+        add [1]
+        dac fkP
+        lac i [uniqpid:0]
+        dac i fkP
+        idx fkP
+        dzm i fkP
+        idx fkP
+        dzm i fkP
+        idx fkP
+        lac i [uPid:0]
+        dac i fkP
+        idx fkP
+        dzm i fkP
+assert PPAR == 4, "fork sets the entry's words in order"
+assert PWCH == 5, "fork sets the entry's words in order"
+        lac fkB
+        dac i [uBank:0]
+        lac fkS
+        dac i [uSlot:0]
+        lac i [uPid:0]
+        dac i [uAc:0]       // the child's answer, the parent's pid
+        lac i [uniqpid:0]
+        dac i [uPid:0]
+        lac i [uPc:0]
+        add [1]
+        and [07777]
+        dac i [uPc:0]
+        jsp i [fkint:016]   // the child's intr and quit (tty.ac)
+        lac fkT
+        and [POUT]
+        sza                 // skip if the child is in core, to run first
+        jmp fk6
+        jmp i [sysexit:0]
+// the child out, its userdata to its slot's copy, to go on at sysexit when
+// swap brings it in, and the parent's back
+fk6,    lac [sysexit:0]
+        add [jmp]
+        dac i [uSwapret:0]
+        lac [userdata:0]
+        dac i [cpSrc:0]
+        lac i [uSlot:0]
+        ral 6s
+        add [UDSAVE]
+        dac i [cpDst:0]
+        law UDLEN
+        K0(copy)
+        lac fkN
+        dac i [cpSrc:0]
+        lac [userdata:0]
+        dac i [cpDst:0]
+        law UDLEN
+        K0(copy)
+        jmp i [sysexit:0]
+fkP,    0                   // fork's words
+fkN,    0
+fkS,    0
+fkK,    0
+fkB,    0
+fkT,    0
+fkQ,    0
+
+#if DRUMRESTART
+// The restart.
+// A call that misses in the cache with nothing changed yet starts the
+// block's transfer into a buffer marked busy and pinned for it, and is
+// abandoned, to make the call again once the transfer ends.
+// One such transfer runs at a time, asyBuf naming its buffer in bank 0.
+// drgo waits for it, and the break routine (s7.ac) sees its end, names the
+// buffer the block's and wakes the sleepers, in bank 0 with no jump out of
+// the routine's bank.
+// A drum error leaves the buffer free, so the call misses again and starts
+// the transfer again.
+// A pinned buffer is kept from dbtake until its process's call is done;
+// chkint, at each call's exit and each break to the kernel, drops the pins
+// (unpin).
+// pnBuf and pnOwn hold NPIN pins, a buffer and its slot plus one, pinAny in
+// bank 0 their count.
+
+// rsmiss -- dskget's miss (s4.ac), dskget holding the block number, breaks
+// on.
+// The call holds for a block on another device than the drum, a call that
+// has changed something (uKch), counted in rsHeld, every pin taken, or the
+// cold start.
+// A held call first waits for a restart's transfer to end and searches the
+// cache again, since that block may be this one (dgt1, through rswt in bank
+// 0, since this may be reached through K0), then reads the block at dgt3.
+// With a transfer already running, the call waits for it, abandoned.
+// Otherwise the transfer starts, rsCnt counts it, and the call is abandoned.
+// Its PC goes back to its cal (uRet less 1, since uPc has moved past the
+// arguments the call read), its AC is the one cal left at its 0100, its IO
+// in uMq as sysent took it, and the overflow flag is clear.
+// It sleeps in rsab (hold.ac) with breaks off until swap.
+// Reached by jmp.
+rsmiss, lsm
+        lac i [dkDev:0]
+        sza                 // skip on the drum; another device's read holds
+        jmp rs1
+        lac i [twOn:0]
+        sza i               // skip unless the cold start
+        jmp rs1
+        lac i [uKch:0]
+        sza                 // skip unless the call has changed something
+        jmp rs5
+        lac i [asyBuf:0]
+        sza                 // skip unless a transfer runs
+        jmp rs2
+        lac i [pinAny:0]
+        sad [NPIN]
+        jmp rs1             // every pin taken, so hold
+        K0(dbtake)
+        lac i [dbP:0]
+        dac i [asyBuf:0]
+        dac rsB
+        idx i [asyRun:2]    // for the break routine (dsk.ac, rsbrk)
+        lac [0777777]       // busy, no block's number
+        dac i rsB
+        lac rsB
+        add [1]
+        dac rsT
+        dzm i rsT           // the drum's
+        lac i [uSlot:0]
+        add [1]
+        dac rsT
+        lac pnBuf
+        sza i               // skip unless the first pin is free
+        jmp rs3
+        lac rsB
+        dac pnBuf+1
+        lac rsT
+        dac pnOwn+1
+        jmp rs4
+rs3,    lac rsB
+        dac pnBuf
+        lac rsT
+        dac pnOwn
+rs4,    lac i [pinAny:0]
+        add [1]
+        dac i [pinAny:0]
+// the block's place on the drum, as dskio finds it (s4.ac), and the read
+        lac i [dskget:0]
+        dac i [asyBlk:0]
+        and [077]           // the slot
+        mul [INTERLEAVE]
+        scr 1s
+        dio rsT             // slot x INTERLEAVE, from IO
+        lac rsT
+        and [077]
+        ral 6s
+        dac rsT
+        lac i [asyBlk:0]
+        and [07700]
+        ral 6s              // the field, in bits 1-5
+        ior rsT
+        ior [DRMRD]
+        dac rsT
+        lio rsT
+        dia
+        lio [BLKW]
+        dwc
+        lac rsB
+        add [2]
+        dac rsT
+        lio rsT
+        dcl
+        idx rsCnt
+// the call abandoned
+rs2,    lac i [uRet:0]
+        sub [1]
+        and [07777]
+        dac i [uPc:0]       // its cal
+        lac i [uBank:0]
+        ior [FRAME]
+        dac rsT
+        lac i rsT
+        dac i [uAc:0]
+        dzm i [uOv:0]
+        lac [asyW:0]
+        jmp i [rsab:0]
+rs5,    idx rsHeld
+rs1,    esm
+rs6,    lac i [asyBuf:0]
+        sza i               // skip if a restart's transfer runs
+        jmp i [dgt3:0]
+        jmp i [rswt:0]      // waited out in bank 0, then the cache again
+assert NPIN == 2, "rsmiss, dbpick and unpin keep two pins"
+assert NPIN < NDSKBS, "a buffer is always free of pins"
+
+// dbpick -- dbtake's choice with a buffer pinned (s4.ac), the least recent
+// buffer not pinned, into dbP.
+// AC is clobbered, IO is preserved.  Called via jsp.
+dbpick, dac dpR
+        lac [dbOrd:016]
+        dac dpP
+dp1,    lac i dpP
+        sad pnBuf
+        jmp dp2
+        sad pnBuf+1
+        jmp dp2
+        dac i [dbP:0]
+        jmp i dpR
+dp2,    idx dpP
+        jmp dp1
+
+// unpin -- drop the running process's pins (chkint, s1.ac).
+// AC is clobbered, IO is preserved.  Called via jsp.
+unpin,  dac upR
+        lac i [uSlot:0]
+        add [1]
+        dac upS
+        lac pnOwn
+        sas upS             // skip if the first pin is this process's
+        jmp up1
+        dzm pnOwn
+        dzm pnBuf
+        lac i [pinAny:0]
+        sub [1]
+        dac i [pinAny:0]
+up1,    lac pnOwn+1
+        sas upS             // skip if the second is
+        jmp up2
+        dzm pnOwn+1
+        dzm pnBuf+1
+        lac i [pinAny:0]
+        sub [1]
+        dac i [pinAny:0]
+up2,    jmp i upR
+
+// the restart's words
+rsCnt,  0                   // the restarts since the cold start
+rsHeld, 0                   // the misses that held, the call having changed something
+pnBuf,  0                   // the pins, each a buffer,
+        0
+pnOwn,  0                   // and its process's slot plus one
+        0
+rsB,    0
+rsT,    0
+dpR,    0
+dpP,    0
+upR,    0
+upS,    0
+#endif
+
+// sys chmod, chown and setuid are in bank 016 (users.ac), with the x and u
+// bits and the real uid.
+
+#include <TYO/typetext.ac>
+
+// tmset, for the cold start, its sTim in bank 0 (chrono.ac)
+#undef CHRONO_ADD
+#define CHRONO_SET
+#undef STIM
+#undef STIM1
+#define STIM    i [sTim:0]
+#define STIM1   i [sTim:0+1]
+#include "chrono.ac"
+
+// bank 1's words
+c1R,    0                   // cold1m's and cold1t's return, 16 bits
+hlP,    0                   // halt1's message pointer
+slP,    0                   // sysloc's table pointer
+bkBuf,  0                   // the block calls' buffer, 16 bits
+bkB,    0                   // wblk's block number
+mpP,    0
+prT,    0                   // the paper tape's start time
+prN,    0                   // and the current time
+prC,    0                   // its character
+siR,    0                   // swapin's return
+siS,    0                   // S's slot
+siP,    0                   // S's entry
+siF,    0                   // S's swap field
+siK,    0                   // the bank S comes to
+siW,    0                   // an owner word's address
+siN,    0                   // a count
+siB,    0                   // the bank being looked at
+siO,    0                   // the owner's slot, then the quarter's first word
+siT,    0
+siE,    0                   // the owner's entry
+siKey,  0
+siBest, 0
+siV,    0                   // the victim's slot
+siVE,   0                   // its entry
+siG,    0                   // its field
+swCnt,                      // each slot's swap-ins since the cold start
+table NPROC

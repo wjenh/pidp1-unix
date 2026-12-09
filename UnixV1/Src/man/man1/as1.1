@@ -1,0 +1,171 @@
+.pa 1
+.he '12/6/26''AS1 (I)'
+.ti 0
+NAME		as1  --  make the PDP-1 program from as's output
+.sp
+.ti 0
+SYNOPSIS	as1
+.sp
+.ti 0
+DESCRIPTION	as1
+is the second of the two steps that make a program
+from assembly language.
+The first, as, is 1970's assembler: it assembles PDP-7
+instructions into a.out, its symbols into n.out,
+and writes a third file, a.rel, which tells for each
+word of a.out whether it is relocatable, the names and
+places it was made from, and its file and line.
+as1, given no argument, reads the three files in the current
+directory and translates the PDP-7 program into the PDP-1's.
+It writes the PDP-1 program over a.out, executable,
+writes the PDP-1 addresses of the relocatable symbols
+over their values in n.out, and removes a.rel.
+a.out can then be run as a command, and nm, un and db
+read n.out as before.
+.sp
+as has no instruction names of its own: the file
+/etc/op.s, 1970's names with rblk and wblk added,
+is assembled in front of the program.
+So a program is made by
+.sp
+.nf
+     cp /etc/op.s op.s
+     as op.s name.s
+     as1
+.fi
+.sp
+The source must be PDP-7 instructions; as1 takes no
+PDP-1 instruction.
+Some PDP-7 constructs have no translation as1 can make;
+each is reported as an error at its file and line,
+and then nothing is written: a.out, n.out and a.rel stay
+as as left them.
+A number from 4096 to 8191 in a data word is only a warning,
+and is kept as the number.
+.sp
+as1 takes a program of at most 1,760 PDP-7 words, with at
+most 624 symbols in n.out, and the PDP-1 program must end
+below 07700, where the arguments are.
+.sp
+A B program, assembled after /etc/bop.s, is PDP-1 code
+already: as1 refuses it, and writes nothing.
+.sp
+.ti 0
+FILES		a.out		the program: PDP-7 in, PDP-1 out
+.br
+n.out		symbols
+.br
+a.rel		as's records, removed
+.br
+as1t		temporary
+.br
+/etc/as1x	as1's overlays and messages
+.br
+/etc/op.s	the PDP-7's instruction names
+.sp
+.ti 0
+SEE ALSO	as, nm, un, db, b, a.out (V)
+.sp
+.ti 0
+DIAGNOSTICS	Each of these ends as1 at once:
+"a.rel ?", "a.out ?" or "n.out ?" when the file cannot be
+opened or written (a second as1 after one that succeeded
+types "a.rel ?");
+"as found errors" when as counted errors in a.rel;
+"a.out is not PDP-7 code" for a B program;
+"too big" past the limits above;
+"too many literals";
+"as1t ?" when the temporary file cannot be made;
+"as1x ?" when the overlays cannot be read.
+.sp
+A construct as1 cannot translate is reported as
+"file:line: text", the file and line of its statement in
+the source, or, for a word as did not store,
+"address: text", its PDP-7 address in octal.
+A warning has "warning: " before its text.
+After the reports, if any was an error,
+"n errors: nothing written", n in decimal.
+The texts are:
+.sp
+.in +2
+.ti -2
+jms to a word that is not a routine's return word
+.ti -2
+mul or div without its operand
+.ti -2
+a data word is executed
+.ti -2
+the flow reaches an argument or a reserved word
+.ti -2
+a small law added to by tad
+.ti -2
+an instruction on a jms's line
+.ti -2
+a routine returning through its first word, never called by jms
+.ti -2
+an address outside the program
+.ti -2
+code read or written as data
+.ti -2
+a numeric address inside the program
+.ti -2
+an address computed from a difference of labels
+.ti -2
+a reference to low memory
+.ti -2
+jms through a pointer
+.ti -2
+jmp through an auto-index register
+.ti -2
+isz through an auto-index register
+.ti -2
+tad's carry into the link is used
+.ti -2
+a routine's return word used as a value
+.ti -2
+xct through an auto-index register
+.ti -2
+a difference of two places spans code
+.ti -2
+a pointer outside the program
+.ti -2
+a number from 4096 to 8191: kept as the number (the warning)
+.ti -2
+sys with a call number out of range
+.ti -2
+sysloc
+.ti -2
+an IOT in a user program
+.ti -2
+a word's translation is too long
+.ti -2
+a skip on the link and on AC in one word
+.ti -2
+hlt would stop the whole PDP-1
+.ti -2
+an EAE operand of 0400000 or more
+.ti -2
+an EAE multiply or divide other than mul, idiv and div
+.ti -2
+an EAE absolute value or sign operation
+.ti -2
+complement MQ and OR MQ into AC in one word
+.ti -2
+the EAE step counter read into AC
+.ti -2
+unknown EAE setup bits
+.ti -2
+an unsigned long right shift of 18 places or more
+.ti -2
+the EAE normalize
+.ti -2
+xct of a word that is not one PDP-1 word
+.in -2
+.sp
+.ti 0
+BUGS		as1
+is not V1's, whose as made the program in one step:
+here as and as1 are two, and as's a.out and n.out are 1970's.
+.sp
+.ti 0
+OWNER		--

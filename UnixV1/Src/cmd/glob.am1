@@ -1,0 +1,565 @@
+glob
+// glob command [arg ...] -- V1's /etc/glob, glob (VII), which the shell
+// runs for a command with "*", "?" or "[" in an argument.
+// Each such argument is a pattern.
+// The directory before its last "/" ahead of the first of them, "." when
+// there is none, is read, and each name in it the rest matches takes the
+// pattern's place, the directory's part before it, the names sorted.
+// In the rest, "*" is any string, "?" any character, "[...]" any character
+// listed, "a-z" a range.
+// A name beginning "." never matches, whatever the pattern, as the s2
+// binary's; the manual is silent.
+// Any other argument stays as it is.
+// The command then runs as the shell runs one, the file named first, then
+// /bin/ with the name before it, then a file in /bin run by "/bin/sh", then
+// /usr/bin/ with the name before it, a departure.
+//
+// The messages are the s2 binary's.
+//     Arg count       no argument after the command
+//     No directory    a pattern's directory cannot be read
+//     No match        no pattern matched
+//     No command      the command is not found
+// A list longer than exec takes, 31 strings in ARGMAX words, is also
+// "Arg count" and runs nothing, a departure, since V1's took 100 arguments.
+// A byte-unit program, its frame SYSFRAMEB().
+//
+// 27-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define NAV     037             // the list's strings, the command and 30 arguments
+#define SLEN    0101            // a string's words in the pool, 64 characters and a NUL
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// glob's arguments are its name, the command, then the patterns.
+go,     lac 07777
+        dac sap
+        lac i sap
+        sar 2s
+        dac sac
+        sub [3]
+        spa                     // skip unless no argument after the command
+        jmp eargc
+        law pool
+        dac pp
+        law av+1
+        dac avp
+        dzm plen
+        law 1
+        jda arg
+        law abuf
+        jda addstr
+        law 2
+        dac k
+g1,     lac k
+        sad sac                 // skip unless past the last
+        jmp g2
+        jda arg
+        jda expand
+        idx k
+        jmp g1
+g2,     dzm i avp
+        lac ncoll
+        sza i                   // skip if a pattern matched
+        jmp enom
+// The command is tried as named, then in /bin, then as a file in /bin run
+// by the shell, then in /usr/bin, as sh looks.
+        law av+1
+        jda mkblk
+        jmp eargc
+        cal SYSEXEC
+        eblk+1
+        eblk
+        lac av+1
+        jda binp
+        cal SYSEXEC
+        bsl
+        eblk
+        law stb
+        cal SYSSTATUS
+        dot
+        bsl
+        spa                     // skip if /bin/name is there
+        jmp gusr
+        law cbsh
+        dac av
+        law bcmd
+        dac av+1
+        law av
+        jda mkblk
+        jmp eargc
+        cal SYSEXEC
+        ssl
+        eblk
+        jmp enocm
+gusr,   jda ubinp               // not in /bin, so /usr/bin/name
+        cal SYSEXEC
+        bsl
+        eblk
+enocm,  law mnocm
+        jmp msg
+eargc,  law margc
+        jmp msg
+enom,   law mnom
+        jmp msg
+enodir, law mnodir
+msg,    jda puts
+        jda flush
+        cal SYSEXIT
+
+// arg -- copy glob's argument k into abuf, a character a word.
+// Entry: AC = k.
+// AC is clobbered, IO is preserved.  Called via jda.
+arg,    0
+        dap agX
+        lac arg
+        ral 2s
+        add sap
+        add [1]
+        dac agt
+        law abuf
+        dac argo
+        lac agt
+        jda argp
+agX,    jmp .
+agt,    0
+
+// expand -- add the argument in abuf to the list as it is, or, with "*",
+// "?" or "[", the names it matches.
+// AC and IO are clobbered.  Called via jda.
+expand, 0
+        dap exX
+        law abuf
+        dac p
+ex1,    lac i p
+        sza i                   // skip unless its end, so no pattern
+        jmp ex2
+        sad ['*']
+        jmp ex3
+        sad ['?']
+        jmp ex3
+        sad ['[']
+        jmp ex3
+        idx p
+        jmp ex1
+ex2,    dzm plen
+        law abuf
+        jda addstr
+        jmp exX
+// The directory runs to the last "/" before the pattern's first "*", "?"
+// or "[", plen its characters with the "/".
+ex3,    lac p
+        sad [abuf]              // skip unless at the start
+        jmp ex4
+        sub [1]
+        dac p
+        lac i p
+        sas ['/']               // skip at a "/"
+        jmp ex3
+        lac p
+        sub [abuf-1]
+        dac plen
+        sad [1]                 // skip unless "/" alone
+        jmp ex5
+        dzm i p
+        law abuf
+        jda slot1
+        law '/'
+        dac i p
+        jmp ex6
+ex5,    law root
+        jda slot1
+        jmp ex6
+ex4,    dzm plen
+        law cdot
+        jda slot1
+ex6,    cal SYSOPEN
+        sl1
+        0
+        spa                     // skip unless refused
+        jmp enodir
+        dac dfd
+        lac avp
+        dac first
+        lac plen
+        add [abuf]
+        dac pat
+// Each entry in use has its name matched against the pattern.
+ex7,    lac dfd
+        cal SYSREAD
+        ent
+        020
+        sas [020]               // skip if a whole entry came
+        jmp ex9
+        lac ent
+        sza i                   // skip unless empty
+        jmp ex7
+        jda unpk
+        jda match
+        jmp ex7
+        law nbuf
+        jda addstr
+        idx ncoll
+        jmp ex7
+ex9,    lac dfd
+        cal SYSCLOSE
+        jda sort
+exX,    jmp .
+
+// unpk -- copy the entry's name, four words, into nbuf, a character a word,
+// to its first blank or NUL.
+// AC is clobbered, IO is preserved.  Called via jda.
+unpk,   0
+        dap unX
+        law ent+1
+        dac unq
+        law nbuf
+        dac unp
+        law i 4
+        dac unk
+un1,    lac i unq
+        rar 9s
+        and [0777]
+        jda unc
+        jmp un9
+        lac i unq
+        and [0777]
+        jda unc
+        jmp un9
+        idx unq
+        isp unk
+        jmp un1
+un9,    dzm i unp
+unX,    jmp .
+// unc -- keep a name's character, unless a NUL or a blank.
+// Entry: AC = the character.
+// Exit: a skip if it was kept.
+// AC is clobbered, IO is preserved.  Called via jda.
+unc,    0
+        dap ucX
+        lac unc
+        sza i                   // skip unless a NUL
+        jmp ucX
+        sad [040]               // skip unless a blank
+        jmp ucX
+        dac i unp
+        idx unp
+        idx ucX
+ucX,    jmp .
+unp,    0
+unq,    0
+unk,    0
+
+// match -- match the name in nbuf against the pattern at pat, as V1's
+// amatch.
+// The last "*" met is where a failed match tries again, a character further
+// on.
+// Exit: a skip when it matches.
+// AC is clobbered, IO is preserved.  Called via jda.
+match,  0
+        dap maX
+        lac nbuf
+        sad ['.']               // skip unless the name begins "."
+        jmp maX
+        law nbuf
+        dac s
+        lac pat
+        dac p
+        dzm sp
+ma1,    lac i p
+        sas ['*']               // skip at a "*"
+        jmp ma2
+        idx p
+        dac sp
+        lac s
+        dac ss
+        jmp ma1
+ma2,    lac i s
+        sza                     // skip at the name's end
+        jmp ma4
+ma3,    lac i p                 // the name ended, so only "*"s may be left
+        sas ['*']
+        jmp ma3a
+        idx p
+        jmp ma3
+ma3a,   sza                     // skip if the pattern ended too
+        jmp maX
+        idx maX
+        jmp maX
+ma4,    dac sc
+        lac i p
+        sza i                   // skip unless the pattern ended
+        jmp mafl
+        sad ['?']
+        jmp ma5
+        sad ['[']
+        jmp ma6
+        sas sc                  // skip if the same character
+        jmp mafl
+ma5,    idx p
+ma5a,   idx s
+        jmp ma1
+// "[...]" matches the name's character among those listed, or in a range.
+ma6,    dzm ok
+        law 0777
+        dac lc
+ma7,    idx p
+        lac i p
+        sza i                   // skip unless no "]"
+        jmp maX
+        sad [']']
+        jmp ma9
+        sad ['-']
+        jmp ma8
+        dac lc
+        sas sc                  // skip if the name's character
+        jmp ma7
+        law 1
+        dac ok
+        jmp ma7
+ma8,    idx p
+        lac i p
+        sza i
+        jmp maX
+        dac hc
+        lac sc
+        sub lc
+        spa                     // skip if not below the range
+        jmp ma7
+        lac hc
+        sub sc
+        spa                     // skip if not above it
+        jmp ma7
+        law 1
+        dac ok
+        jmp ma7
+ma9,    lac ok
+        sza i                   // skip if one was the name's
+        jmp mafl
+        idx p
+        jmp ma5a
+// No match here, so try again from the last "*", a character further on.
+mafl,   lac sp
+        sza i                   // skip if a "*" was met
+        jmp maX
+        dac p
+        idx ss
+        dac s
+        jmp ma1
+maX,    jmp .
+s,      0                       // the name's next character
+p,      0                       // the pattern's
+sp,     0                       // the pattern after the last "*", 0 for none
+ss,     0                       // the name where that "*" began
+sc,     0                       // the name's character
+ok,     0
+lc,     0                       // a class's last character
+hc,     0                       // a range's last
+
+// addstr -- add a string to the list, abuf's first plen characters, then
+// the string in AC, 64 characters kept, one more than exec takes.
+// A list already full is "Arg count".
+// AC is clobbered, IO is preserved.  Called via jda.
+addstr, 0
+        dap asX
+        lac addstr
+        dac asn
+        lac avp
+        sad [av+1+NAV]          // skip unless the list is full
+        jmp eargc
+        lac pp
+        dac i avp
+        dac asq
+        idx avp
+        law i 0100
+        dac ask
+        law abuf
+        dac asp
+        add plen
+        dac asend
+as1,    lac asp
+        sad asend               // skip unless the directory's part is copied
+        jmp as2
+        lac i asp
+        jda kpc
+        idx asp
+        jmp as1
+as2,    lac i asn
+        sza i                   // skip unless the NUL
+        jmp as3
+        jda kpc
+        idx asn
+        jmp as2
+as3,    dzm i asq
+        lac pp
+        add [SLEN]
+        dac pp
+asX,    jmp .
+// kpc -- keep the character in AC while room is left.
+// AC is clobbered, IO is preserved.  Called via jda.
+kpc,    0
+        dap kpX
+        lac ask
+        sma                     // skip while room is left
+        jmp kpX
+        lac kpc
+        dac i asq
+        idx asq
+        idx ask
+kpX,    jmp .
+asn,    0
+asq,    0
+ask,    0
+asp,    0
+asend,  0
+
+// ubinp -- put "/usr/bin/" and the command's name in ucmd, a character a
+// word, and pack it into bpkbuf for bsl, as sh.am1's ubinp does.
+// It is /bin/name, as binp left it in bcmd, with "/usr" before it.
+// A name too long for the path is cut, and the kernel refuses it (argv.ac,
+// pack).
+// AC is clobbered, IO is preserved.  Called via jda.
+ubinp,  0
+        dap ubX
+        law ucmd
+        dac ubq
+        law upfx
+        dac ubp
+        law i 4
+        dac ubk
+ub1,    lac i ubp               // "/usr"
+        dac i ubq
+        idx ubp
+        idx ubq
+        isp ubk
+        jmp ub1
+        law bcmd
+        dac ubp
+ub2,    lac i ubp               // then "/bin/name" and its NUL
+        dac i ubq
+        sza i                   // skip unless the NUL
+        jmp ub3
+        idx ubp
+        idx ubq
+        jmp ub2
+ub3,    law bpkbuf
+        dac pkto
+        law ucmd
+        jda pack
+ubX,    jmp .
+ubp,    0
+ubq,    0
+ubk,    0
+upfx,   '/'; 'u'; 's'; 'r'
+
+// sort -- sort this pattern's names, from first to the list's end.
+// AC is clobbered, IO is preserved.  Called via jda.
+sort,   0
+        dap soX
+        lac first
+        add [1]
+        dac si
+so1,    lac si
+        sub avp
+        sma                     // skip while one is left
+        jmp soX
+        lac si
+        dac sj
+so2,    lac sj
+        sad first               // skip unless at the first
+        jmp so4
+        sub [1]
+        dac sk
+        lac i sk
+        dac sa
+        lac i sj
+        dac sb
+        jda cmp
+        sma sza i               // skip if the one before is greater
+        jmp so4
+        lac sb
+        dac i sk
+        lac sa
+        dac i sj
+        lac sk
+        dac sj
+        jmp so2
+so4,    idx si
+        jmp so1
+soX,    jmp .
+si,     0
+sj,     0
+sk,     0
+sa,     0
+sb,     0
+
+// cmp -- compare the strings at sa and sb.
+// Exit: AC = the first difference, sa's character less sb's, or 0.
+// IO is preserved.  Called via jda.
+cmp,    0
+        dap cmX
+        lac sa
+        dac ca
+        lac sb
+        dac cb
+cm1,    lac i ca
+        sub i cb
+        sza                     // skip if the same
+        jmp cmX
+        lac i ca
+        sza i                   // skip unless both ended
+        jmp cmX
+        idx ca
+        idx cb
+        jmp cm1
+cmX,    jmp .
+ca,     0
+cb,     0
+
+sap,    0                       // glob's argument block
+sac,    0                       // its arguments, its name included
+k,      0
+plen,   0                       // the pattern's directory part, with its "/"
+pat,    0                       // the pattern after it
+dfd,    0                       // the directory's descriptor
+first,  0                       // this pattern's first name in the list
+ncoll,  0                       // the names matched
+avp,    0                       // the list's next word
+pp,     0                       // the pool's next string
+ent,    0; 0; 0; 0; 0; 0; 0; 0  // a directory entry
+ssl,    0400000+shtxt           // /bin/sh's long slot
+stb,    0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0   // status's 13 words
+dot,    0056040; 0040040; 0040040; 0040040  // ".", status's directory
+shtxt,  ascii "/bin/sh"
+cbsh,   '/'; 'b'; 'i'; 'n'; '/'; 's'; 'h'; 0
+cdot,   '.'; 0
+root,   '/'; 0
+margc,  ascii "Arg count\n"
+mnodir, ascii "No directory\n"
+mnom,   ascii "No match\n"
+mnocm,  ascii "No command\n"
+
+#include "bio.ac"
+#include "argv.ac"
+        constants
+abuf,                           // an argument, a character a word
+        .+(2*ARGPW)/
+nbuf,                           // an entry's name
+        .+011/
+av,                             // the list, /bin/sh's place, then the strings
+        .+(NAV+2)/
+eblk,                           // the exec block
+        .+0201/
+pool,                           // the list's strings, SLEN words each
+        .+(NAV*SLEN)/
+ucmd,                           // /usr/bin/name, a character a word (ubinp)
+        .+(4+5+073)/
+globE,
+assert globE <= 07570, "below the argument block"
+start 020000

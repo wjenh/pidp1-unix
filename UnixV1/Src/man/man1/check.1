@@ -1,0 +1,55 @@
+.pa 1
+.he '11/3/71''CHECK (I)'
+.ti 0
+NAME		check -- file system consistency check
+.sp
+.ti 0
+SYNOPSIS	check [ filesystem [ blockno1 ... ] ]
+.sp
+.ti 0
+DESCRIPTION	check
+will examine a file system,
+build a bit map of used blocks,
+and compare this bit map against
+the bit map maintained on the file system.
+If the file system is not specified,
+/dev/drum, /dev/dsk0 and /dev/dsk1 are checked
+in turn, each under a heading.
+Output includes the number of files on the file system,
+the number of these that are 'large', the number
+of used blocks, and the number of free blocks.
+
+.ti 0
+FILES		/dev/drum,
+/dev/dsk0,
+/dev/dsk1
+.sp
+.ti 0
+SEE ALSO	find
+.sp
+.ti 0
+DIAGNOSTICS	Diagnostics are produced for
+blocks missing, duplicated, and bad block addresses.
+Diagnostics are also produced for block numbers passed as parameters.
+In each case, the block number, i-number, and
+block class (i = inode, x indirect, f free) is printed.
+.sp
+.ti 0
+BUGS		The
+checking process is two pass in nature.
+If checking is done on an active file system,
+extraneous diagnostics may occur.
+.sp
+The headings are DRUM:, DSK0: and DSK1:, where V1's
+were RF: and RK:, and each device is checked
+even after an error in the one before.
+A block is 128 bytes.
+A number past four digits is typed whole.
+A 1301 module too large for one pass is checked
+a range of blocks at a time, its lines in range order.
+An i-node in use with no links, a file unlinked
+while it was open when the system stopped,
+is typed with its i-number and "unlinked".
+.sp
+.ti 0
+OWNER		ken, dmr

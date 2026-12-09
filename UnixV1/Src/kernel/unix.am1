@@ -1,0 +1,89 @@
+Unix kernel
+
+// The Unix kernel for the PDP-1D, 1970's PDP-7 kernel rewritten in am1,
+// in the same division into parts.
+// Bank 0 is the kernel, bank 1 its colder code and its data, bank 2 the
+// mount table and the 1301's and the tape's buffers and drivers, banks 3
+// to 015 the processes, each with a system call frame at its 0100.
+// Bank 016 holds the read, write, seek and tell calls, their byte layer,
+// the cache and the terminals' line discipline, and bank 017 the cold
+// start and the pipes.
+// The kernel runs with the window open.
+// Assembled from this directory, unix.ah, then s1.ac to s8.ac, with
+// hold.ac, dsp.ac (the display) and chrono.ac (the time), into bank 0,
+// k1.ac, dev.ac and time.ac (the calendar time) into bank 1, dsk.ac (the
+// 1301) and tape.ac (the Microtape) into bank 2, k3.ac (the cold start
+// and the pipes) into bank 017, and k4.ac (the bytes), tty.ac (the
+// terminals' line discipline and keys, V1's), users.ac (V1's uids, modes,
+// open files and core) and procs.ac (kill and pstat) into bank 016.
+//
+// 20-Nov-2026, Claude: the cold start, the system call entry and exit, getuid and exit.
+// 20-Nov-2026, Claude: the drum driver, the cache, the file system and its calls; init from the drum.
+// 20-Nov-2026, Claude: the cache ordered by pointers, blocks read where they lie (dskget), a block at a time in iread.
+// 20-Nov-2026, Claude: the break routine, the clock and the time, the typewriter's messages.
+// 20-Nov-2026, Claude: the processes (fork, exit, smes, rmes, swap, preemption) and the DCS2 terminals and paper tape.
+// 21-Nov-2026, Claude: the display layer, capt and rele on the Type 340.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+
+#include "unix.ah"
+#include "s1.ac"
+#include "s2.ac"
+#include "s3.ac"
+#include "s4.ac"
+#include "s5.ac"
+#include "s6.ac"
+#include "s7.ac"
+#include "hold.ac"
+#include "dsp.ac"
+#define CHRONO_ADD
+#include "chrono.ac"
+#include "s8.ac"
+
+constants
+assert . <= 07750, "the kernel runs into the read-in loader"
+
+// Bank 1, the colder code, its data at the top from B1DATA.
+bank 1
+#include "k1.ac"
+#include "dev.ac"
+#include "time.ac"
+
+constants
+assert . <= B1DATA-BANKW, "bank 1's code runs into its data"
+assert . <= B2CODE-(2*BANKW), "bank 1's code runs into bank 2's in field 30"
+
+// Bank 2, the 1301's driver and the tape's, their code read in from field
+// 30 with bank 1's, at offsets past bank 1's code there.
+bank 2
+B2CODE-(2*BANKW)/
+#include "dsk.ac"
+#include "tape.ac"
+
+constants
+assert . <= 010000, "the drivers run past bank 2's end"
+assert B2DATAE <= TBUF, "bank 2's cleared words run into the track buffers"
+assert XCHW <= NTB*TBW, "the exchange buffer is the track buffers"
+
+// Bank 017, the cold start and the pipes, its image read in by the boot
+// from field 29.
+bank 017
+#include "k3.ac"
+
+constants
+assert . <= B3DATA-B3TOP+BANKW, "bank 017's code runs into the pipes' buffers"
+
+// Bank 016, the calls' bytes and the terminals' lines, its image read in
+// by the boot from field 28.
+bank 016
+#include "k4.ac"
+#include "tty.ac"
+#include "users.ac"
+#include "procs.ac"
+
+constants
+assert . <= B4TOP-(KBANK4*BANKW), "bank 016's code runs past its end"
+assert . <= DSKBS-(KBANK4*BANKW), "bank 016's code runs into the cache"
+assert DSKBSE == B4TOP, "the cache ends at bank 016's end"
+bank 0
+
+start 0100

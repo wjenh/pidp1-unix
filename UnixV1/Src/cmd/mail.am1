@@ -1,0 +1,700 @@
+mail
+// mail [letter person ...] -- V1's mail (I), after the manual and the s2
+// binary.
+// With no argument or one, the file mailbox in the current directory is
+// typed, then "Save? " and a line read, all of it, its first character the
+// answer.
+// The one argument is the answer in its place, with no question.
+// With "y" first, mailbox becomes mail, any mail there before removed, and
+// "Saved in `mail'" is typed.
+// Anything else, an empty line or an end of file included, removes
+// mailbox.
+// With no mailbox, "No mail".
+// With two or more, the letter, the first, is sent to each person after
+// it, in order.
+// A person with a "/" anywhere names a directory, the mailbox there; any
+// other is /usr/person/mailbox.
+// Each letter is added to the end of the mailbox, made "rwrw" if there was
+// none, after a line "From name Mmm dd hh:mm:ss", the sender's name from
+// /etc/uids by the real uid and the time as ls -l types one, and is
+// followed by two new lines.
+// The messages, in the binary's order:
+//     Cannot open `letter'    the binary's, the manual naming none; mail
+//                             ends
+//     Who are you?            the manual's and the binary's, for a uid
+//                             /etc/uids does not name, or no /etc/uids;
+//                             mail ends before any is sent
+//     Cannot send to person   the manual's "Cannot send to user" with the
+//                             person as typed, where the binary typed
+//                             "Cannot send to `path'", the mailbox's path;
+//                             for a mailbox that cannot be written, a
+//                             directory of that name or a path past the
+//                             kernel's included; the next person is tried
+// The login types "You have mail" for a mailbox not empty (login.am1).
+// Set-uid, the super-user's (Src/proto), as V1's, so that it can write any
+// mailbox and rename or remove the one in the current directory; a mailbox
+// it makes is the super-user's.
+// A byte-unit program, its frame SYSFRAMEB(), in /usr/bin.
+//
+// 30-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define LMX     0200            // a line's characters kept, 128
+#define NNMX    020             // the sender's name's characters kept, 16
+#define PMX     0120            // a mailbox's path's characters, 80 with "/usr/" and "/mailbox"
+#define PATHMX  077             // the longest path the kernel takes, 63
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// argc counts them.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        dac argc
+        sub [3]
+        sma                     // skip unless a letter and a person
+        jmp send
+
+// The mailbox typed.
+        cal SYSOPEN
+        mboxn
+        0
+        spa                     // skip unless there is none
+        jmp nomail
+        dac mfd
+r1,     lac mfd
+        cal SYSREAD
+        cbuf
+        0200
+        sma sza i               // skip while there is more
+        jmp r2
+        dac r1n
+        law 1
+        cal SYSWRITE
+        cbuf
+r1n,    0
+        jmp r1
+r2,     lac mfd
+        cal SYSCLOSE
+
+// The answer is the argument's first character, or the first of a line
+// read.
+        lac argc
+        sad [2]                 // skip unless the answer is given
+        jmp r3
+        law msave
+        jda puts
+        jda flush
+        dzm ans
+r2a,    jda getc
+        jmp r4                  // the end of the file
+        sad [012]               // skip unless the line's end
+        jmp r4
+        dac c
+        lac ans
+        sza                     // skip if the first character
+        jmp r2a
+        lac c
+        dac ans
+        jmp r2a
+r3,     law abuf
+        dac argo
+        lac ap
+        add [5]
+        jda argp
+        lac abuf
+        dac ans
+
+// With "y", mailbox becomes mail.
+// Else it is removed.
+r4,     lac ans
+        sas ['y']               // skip if "y"
+        jmp r5
+        cal SYSUNLINK
+        mailn
+        cal SYSLINK
+        empty
+        mboxn
+        mailn
+        cal SYSUNLINK
+        mboxn
+        law msaved
+        jda puts
+        jda flush
+        cal SYSEXIT
+r5,     cal SYSUNLINK
+        mboxn
+        cal SYSEXIT
+nomail, law mnoml
+        jda puts
+        jda flush
+        cal SYSEXIT
+
+// Sending opens the letter, then finds the sender's name and the time.
+send,   law abuf
+        dac argo
+        lac ap
+        add [5]
+        dac lsl
+        jda argp
+        cal SYSOPEN
+lsl,    0
+        0
+        spa                     // skip unless refused
+        jmp ecant
+        dac lfd
+        jda whoami
+        jmp ewho
+        cal SYSGTIME
+        dac thi
+        dio tlo
+
+// Each person after the letter, the slot at ap+1 plus four times its
+// place, the letter's 1.
+        law 2
+        dac k
+p1,     lac k
+        sad argc                // skip unless all are sent
+        cal SYSEXIT
+        ral 2s
+        add ap
+        add [1]
+        jda person
+        idx k
+        jmp p1
+
+ecant,  law mcant1
+        jda puts
+        law abuf
+        jda putcs
+        law mcant2
+        jda puts
+        jda flush
+        cal SYSEXIT
+ewho,   law mwho
+        jda puts
+        jda flush
+        cal SYSEXIT
+
+// person -- send the letter to the person whose slot's address is in AC.
+// It makes the mailbox's path, opens the mailbox to write or makes it, and
+// writes the heading, the letter and two new lines.
+// A mailbox that cannot be opened or made, or a path past the kernel's
+// PATHMX characters, types "Cannot send to person".
+// AC and IO are clobbered.  Called via jda.
+person, 0
+        dap peX
+        law abuf
+        dac argo
+        lac person
+        jda argp
+        law pbuf
+        dac pp
+        law abuf                // a "/" anywhere names a directory
+        dac q
+pe1,    lac i q
+        sza i                   // skip unless the person's end
+        jmp pe2
+        sad ['/']               // skip unless a "/"
+        jmp pe3
+        idx q
+        jmp pe1
+pe2,    law musr                // else /usr/person
+        jda cats
+pe3,    law abuf
+        jda cats
+        law mmbox
+        jda cats
+        dzm i pp
+        lac pp
+        sub [pbuf+PATHMX+1]
+        sma                     // skip unless the path is too long
+        jmp pe9
+        law pbuf
+        jda pack
+        dac pksl                // a call's argument names the slot's word
+        cal SYSOPEN
+        pksl
+        1
+        sma                     // skip if refused
+        jmp pe5
+        cal SYSOPEN             // there and not writable, as a directory,
+        pksl                    // not to be made (creat refuses it)
+        0
+        spa                     // skip if there
+        jmp pe4a
+        cal SYSCLOSE
+        jmp pe9
+pe4a,   law 017                 // "rwrw", V1's
+        cal SYSCREAT
+        pksl
+        spa                     // skip if made
+        jmp pe9
+pe5,    dac mfd
+        cal SYSSEEK
+        0
+        2                       // to the end
+        lac mfd
+        dac bofd
+        law mfrom
+        jda puts
+        law nbuf
+        jda putcs
+        law 040
+        jda putc
+        jda ptime
+        law 012
+        jda putc
+        jda flush
+        lac lfd
+        cal SYSSEEK
+        0
+        0
+pe6,    lac lfd
+        cal SYSREAD
+        cbuf
+        0200
+        sma sza i               // skip while there is more
+        jmp pe7
+        dac pe6n
+        lac mfd
+        cal SYSWRITE
+        cbuf
+pe6n,   0
+        jmp pe6
+pe7,    law mtail
+        jda puts
+        jda flush
+        law 1
+        dac bofd
+        lac mfd
+        cal SYSCLOSE
+        jmp peX
+pe9,    law msend
+        jda puts
+        law abuf
+        jda putcs
+        law 012
+        jda putc
+        jda flush
+peX,    jmp .
+pp,     0                       // the path's next character
+
+// cats -- add the characters at the address in AC, a word each to a NUL,
+// to the path at pp, as many as PMX leaves room for.
+// AC is clobbered, IO is preserved.  Called via jda.
+cats,   0
+        dap ctX
+        lac cats
+        dac q
+ct1,    lac i q
+        sza i                   // skip unless the NUL
+        jmp ctX
+        dac c
+        lac pp
+        sad [pbuf+PMX]          // skip unless full
+        jmp ctX
+        lac c
+        dac i pp
+        idx pp
+        idx q
+        jmp ct1
+ctX,    jmp .
+
+// whoami -- put the sender's name, from /etc/uids by the real uid, into
+// nbuf, NNMX characters at most.
+// The file's lines are "name:uid", the uid decimal.
+// Exit: a skip when the uid is named.
+// AC and IO are clobbered.  Called via jda.
+whoami, 0
+        dap waX
+        cal SYSGETUID
+        dac uid
+        cal SYSOPEN
+        uidsn
+        0
+        spa                     // skip unless refused
+        jmp waX
+        dac bifd
+wa1,    jda rdln
+        jmp wa9                 // the file's end, not named
+        law lbuf
+        dac q
+wa2,    lac i q                 // the name, to its ":"
+        sad [':']
+        jmp wa3
+        sza i                   // skip unless the line's end
+        jmp wa1
+        idx q
+        jmp wa2
+wa3,    dzm i q                 // the ":" made the name's NUL
+        dzm v
+wa4,    idx q                   // the uid's digits, decimal
+        lac i q
+        sub ['0']
+        spa                     // skip unless below "0"
+        jmp wa5
+        sub [012]
+        sma                     // skip if a digit
+        jmp wa5
+        add [012]
+        dac c
+        lac v                   // v*10 + the digit
+        ral 2s
+        add v
+        ral 1s
+        add c
+        dac v
+        jmp wa4
+wa5,    lac v
+        sas uid                 // skip if the uid
+        jmp wa1
+        law lbuf                // the name, NNMX at most, into nbuf
+        dac q
+        law nbuf
+        dac pp
+        law i NNMX
+        dac c
+wa6,    lac i q
+        dac i pp
+        sza i                   // skip unless the NUL
+        jmp wa8
+        idx q
+        idx pp
+        isp c
+        jmp wa6
+        dzm i pp
+wa8,    idx waX
+wa9,    lac bifd
+        cal SYSCLOSE
+        dzm bifd
+waX,    jmp .
+
+// rdln -- read a line of bifd into lbuf, a character a word, at most LMX
+// kept, then a NUL; the new line is not kept.
+// Exit: a skip when a line came, the file's last one without its new line
+// too; no skip at the file's end.
+// AC and IO are clobbered.  Called via jda.
+rdln,   0
+        dap rlX
+        law lbuf
+        dac rlp
+        dzm rln
+        dzm rlany
+rl1,    jda getc
+        jmp rl3
+        dac rlc
+        law 1
+        dac rlany
+        lac rlc
+        sad [012]               // skip unless the line's end
+        jmp rl2
+        lac rln
+        sad [LMX]               // skip unless full
+        jmp rl1
+        lac rlc
+        dac i rlp
+        idx rlp
+        idx rln
+        jmp rl1
+rl3,    lac rlany
+        sza i                   // skip if a last line had no new line
+        jmp rl4
+rl2,    idx rlX
+rl4,    dzm i rlp
+rlX,    jmp .
+rlp,    0
+rln,    0
+rlc,    0
+rlany,  0                       // 1 once a character of the line came
+
+// putcs -- put the characters at the address in AC, a word each, to a NUL.
+// AC and IO are clobbered.  Called via jda.
+putcs,  0
+        dap pzX
+        lac putcs
+        dac pzp
+pz1,    lac i pzp
+        sza i                   // skip unless the NUL
+        jmp pzX
+        jda putc
+        idx pzp
+        jmp pz1
+pzX,    jmp .
+pzp,    0
+
+// pack -- pack characters, a word each to a NUL, two a word into pkbuf,
+// and give its long slot's word, as login.am1's pack does.
+// Entry: AC = the characters.
+// Exit: AC = 0400000 plus pkbuf's address.
+// IO is preserved.  Called via jda.
+pack,   0
+        dap pkX
+        lac pack
+        dac pkp
+        law pkbuf
+        dac pkq
+pk1,    lac i pkp
+        ral 9s
+        dac i pkq
+        sza i                   // skip unless the NUL
+        jmp pk2
+        idx pkp
+        lac i pkp
+        ior i pkq
+        dac i pkq
+        lac i pkp
+        sza i
+        jmp pk2
+        idx pkp
+        idx pkq
+        jmp pk1
+pk2,    lac [0400000+pkbuf]
+pkX,    jmp .
+pkp,    0
+pkq,    0
+pksl,   0                       // the path's long slot, 0400000 plus pkbuf
+
+// ptime -- type the time in thi and tlo as V1's ctime prints it,
+// "Mmm dd hh:mm:ss", as who.am1's ptime does.
+// The seconds since 2000 are divided into days and the second of the day,
+// the days walked through the years and months, Gregorian.
+// AC and IO are clobbered.  Called via jda.
+ptime,  0
+        dap ptX
+// The 36 bits are made as div takes them, as the kernel's time.ac does, the
+// high word doubled with the low word's top bit, the low 17 bits shifted
+// left one.
+        lac tlo
+        ral 1s
+        and [1]
+        dac t
+        lac thi
+        ral 1s
+        ior t
+        dac t
+        lac tlo
+        and [0377777]
+        ral 1s
+        lia
+        lac t
+        div [0d86400]
+        jmp pt0                 // past 17 bits of days, never set, so taken as 0
+        dac tdays
+        dio tsod
+        jmp pt1
+pt0,    dzm tdays
+        dzm tsod
+// The year's length is taken off while the days pass it.
+pt1,    dzm ty
+py1,    jda ylen
+        dac t
+        lac tdays
+        sub t
+        spa                     // skip if past this year
+        jmp pmo
+        dac tdays
+        idx ty
+        jmp py1
+// The month likewise, February 29 days in a leap year.
+pmo,    dzm tm
+        jda ylen
+        sub [0d365]
+        dac tleap
+pm9,    lac tm
+        add [mlen]
+        dac p
+        lac i p
+        dac t
+        lac tm
+        sas [1]                 // skip if February
+        jmp pm10
+        lac t
+        add tleap
+        dac t
+pm10,   lac tdays
+        sub t
+        spa                     // skip if past this month
+        jmp pm11
+        dac tdays
+        idx tm
+        jmp pm9
+// "Mmm dd hh:mm:ss"
+pm11,   lac tm
+        add tm
+        add tm
+        add [mnam]
+        dac p
+        law i 3
+        dac pk
+pm12,   lac i p
+        jda putc
+        idx p
+        isp pk
+        jmp pm12
+        law 040
+        jda putc
+        lac tdays
+        add [1]
+        jda p2b
+        law 040
+        jda putc
+        lio tsod
+        cla
+        scl 1s
+        div [0d3600]
+        hlt                     // never, the quotient fits
+        dio tsod
+        jda p2z
+        law ':'
+        jda putc
+        lio tsod
+        cla
+        scl 1s
+        div [0d60]
+        hlt
+        dio tsod
+        jda p2z
+        law ':'
+        jda putc
+        lac tsod
+        jda p2z
+ptX,    jmp .
+
+// ylen -- the days of the year ty after 2000, 366 in a leap year,
+// Gregorian.
+// 2000 is a multiple of 400, so ty's remainders are the year's.
+// Exit: AC = the days.
+// IO is clobbered.  Called via jda.
+ylen,   0
+        dap ylX
+        lac ty
+        and [3]
+        sza                     // skip if a multiple of 4
+        jmp yl5
+        lio ty
+        cla
+        scl 1s
+        div [0d100]
+        hlt                     // never, the quotient fits
+        dio t
+        lac t
+        sza                     // skip if a multiple of 100
+        jmp yl6
+        lio ty
+        cla
+        scl 1s
+        div [0d400]
+        hlt
+        dio t
+        lac t
+        sza                     // skip if a multiple of 400
+        jmp yl5
+yl6,    law 0d366
+        jmp ylX
+yl5,    law 0d365
+ylX,    jmp .
+
+// p2b, p2z -- type a number from 0 to 99 in AC in two places, a leading 0
+// as a blank (p2b) or as "0" (p2z).
+// AC and IO are clobbered.  Called via jda.
+p2b,    0
+        dap p2bX
+        lio p2b
+        cla
+        scl 1s
+        div [012]
+        hlt                     // never, the quotient fits
+        dio t2
+        sza i                   // skip unless the tens are 0
+        jmp p2b1
+        add ['0']
+        jmp p2b2
+p2b1,   law 040
+p2b2,   jda putc
+        lac t2
+        add ['0']
+        jda putc
+p2bX,   jmp .
+p2z,    0
+        dap p2zX
+        lio p2z
+        cla
+        scl 1s
+        div [012]
+        hlt                     // never, the quotient fits
+        dio t2
+        add ['0']
+        jda putc
+        lac t2
+        add ['0']
+        jda putc
+p2zX,   jmp .
+
+ap,     0
+argc,   0                       // the arguments, the command's included
+mfd,    0                       // the mailbox
+lfd,    0                       // the letter
+uid,    0
+ans,    0                       // the answer's first character, 0 for none
+c,      0
+k,      0                       // the person's place among the arguments
+p,      0
+pk,     0
+q,      0
+v,      0
+t,      0
+t2,     0
+thi,    0                       // the time, its high word
+tlo,    0                       // and its low 18 bits
+tdays,  0
+tsod,   0
+ty,     0                       // the year less 2000
+tm,     0                       // the month less 1
+tleap,  0                       // 1 in a leap year, else 0
+mlen,   0d31; 0d28; 0d31; 0d30; 0d31; 0d30; 0d31; 0d31; 0d30; 0d31; 0d30; 0d31
+mnam,   'J'; 'a'; 'n'; 'F'; 'e'; 'b'; 'M'; 'a'; 'r'; 'A'; 'p'; 'r'
+        'M'; 'a'; 'y'; 'J'; 'u'; 'n'; 'J'; 'u'; 'l'; 'A'; 'u'; 'g'
+        'S'; 'e'; 'p'; 'O'; 'c'; 't'; 'N'; 'o'; 'v'; 'D'; 'e'; 'c'
+empty,  0; 0; 0; 0              // link's directory, the current one
+mboxn,  0155141; 0151154; 0142157; 0170040  // "mailbox"
+mailn,  0155141; 0151154; 0040040; 0040040  // "mail"
+uidsn,  0400000+uidtxt
+nbuf,   0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0  // the sender's name and its NUL
+musr,   '/'; 'u'; 's'; 'r'; '/'; 0
+mmbox,  '/'; 'm'; 'a'; 'i'; 'l'; 'b'; 'o'; 'x'; 0
+uidtxt, ascii "/etc/uids"
+msave,  ascii "Save? "
+msaved, ascii "Saved in `mail'\n"
+mnoml, ascii "No mail\n"
+mfrom,  ascii "From "
+mtail,  ascii "\n\n"
+mcant1, ascii "Cannot open `"
+mcant2, ascii "'\n"
+msend,  ascii "Cannot send to "
+mwho,   ascii "Who are you?\n"
+
+#include "bio.ac"
+        constants
+abuf,                           // an argument, a character a word, and its NUL
+        .+(2*ARGPW+1)/
+lbuf,                           // a line of /etc/uids, and its NUL
+        .+(LMX+1)/
+pbuf,                           // a mailbox's path, a character a word, and its NUL
+        .+(PMX+1)/
+pkbuf,                          // the path packed, two characters a word
+        .+(PMX/2+1)/
+cbuf,                           // a mailbox's or a letter's bytes, 128
+        .+0100/
+mailE,
+assert mailE <= 07570, "below the argument block"
+start 020000

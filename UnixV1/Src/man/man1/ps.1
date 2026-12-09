@@ -1,0 +1,57 @@
+.pa 1
+.he '12/7/26''PS (I)'
+.ti 0
+NAME		ps  --  process status
+.sp
+.ti 0
+SYNOPSIS	ps
+.sp
+.ti 0
+DESCRIPTION	ps
+lists every process on the system, one line each,
+under a heading:
+.sp
+.nf
+   PID TTY USER   S COMMAND
+     1   - root   S init
+    14   0 ken    W sh
+    17   0 ken    R ps
+    16   1 dmr    S* roff
+.fi
+.sp
+PID is the process ID, in decimal.
+TTY is the terminal the process belongs to, 0 to 5,
+or "-" for none.
+USER is the name /etc/uids gives the process's user ID,
+or the user ID in octal if it gives none.
+S is the state:
+R running or ready to run,
+S asleep (waiting for a terminal, a pipe, a device or a message),
+W waiting for a child to die;
+a "*" after it means the process is swapped out to the drum.
+COMMAND is the name of the file the process last executed,
+so every shell is "sh".
+.sp
+Any user may run ps, and it lists every user's processes.
+It takes no argument.
+The list is a snapshot: processes may start or end while it
+is made.
+.sp
+.ti 0
+FILES		/etc/uids
+.sp
+.ti 0
+SEE ALSO	kill, sh, pstat (II)
+.sp
+.ti 0
+DIAGNOSTICS	"?"
+if the system's table cannot be read.
+.sp
+.ti 0
+BUGS		V1
+had no ps: it is this system's.
+The command shown is the file's name, not the arguments
+it was given.
+.sp
+.ti 0
+OWNER		--

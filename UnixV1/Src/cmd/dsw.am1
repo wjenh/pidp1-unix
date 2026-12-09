@@ -1,0 +1,333 @@
+dsw
+// dsw [directory] -- V1's dsw (I), its s2 source dsw.s followed step for
+// step.
+// For each entry of the directory, "." when none is given, that is not
+// itself a directory, its name and a space are typed and an answer read
+// from the standard input, a character a read:
+//     a new line alone        keeps the file and goes on;
+//     "y" and a new line      removes it and goes on;
+//     "x" and a new line      ends dsw;
+//     any other line          asks for the same file again.
+// That is the binary's rule, where the manual says any answer but "y" or
+// "x" keeps the file and goes on.
+// A read that brings nothing, an EOT, leaves the last character read where
+// it was, as V1's did, so an EOT asks again.
+// After the last entry, or a read of the directory that brings nothing,
+// dsw ends.
+// The directory not found, not a directory or not opened, an entry whose
+// status cannot be had, or a removal refused, types "?" and ends, as V1's.
+// The path is the directory, a "/" unless it ends with one, and the
+// entry's name, at most the kernel's 63 characters, past which its status
+// is not had.
+// Arguments after the first are ignored.
+// A byte-unit program, its frame SYSFRAMEB(), in /usr/bin.
+//
+// 28-Nov-2026, Claude: written, replacing the translation of 1970's dsw.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define NAMEC   0101            // the directory's characters, a word each, and the NUL
+#define PATHMAX 077             // the kernel's longest path, 63 characters
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times their number.
+// The directory is the first argument, or ".".
+go,     lac 07777
+        dac ap
+        law dir
+        dac argo
+        lac i ap
+        sub [010]
+        spa                     // skip if an argument is given
+        jmp g1
+        lac ap
+        add [5]
+        jda argp
+        dac dl
+        jmp g2
+g1,     law 056                 // "."
+        dac dir
+        dzm dir+1
+        law 1
+        dac dl
+
+// The directory's status, which must be a directory's, then the directory
+// opened.
+g2,     lac dl
+        dac pl
+        jda pack
+        law sbuf
+        cal SYSSTATUS
+        dot
+        pnm
+        spa                     // skip if found
+        jmp err
+        lac sbuf
+        and [IFDIR]
+        sza i                   // skip if a directory
+        jmp err
+        cal SYSOPEN
+        pnm
+        0
+        spa                     // skip if it opened
+        jmp err
+        dac fd
+
+// The next entry; one not in use is passed over.
+e1,     lac fd
+        cal SYSREAD
+        ent
+        020                     // an entry, 16 bytes
+        sma sza i               // skip if it brought any
+        jmp done
+        lac ent
+        sza i                   // skip if the entry is in use
+        jmp e1
+
+// The entry's path is the directory, a "/" unless it ends in one, and the
+// name.
+        lac dl
+        dac pl
+        add [dir-1]
+        dac sp
+        lac i sp
+        sad [057]               // skip unless the directory ends in "/"
+        jmp e2
+        law 057
+        jda keep
+e2,     lac pl
+        dac nb                  // where the name begins
+        law ent+1
+        dac sp
+        law i 4
+        dac sk
+e3,     lac i sp
+        rar 9s
+        jda nch
+        jmp e4
+        lac i sp
+        jda nch
+        jmp e4
+        idx sp
+        isp sk
+        jmp e3
+
+// A directory is passed over; a file's name and a space are the question.
+e4,     jda pack
+        law sbuf
+        cal SYSSTATUS
+        dot
+        pnm
+        spa                     // skip if found
+        jmp err
+        lac sbuf
+        and [IFDIR]
+        sza                     // skip unless a directory
+        jmp e1
+        lac nb
+        add [dir]
+        dac qs                  // the name's first character
+        lac pl
+        sub nb
+        dac qn                  // its characters
+        law qbuf
+        dac op
+        dzm oh
+        lac qn
+        cma
+        dac sk
+e5,     lac i qs
+        jda putb
+        idx qs
+        isp sk
+        jmp e5
+        law 040
+        jda putb
+        idx qn                  // and the space
+
+// The question, then its answer, as dsw.s reads it.
+ask,    lac qn
+        dac qw
+        law 1
+        cal SYSWRITE
+        qbuf
+qw,     0
+        jda rd                  // ch
+        ch
+        lac ch
+        sad [0012000]           // skip unless a new line, the file kept
+        jmp e1
+        jda rd                  // ch1
+        ch1
+        lac ch1
+        sad [0012000]           // skip unless a new line, a one-character answer
+        jmp a3
+a2,     jda rd                  // the rest of a longer line, then ask again
+        ch
+        lac ch
+        sas [0012000]           // skip at the new line
+        jmp a2
+        jmp ask
+a3,     lac ch
+        sad [0170000]           // skip unless "x"
+        jmp done
+        sas [0171000]           // skip if "y"
+        jmp ask
+        cal SYSUNLINK
+        pnm
+        spa                     // skip unless refused
+        jmp err
+        jmp e1
+
+done,   cal SYSEXIT
+err,    law 1
+        cal SYSWRITE
+        mq
+        2
+        cal SYSEXIT
+
+// rd -- read one byte of the standard input into the high half of the word
+// the call's next word names, its low half 0.
+// A read that brings nothing leaves the word as it was, as V1's left its
+// byte.
+// Exit: to the word after the call's.
+// AC and IO are clobbered.  Called via jda.
+rd,     0
+        dap rdp
+        lac i rdp
+        dac rdb
+        idx rdp
+        dap rdX
+        cla
+        cal SYSREAD
+rdb,    0
+        1
+rdX,    jmp .
+rdp,    0
+
+// nch -- add one character of an entry's name to the path, unless it ends
+// the name.
+// A NUL or a space, the kernel's padding, ends it.
+// Entry: AC = the character in its low nine bits.
+// Exit: a skip if it was added.
+// AC is clobbered, IO is preserved.  Called via jda.
+nch,    0
+        dap ncX
+        lac nch
+        and [0777]
+        sza i                   // skip unless a NUL
+        jmp ncX
+        sad [040]               // skip unless a space
+        jmp ncX
+        jda keep
+        idx ncX
+ncX,    jmp .
+
+// keep -- add a character to the path in dir, pl its length, unless the
+// path is full.
+// Entry: AC = the character.
+// AC is clobbered, IO is preserved.  Called via jda.
+keep,   0
+        dap kpX
+        lac pl
+        sad [NAMEC-1]           // skip unless full
+        jmp kpX
+        add [dir]
+        dac kq
+        lac keep
+        dac i kq
+        idx pl
+kpX,    jmp .
+
+// pack -- pack the path's first pl characters into pbuf, two a word, high
+// half first, then a NUL.
+// pnm, its long slot, names it to the kernel.
+// A path past the kernel's 63 characters is packed whole; the kernel
+// refuses it.
+// AC is clobbered, IO is preserved.  Called via jda.
+pack,   0
+        dap paX
+        law pbuf
+        dac op
+        dzm oh
+        lac pl
+        sza i                   // skip unless empty
+        jmp pa2
+        cma
+        dac pk
+        law dir
+        dac kq
+pa1,    lac i kq
+        jda putb
+        idx kq
+        isp pk
+        jmp pa1
+pa2,    cla                     // the NUL, in the low half or a whole word
+        jda putb
+        cla
+        jda putb
+paX,    jmp .
+
+// putb -- put one character into the word op names, two a word, high half
+// first.
+// oh is 1 when its high half is filled.
+// Entry: AC = the character.
+// AC is clobbered, IO is preserved.  Called via jda.
+putb,   0
+        dap pbX
+        lac oh
+        sza                     // skip for a word's high half
+        jmp pb1
+        lac putb
+        ral 9s
+        dac i op
+        idx oh
+        jmp pbX
+pb1,    lac i op
+        ior putb
+        dac i op
+        idx op
+        dzm oh
+pbX,    jmp .
+
+dot,    0056040; 0040040; 0040040; 0040040  // ".", status's directory
+mq,     ascii "?\n"
+pnm,    0400000+pbuf            // the path's long slot, for the calls
+ap,     0
+dl,     0                       // the directory's characters
+pl,     0                       // the path's
+nb,     0                       // where the entry's name begins in it
+fd,     0
+ch,     0                       // the answer's first character, in the high half
+ch1,    0                       // and its second
+qs,     0
+qn,     0                       // the question's bytes
+sp,     0
+sk,     0
+kq,     0
+pk,     0
+op,     0
+oh,     0
+ent,    0; 0; 0; 0; 0; 0; 0; 0          // a directory entry, its i-number, name and unique number
+sbuf,   0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0  // status's i-node and i-number
+
+#include "bio.ac"
+
+        constants
+dir,                            // the path, a character a word, and its NUL
+        .+NAMEC/
+pbuf,                           // the path packed for the kernel, with its NUL
+        .+(NAMEC/2+1)/
+qbuf,                           // the question, a name and a space
+        .+6/
+dswE,
+assert dswE <= 07700, "below the argument block"
+start 020000

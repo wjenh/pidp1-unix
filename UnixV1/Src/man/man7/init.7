@@ -1,0 +1,76 @@
+.pa 1
+.he '11/3/71''/ETC/INIT (VII)'
+.ti 0
+NAME		init  --  process initialization
+.sp
+.ti 0
+SYNOPSIS	--
+.sp
+.ti 0
+DESCRIPTION	init
+is invoked inside UNIX as the last step in the boot procedure.
+It first carries out a housekeeping duty:
+it truncates the file /tmp/utmp,
+which contains a list of UNIX users,
+again as a recovery measure in case of a crash.
+Directory usr is assigned via
+sys mount
+as resident on module 0 of the IBM 1301 disk, /dev/dsk0.
+
+init then forks several times so as to create one process
+for each typewriter channel on which a user may log in.
+Each process changes the mode of its typewriter to 15
+(read/write owner, write-only non-owner;
+this guards against random users stealing input)
+and the owner to the super-user.
+Then the typewriter is opened for reading and writing.
+Since these opens are for the first files open in the process,
+they receive the file descriptors 0 and 1,
+the standard input and output file descriptors.
+It is likely that no one is dialled in when
+the read open takes place;
+therefore the process waits until someone calls.
+At this point, init runs /etc/getty, which types its "PDP-1 login:"
+message and reads the response,
+and runs /bin/login, which looks it up in the password file.
+The password file contains each user's name, password,
+numerical user ID, default working directory, and default shell.
+If the lookup is successful and the user can supply his password,
+the owner of the typewriter is changed to the appropriate user ID.
+An entry is made in /tmp/utmp for this user to maintain an
+up-to-date list of users.
+Then the user ID of the process is changed appropriately,
+the current directory is set,
+and the appropriate program to be used as the Shell is executed.
+
+At some point the process will terminate,
+either because the login was successful
+but the user has now logged out,
+or because the login was unseccessful.
+The parent routine of all the children of init has
+meanwhile been waiting for such an event.
+When return takes place from the
+sys wait,
+init simply forks again,
+and the child process again awaits a user.
+
+There is a fine point involved in reading the login message.
+A name typed in capitals alone sets the terminal
+to fold upper case to lower.
+.sp
+.ti 0
+FILES		/tmp/utmp, /dev/tty0 ... /dev/tty5, /etc/getty, /bin/login
+.sp
+.ti 0
+SEE ALSO	sh
+.sp
+.ti 0
+DIAGNOSTICS	"No directory", "No shell".
+There are also some halts if basic I/O files cannot be found in /dev.
+.sp
+.ti 0
+BUGS		There is no single-user shell from the switches;
+the typewriter is the operator's console.
+.sp
+.ti 0
+OWNER		ken, dmr

@@ -1,0 +1,58 @@
+.pa 1
+.he '12/6/26''SYS SEEK (II)'
+.ti 0
+NAME		seek  --  move read/write pointer
+.sp
+.ti 0
+SYNOPSIS	(file descriptor in AC)
+.br
+sys	seek; offset; ptrname	" seek = 7
+.br
+(new pointer in AC)
+.sp
+.ti 0
+DESCRIPTION	The file
+descriptor refers to a file open for reading or writing.
+The read (or write) pointer for the file is set as follows:
+.in +3
+.sp
+if ptrname is 0, the pointer is set to offset.
+.sp
+if ptrname
+is 1, the pointer is set to its current location plus offset.
+.sp
+if ptrname is 2, the pointer is set to the size of the
+file plus offset.
+.sp
+.in -3
+ptrname 3, 4 and 5 are 0, 1 and 2 with offset in blocks
+of 128 bytes; any other ptrname is taken as 2.
+The pointer is returned in AC.
+offset and the pointer are bytes;
+a program as1 makes counts them in words.
+.sp
+On a file open for writing, a pointer past the end
+makes the file that long;
+on one open for reading, the pointer stops at the end.
+.sp
+On a device's special file (drum (IV), dsk (IV), tap (IV))
+every ptrname counts in blocks,
+the size being the device's blocks,
+and the pointer is not stopped at the end.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	tell
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) for an undefined file descriptor,
+a pipe's end,
+or a pointer that would be before the start of the file.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

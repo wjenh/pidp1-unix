@@ -1,0 +1,769 @@
+// The kernel's terminal code in bank 016, after k4.ac, whose conventions
+// hold here.
+// It holds V1's line discipline for a terminal's read; the keys' action, as
+// a process's intr and quit say; the calls intrp, intr, quit, stty and gtty;
+// and the dispatcher of the call numbers past bank 0's table.
+// The break routine's side, reading the characters into each terminal's
+// ring and marking a terminal hit by a key, stays tpoll's (s7.ac).
+// Needs unix.ah, and K0 from k1.ac.
+//
+// A line is its terminal's, whoever reads it.
+// The break routine never touches it; at a hang-up or a new caller it only
+// sets lnClr (tlhup), and the next reader empties the line.
+// A reader takes the ring's characters with breaks off, one at a time, so
+// the ring and lnClr are seen as the break routine leaves them.
+// The line's words are changed by readers alone, and no two readers are
+// ever inside ttyRd at once, since a call is never switched away from but
+// where it sleeps.
+
+// The terminals' words, NTERM each, cleared at the cold start (k3.ac).
+tlTab,
+tMode,
+table NTERM                 // the mode word, stty's (unixsys.ah, TTRAW to TTLCASE)
+tKind,
+table NTERM                 // the last key's kind, for kchk, 0 an interrupt, 1 a quit
+lnClr,
+table NTERM                 // set by tlhup, the line is emptied by its next reader
+lnN,
+table NTERM                 // the line's characters, 0 to LNMAX
+lnR,
+table NTERM                 // those of them already read
+lnRdy,
+table NTERM                 // nonzero once the line is complete
+lnBuf,
+table NTERM*LNMAX           // the lines, a character a word
+tlTabE,
+assert LNMAX == 0170, "ttyRd finds a terminal's line at 128 k - 8 k"
+
+// ttyRd -- sys read on a terminal's input, from spRead (s3.ac), the file
+// loaded and rwargs's words set (k4.ac), with V1's line discipline.
+// The line is built from the ring's characters until it is complete, at a
+// new line, at the 120th character, or at an EOT, which is neither stored
+// nor passed.
+// Unless the terminal is raw, # erases the last character and @ the line so
+// far, neither past the line's start, and a \ before either makes it
+// literal, the \ dropped.
+// In mode TTLCASE upper case is stored as lower.
+// Raw, each character is a line alone.
+// A byte-unit reader then gets as much of the line as its count takes, the
+// rest kept for the next read, AC = the bytes, a count's last byte in a
+// word's high half leaving the low half 0 as a file's read does.
+// A word-unit reader, 1970's, gets one character a call, upper case made
+// lower as 1970's rttyi made it, into the high half of the word at the
+// buffer, AC = 1.
+// A complete line with nothing in it, an EOT at the line's start, is AC = 0,
+// the end of file; so is a hang-up, once.
+// With nothing to read, the process sleeps until a character, a hang-up or
+// a key, and the call is made again from its cal (k3.ac, prst).
+// Reached by jmp.
+ttyRd,  K0(chkint)          // a key, as intr or quit says (kintr)
+        jmp tz0
+        jmp kintr
+tz0,    lac i [uUnit:0]
+        sza i               // skip if the caller counts bytes
+        jmp tz0a
+        lac xBc
+        sza i               // skip unless nothing is asked for
+        jmp i [okexit:0]
+tz0a,   lac i [uDev:0]
+        and [DVTERM]
+        dac tzK
+        add [lnClr:.]
+        dac tzClr
+        lac tzK
+        add [lnN:.]
+        dac tzN
+        lac tzK
+        add [lnR:.]
+        dac tzR
+        lac tzK
+        add [lnRdy:.]
+        dac tzRdy
+        lac tzK
+        add [tMode:.]
+        dac tzMd
+        lac tzK             // the line, LNMAX words a terminal
+        ral 3s
+        dac tzT
+        lac tzK
+        ral 7s
+        sub tzT             // 128 k - 8 k, never -0
+        add [lnBuf:.]
+        dac tzB
+// the line, complete, or built from the ring's characters
+tz1,    lsm
+        lac i tzClr
+        sza i               // skip if tlhup emptied it since
+        jmp tz2
+        dzm i tzClr
+        dzm i tzN
+        dzm i tzR
+        dzm i tzRdy
+tz2,    lac i tzRdy
+        sza                 // skip unless the line is complete
+        jmp tz10
+        lac tzK
+        add [tCnt:0]
+        dac tzP
+        lac i tzP
+        sza i               // skip if a character is waiting
+        jmp tz20
+        sub [1]
+        dac i tzP
+        lac tzK
+        add [tOut:0]
+        dac tzP
+        lac i tzP
+        dac tzI
+        add [1]
+        and [QMASK]
+        dac i tzP
+        lac tzK
+        ral 6s              // QLEN words a terminal
+        add [TQBASE]
+        add tzI
+        dac tzP
+        lac i tzP
+        and [0177]
+        dac tzC
+        lac i tzMd
+        and [TTRAW]
+        sza i               // skip if raw
+        jmp tz3
+        jda tzput
+        jmp tz8             // complete, each character alone
+tz3,    lac tzC
+        sad [CHEOT]
+        jmp tz8             // complete, the EOT neither stored nor passed
+        sad [CHERASE]
+        jmp tz5
+        sad [CHKILL]
+        jmp tz6
+        lac i tzMd
+        and [TTLCASE]
+        sza i               // skip if upper case is read as lower
+        jmp tz4
+        lac tzC
+        jda tzfold
+        dac tzC
+tz4,    jda tzput
+        lac tzC
+        sad [012]
+        jmp tz8             // a new line ends the line
+        lac i tzN
+        sad [LNMAX]
+        jmp tz8             // and so does the 120th character
+        jmp tz9
+tz5,    jda tzesc           // erase, \# stored as #, else the last one gone
+        jmp tz9
+        lac i tzN
+        sza                 // skip if at the line's start
+        sub [1]
+        dac i tzN
+        jmp tz9
+tz6,    jda tzesc           // kill, \@ stored as @, else the line gone
+        jmp tz9
+        dzm i tzN
+        jmp tz9
+tz8,    law 1
+        dac i tzRdy
+tz9,    esm
+        jmp tz1
+// the line complete, to the caller, breaks on
+tz10,   esm
+        lac i tzR
+        dac tzS             // the characters read already
+        lac i tzN
+        sub tzS
+        sza                 // skip if none are left, an EOT at the line's start
+        jmp tz11
+        lsm
+        dzm i tzN
+        dzm i tzR
+        dzm i tzRdy
+        esm
+        jmp i [okexit:0]    // the end of file
+tz11,   dac tzL             // the characters left
+        lac tzB
+        add tzS
+        dac tzSp            // the line's next
+        lac i [uUnit:0]
+        sza                 // skip if the caller counts words
+        jmp tz12
+        lac i tzSp          // a word-unit caller, one, folded as 1970's
+        jda tzfold
+        ral 9s
+        dac i xP
+        law 1
+        dac tzM
+        jmp tz16
+tz12,   lac xBc             // a byte-unit caller, as many as its count takes
+        sub tzL
+        spa                 // skip unless fewer are asked for than are left
+        jmp tz13
+        lac tzL
+        jmp tz14
+tz13,   lac xBc
+tz14,   dac tzM
+        cma
+        dac tzJ
+        lac xP
+        dac tzDp
+tz15,   lac i tzSp          // a word's high half
+        ral 9s
+        dac i tzDp
+        idx tzSp
+        isp tzJ
+        jmp tz15a
+        jmp tz16            // the last, the low half 0
+tz15a,  lac i tzSp          // and its low half
+        ior i tzDp
+        dac i tzDp
+        idx tzSp
+        idx tzDp
+        isp tzJ
+        jmp tz15
+tz16,   lsm
+        lac i tzClr
+        sza                 // skip unless emptied meanwhile, by a hang-up
+        jmp tz17
+        lac i tzR
+        add tzM
+        dac i tzR
+        sas i tzN           // skip if the whole line is read
+        jmp tz17
+        dzm i tzN
+        dzm i tzR
+        dzm i tzRdy
+tz17,   esm
+        lac tzM
+        dac i [uAc:0]       // bytes, or one word
+        jmp i [sysexit:0]
+// Nothing in the ring, breaks off.
+// It is the end of file once after a hang-up, else the process sleeps until
+// something comes, the call made again from its cal.
+// A key that came since ttyRd's chkint is looked at before it sleeps.
+// Before it sleeps, the held writes are made (dsk.ac, dbflush), and the
+// tapes' dirty groups written back (tape.ac, tgsync), so that the disks and
+// the tapes are current whenever every user waits at a prompt.
+// A write that fails does not end the read (erTrap), and the ring is looked
+// at again, since characters may have come meanwhile.
+tz20,   lac tzK
+        add [tEof:0]
+        dac tzP
+        lac i tzP
+        sza i               // skip if the caller hung up since
+        jmp tz21
+        dzm i tzP
+        esm
+        jmp i [okexit:0]
+tz21,   lac i [dbDty:2]
+#if !NOHOLD
+        ior i [GB+TGDTY]    // GB is bank 2's, 16 bits (unix.ah)
+        ior i [GB+GBW+TGDTY]
+#endif
+        sza i               // skip if a write may be held
+        jmp tz22
+        esm
+        law 1
+        dac i [uKch:0]      // a miss holds, not restarts (users.ac)
+        lac [tz1:.]
+        dac i [erTrap:0]
+        jsp i [dbflush:2]
+#if !NOHOLD
+        jsp i [tgsync:2]
+#endif
+        dzm i [erTrap:0]
+        jmp tz1
+tz22,   lac i [kGen:0]
+        sas i [uKgen:0]     // skip unless a key has come since the process looked
+        jmp tz23
+        lac i [uRet:0]
+        sub [1]
+        and [07777]
+        dac i [uPc:0]
+        lac i [uBank:0]
+        ior [FRAME]
+        dac tzP
+        lac i tzP
+        dac i [uAc:0]
+        dzm i [uOv:0]
+        lac tzK
+        add [tRsl:0]
+        jmp i [rsab:0]      // asleep, breaks off until swap (hold.ac)
+tz23,   esm                 // a key came after ttyRd's chkint, looked at first
+        jmp ttyRd
+
+// tzput -- tzC into the line, at its end; nothing past LNMAX.
+// AC is clobbered, IO is preserved.  Called via jda.
+tzput,  0
+        dap tpzX
+        lac i tzN
+        sad [LNMAX]
+        jmp tpzX
+        add tzB
+        dac tzT
+        lac tzC
+        dac i tzT
+        idx i tzN
+tpzX,   jmp .
+
+// tzesc -- an erase or kill, tzC, after a \, the \ replaced by it (V1's
+// cesc).
+// Exit: no skip when it was so; a skip when the line is empty or its last
+//       character is not a \, for the key to act.
+// AC is clobbered, IO is preserved.  Called via jda.
+tzesc,  0
+        dap tzeX
+        lac i tzN
+        sza i               // skip unless the line is empty
+        jmp tze1
+        sub [1]
+        add tzB
+        dac tzT
+        lac i tzT
+        sas [CHESCP]        // skip if a backslash (one ending a line would continue it)
+        jmp tze1
+        lac tzC
+        dac i tzT
+        jmp tzeX
+tze1,   idx tzeX
+tzeX,   jmp .
+
+// tzfold -- a character, upper case made lower.
+// Entry: AC = the character, 7 bits.
+// Exit: AC = it, folded.
+// IO is preserved.  Called via jda.
+tzfold, 0
+        dap tzfX
+        lac tzfold
+        sub [0101]          // 'A'
+        spa                 // skip if 'A' or above
+        jmp tzf1
+        sub [032]
+        sma                 // skip if 'Z' or below
+        jmp tzf1
+        lac tzfold
+        add [040]
+        jmp tzfX
+tzf1,   lac tzfold
+tzfX,   jmp .
+
+// kchk -- chkint's look at the keys (s1.ac), once kGen has moved from the
+// running process's uKgen, as V6's.
+// uKgen becomes kGen, so each key is looked at once by each process, and a
+// key is the process's when its control terminal's count, tInt, is past
+// what uKgen was.
+// Then the key's kind, tKind, is kept in kzKind, and the process's intr or
+// quit word in kzDisp.
+// The counts are modulo 2^17 (s7.ac, tpoll), a move of 2^16 or more taken
+// as older, so a process that has not looked through 65,536 keys may miss
+// one.
+// Breaks are off while kGen and the terminal's count are read, so a key
+// between the two is neither lost nor taken twice.
+// A process kill has marked, uKgen's KILLED bit set (procs.ac, sysKill), is
+// answered an interrupt's default whatever its intr, and the mark is kept.
+// Entry: AC = the 16-bit return.
+// Exit: AC = kzDisp, 0 for no key or a key the process ignores, 1 its
+//       default, else a handler's address.
+// IO is preserved.  Called via jsp i.
+kchk,   dac kzR
+        dzm kzDisp
+        lac i [uKgen:0]
+#if KILLCTL
+        and [0377777]       // the control, KILLED ignored (unix.ah)
+#endif
+        sma                 // skip if killed
+        jmp kk0
+        dzm kzKind
+        law 1
+        dac kzDisp
+        jmp kkX
+kk0,    dac kzO
+        lsm
+        lac i [kGen:0]
+        dac i [uKgen:0]
+        lac i [uTty:0]
+        sza i               // skip if the process has a control terminal
+        jmp kk5
+        dac kzP
+        lac i kzP           // the terminal's count at its last key
+        esm
+        sub kzO
+        sma                 // skip if negative, -0, none since, or wrapped
+        jmp kk1
+        sad [0777777]
+        jmp kkX             // -0, none since
+        and [0377777]
+        add [1]             // modulo 2^17
+kk1,    sza i               // skip unless 0, none since
+        jmp kkX
+        sub [0200000]
+        sma                 // skip if under 2^16, a key since the process looked
+        jmp kkX
+        lac kzP
+        sub [tInt:0]
+        add [tKind:.]
+        dac kzP
+        lac i kzP
+        dac kzKind
+        sza                 // skip if an interrupt
+        jmp kk2
+        lac i [uIntr:0]
+        jmp kk3
+kk2,    lac i [uQuit:0]
+kk3,    dac kzDisp
+        jmp kkX
+kk5,    esm
+kkX,    lac kzDisp
+        jmp i kzR
+
+// kwake -- at an interrupt key, from the break routine (s7.ac, tpoll), make
+// ready every process asleep on a pipe, reading a terminal, or in wait,
+// whatever its terminal, as V1's wakeall woke all.
+// A process is on a pipe when its wait channel is a pipe's PSL, bank 017's
+// only sleep words.
+// It is reading a terminal when the channel is a tRsl word, any terminal's,
+// as V6's psignal woke the key's process wherever it read.
+// It is in wait when its PMSG is WTWAIT.
+// Each makes its call again, or looks again in wait, and looks at the keys
+// before it sleeps again (k3.ac, prst; ttyRd, tz22; s3.ac, sysWait); one
+// woken for another terminal's key sleeps again.
+// Entry: AC = the 16-bit return.
+// AC is clobbered, IO is preserved.  Called via jsp i.
+kwake,  dac kwR
+        lac [ulist:0]
+        dac kwP
+        law i NPROC
+        dac kwN
+kw1,    lac i kwP
+        and [PSTAT]
+        sas [PNREADY]       // skip if not ready
+        jmp kw3
+        lac kwP
+        add [PMSG]
+        dac kwQ
+        lac i kwQ
+        sad [WTWAIT]        // skip unless in wait
+        jmp kw2
+        lac kwP
+        add [PWCH]
+        dac kwQ
+        lac i kwQ
+        sub [B3DATA]
+        sma                 // skip unless on a pipe
+        jmp kw4
+        lac i kwQ
+        sub [tRsl:0]
+        spa                 // skip if at or past the readers' sleep words
+        jmp kw3
+        sub [NTERM]
+        sma                 // skip if a terminal's reader
+        jmp kw3
+kw4,    dzm i kwQ
+kw2,    lac i kwP
+        sub [PNREADY-PREADY]
+        dac i kwP
+kw3,    lac kwP
+        add [PENT]
+        dac kwP
+        isp kwN
+        jmp kw1
+        jmp i kwR
+
+// kintr -- a key acted on, kchk having set kzKind and kzDisp.
+// It comes from chkint's skip at a call's end (s1.ac, sysexit), at a break
+// (kbrk), as a terminal's write goes (s3.ac, chkint1), as its read begins
+// (ttyRd), or before a pipe's call or wait sleeps (k3.ac, prst; s3.ac,
+// sysWait).
+// The default ends the process, an interrupt's with no core image
+// (sysExit), a quit's with one (sysSave), as V1's.
+// A handler is entered with AC = the address the process was interrupted
+// at, the call abandoned.
+// Reached by jmp.
+kintr,  lac kzDisp
+        sas [1]             // skip if the default
+        jmp kz3
+        lac kzKind
+        sza                 // skip if an interrupt
+        jmp i [sysSave:0]
+        jmp i [sysExit:0]
+kz3,    lac i [uPc:0]
+        dac i [uAc:0]
+        lac kzDisp
+        and [07777]
+        dac i [uPc:0]
+        jmp i [sysexit:0]
+
+// tlhup -- a terminal's hang-up or new caller, from the break routine (s7.ac,
+// tpoll).
+// The mode becomes 0, so echo is on again if it was off (tpoll echoes by the
+// mode), and the line is emptied by its next reader (lnClr), as a terminal
+// starts at each login.
+// Entry: AC = the 16-bit return; tpoll's tpK the terminal, which is its
+//        channel.
+// AC is clobbered, IO is preserved.  Called via jsp i.
+tlhup,  dac hzR
+        lac i [tpK:0]
+        dac hzK
+        add [lnClr:.]
+        dac hzP
+        law 1
+        dac i hzP
+        lac hzK
+        add [tMode:.]
+        dac hzP
+        dzm i hzP
+        jmp i hzR
+
+// fkint -- fork's child (k1.ac), its command name its parent's (procs.ac,
+// cmset), the parent's slot found from fork's fkN, the address of its saved
+// userdata.
+// A word-unit process's keys go to their defaults, as 1970's fork cleared
+// the interrupt flag; a byte-unit process's are kept, as V1's fork copied
+// the whole of its user block.
+// Entry: AC = the 16-bit return; userdata the child's.
+// AC is clobbered, IO is preserved.  Called via jsp i.
+fkint,  dac fzR
+        lac i [fkN:1]       // the parent's saved userdata (k1.ac, sysFork)
+        sub [UDSAVE]
+        rar 6s              // UDLEN words a slot, the parent's slot
+        and [077]
+        jda cment
+        jda cmset
+        lac i [uUnit:0]
+        sza                 // skip if the child counts words
+        jmp i fzR
+        law 1
+        dac i [uIntr:0]
+        dac i [uQuit:0]
+        jmp i fzR
+
+// sysX -- the call numbers past bank 0's table (s1.ac, sysent), V1's
+// terminal calls, fstat (users.ac), sync, and kill and pstat (procs.ac).
+// Any other is badcal.
+sysX,   lac i [sysN:0]
+        sub [SYSPSTAT+1]
+        sma                 // skip if one of these
+        jmp i [badcal:0]
+        lac i [sysN:0]
+        sub [SYSINTR]
+        add [yzTab:.]
+        dac yzP
+        jmp i yzP
+yzTab,  jmp sysIntr         // 051 intr
+        jmp sysQuit         // 052 quit
+        jmp sysStty         // 053 stty
+        jmp sysGtty         // 054 gtty
+        jmp sysFstat        // 055 fstat, users.ac
+        jmp sysSync         // 056 sync, new
+        jmp sysKill         // 057 kill, new, procs.ac
+        jmp sysPstat        // 060 pstat, new, procs.ac
+assert SYSINTR == 051, "bank 0's table ends at 050, dup"
+assert SYSPSTAT-SYSINTR == 7, "yzTab names each call"
+assert SYSKILL == SYSSYNC+1, "yzTab names each call"
+
+// sysSync -- sys sync, a departure from V1, which had none.
+// Every held write is made (dsk.ac, dbflush), every tape's dirty groups
+// written back (tape.ac, tgsync), and at the call's exit each mounted
+// device's changed system block (dev.ac, svdev), as nDirty asks.
+// Any user's.
+// Error if a write fails, once the rest are made.
+sysSync,
+        law 1
+        dac i [uKch:0]      // a miss holds, not restarts
+        jsp i [dbflush:2]
+        jsp i [tgsync:2]
+        law 1
+        dac i [nDirty:0]
+        jmp i [okexit:0]
+
+// sysIntrp -- sys intrp, 1970's, for the word-unit programs.
+// AC nonzero ignores both keys, AC 0 gives both their defaults.
+sysIntrp,
+        lac i [uAc:0]
+        sza                 // skip if 0
+        jmp yz1
+        law 1
+        jmp yz2
+yz1,    cla
+yz2,    dac i [uIntr:0]
+        dac i [uQuit:0]
+        jmp yzC
+
+// sysIntr, sysQuit -- sys intr; arg and sys quit; arg (V1's manual, intr
+// (II) and quit (II)).
+// 0 ignores the key, 1 gives its default, an address in the caller's bank
+// catches it (kintr).
+// AC = the value it replaces, as V6's signal returned it, so a program
+// catches a key only when it was not ignored (0), and a command run with &
+// is not ended by a key; V1's returned 0.
+// Each drops a key waiting on the control terminal, as V1's did (kclr).
+sysIntr,
+        K0(arg)
+        dac yzM
+        lac i [uIntr:0]
+        dac i [uAc:0]
+        lac yzM
+        dac i [uIntr:0]
+        jmp yzD
+sysQuit,
+        K0(arg)
+        dac yzM
+        lac i [uQuit:0]
+        dac i [uAc:0]
+        lac yzM
+        dac i [uQuit:0]
+yzD,    jsp i [kclr:.]
+        jmp i [sysexit:0]
+yzC,    jsp i [kclr:.]
+        jmp i [okexit:0]
+
+// kpipe -- a write to a pipe with no read end (k3.ac, pwr).
+// A handler of the writer's intr is entered as a key's is (kintr, kz3), so
+// a catching command cleans up and ends.
+// With intr 0 or 1 the writer ends, with no core image, as V6's SIGPIPE
+// ended it.
+// Entry: uPw cleared.
+// Reached by jmp i from bank 017, and does not return; the call ends.
+kpipe,  lac i [uIntr:0]
+        sad [1]             // skip unless the default
+        cla
+        sza i               // skip if a handler
+        jmp i [sysExit:0]
+        dac kzDisp
+        jmp kz3
+
+// kclr -- drop the keys the running process has not looked at yet, uKgen
+// made kGen, as V1's fork, intr and quit cleared the terminal's interrupt
+// character (chkint, s1.ac).
+// From sysIntr, sysQuit, sysIntrp and fork (k3.ac, pfork); and from ofopen
+// (users.ac) as a terminal becomes the control terminal, so a new login
+// takes no key typed before it.
+// kill's mark, the KILLED bit, is kept (procs.ac).
+// Entry: AC = the 16-bit return.
+// AC is clobbered, IO is preserved.  Called via jsp i.
+kclr,   dac kcR
+        lac i [uKgen:0]
+        and [KILLED]
+        ior i [kGen:0]
+        dac i [uKgen:0]
+        jmp i kcR
+
+// sysStty -- sys stty; a; b; mode, AC = a terminal's descriptor (V1's
+// manual, stty (II)).
+// The terminal's mode word is set to mode's low eight bits.
+// The break routine echoes by it (s7.ac, tpoll), so TTNOECHO turns the echo
+// off from the next character read.
+// a and b, V1's DC-11 speed words, are taken and ignored.
+sysStty,
+        K0(arg)
+        K0(arg)
+        K0(arg)
+        and [0377]
+        dac yzM
+        jda ttyfd
+        add [tMode:.]
+        dac yzP
+        lac yzM
+        dac i yzP           // one store, so a hang-up's tlhup comes before or after
+        jmp i [okexit:0]
+
+// sysGtty -- sys gtty; buf, AC = a terminal's descriptor (V1's manual, gtty
+// (II)).
+// buf's three words are 0, 0 (V1's speed words) and the mode word.
+sysGtty,
+        K0(arg)
+        and [07777]
+        dac yzA
+        jda ttyfd
+        add [tMode:.]
+        dac yzP
+        lac yzA
+        sub [07776]
+        sma                 // skip if the three words end at or below 07777
+        jmp i [error:0]
+        lac yzA
+        K0(uptr)
+        dac yzQ
+        dzm i yzQ
+        idx yzQ
+        dzm i yzQ
+        idx yzQ
+        lac i yzP
+        dac i yzQ
+        jmp i [okexit:0]
+
+// ttyfd -- the terminal uAc's descriptor names, for stty and gtty.
+// It must be an open file, not a pipe's end, whose i-number the device
+// switch (dev.ac, dvTab) gives a terminal, else error.
+// Called after the call's inline arguments are read, since a system call
+// reads its inline arguments before any jmp error.
+// Exit: AC = the terminal.
+// IO is clobbered.  Called via jda.
+ttyfd,  0
+        dap yzX
+        lac i [uAc:0]
+        K0(fget)
+        jmp i [error:0]     // not 0 to 9
+        lac i [fFlags:0]
+        sma                 // skip if open
+        jmp i [error:0]
+        and [FPIPE]
+        sza                 // skip unless a pipe's end
+        jmp i [error:0]
+        lac i [fI:0]
+        sub [DVTABN]
+        sma                 // skip if in the device switch
+        jmp i [error:0]
+        lac i [fI:0]
+        add [dvTab:1]
+        dac yzP
+        lac i yzP
+        dac yzT
+        and [DVTTY]
+        sza i               // skip if a terminal
+        jmp i [error:0]
+        lac yzT
+        and [DVTERM]
+yzX,    jmp .
+
+// The terminal code's words, each set before use.
+// The break routine uses only tlhup's, hz*, and kwake's, kw*; the rest are
+// the calls'.
+tzK,    0                   // ttyRd's terminal
+tzClr,  0                   // and pointers to its words
+tzN,    0
+tzR,    0
+tzRdy,  0
+tzMd,   0
+tzB,    0                   // its line's first word
+tzP,    0
+tzI,    0
+tzC,    0                   // the character taken
+tzT,    0
+tzS,    0                   // the line's characters read already
+tzL,    0                   // and left
+tzSp,   0                   // the line's next character
+tzDp,   0                   // the buffer's word
+tzM,    0                   // the characters moved
+tzJ,    0
+kzR,    0                   // kchk's return
+kzP,    0
+kzO,    0                   // uKgen as it was
+kzKind, 0                   // the key's kind, 0 an interrupt, 1 a quit
+kzDisp, 0                   // and what intr or quit says
+kwR,    0                   // kwake's, the break routine's, its return
+kwP,    0                   // the process table entry
+kwN,    0
+kwQ,    0
+hzR,    0                   // tlhup's, the break routine's
+hzK,    0
+hzP,    0
+fzR,    0                   // fkint's return
+kcR,    0                   // kclr's return
+yzP,    0                   // the calls'
+yzQ,    0
+yzA,    0
+yzM,    0
+yzT,    0

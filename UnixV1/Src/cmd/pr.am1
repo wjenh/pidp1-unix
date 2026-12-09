@@ -1,0 +1,565 @@
+pr
+// pr [-lcm] name ... -- V1's pr (I), following the s2 binary, since V1 has
+// no source for it.
+// Each file is typed in pages of 66 lines.
+// A page is two blank lines, the head "Mmm dd hh:mm:ss  name Page n", the
+// name as typed, three blank lines, 55 of the file's lines, padded with
+// blank lines after its end, and five blank lines; no page for an empty
+// file.
+// A line is a line however long.
+// -l makes the pages 78 lines, 67 of the file's; -c heads the files after
+// it with the current time, -m (the default) with each file's modification
+// time.
+// As in the binary, -r makes the pages 66 again (the manual names no -r);
+// only the character after the "-" is looked at, and a "-" followed by any
+// other is a name; a file that does not open is passed over, without a
+// message.
+// The time is Gregorian from 2000, as date's.
+// While it types, others may not write to the user's terminal.
+// When standard input is a terminal's special file (ttyn.ac) whose mode
+// lets others write, the mode is made 014 and, at the end or the interrupt
+// key, 015, as the binary set them.
+// The output is written before each read, so it appears as the binary's,
+// which wrote each character at once.
+// A byte-unit program, its frame SYSFRAMEB(), in /usr/bin.
+//
+// 30-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define RBYTES  0200            // a read, 128 bytes, as the binary read
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times their number.
+go,     cal SYSINTR             // the key caught only when not ignored
+        0                       // (as by &), V6's idiom
+        sza i                   // skip unless it was ignored
+        jmp gok
+        cal SYSINTR
+        pint
+gok,    lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [1]
+        dac na                  // the arguments, the command's not counted
+        lac ap
+        add [1]
+        dac sl                  // the command's slot
+
+// The terminal, if standard input is one that others may write to.
+        cla
+        jda ttyn
+        sad ['x']               // skip unless not a terminal's
+        jmp a0
+        ral 9s
+        dac tpath+4             // "/dev/ttyN"
+        lac tnstb               // its i-node's flags, 01 others' write
+        and [1]
+        sza i                   // skip if others may write
+        jmp a0
+        law 014
+        cal SYSCHMOD
+        tnm
+        spa                     // skip unless refused
+        jmp a0
+        law 1
+        dac mflg
+
+// Each argument is a flag or a file's name.
+a0,     lac na
+        sza i                   // skip if an argument
+        jmp done
+        cma
+        dac na                  // negative, for isp
+a1,     lac sl
+        add [4]
+        dac sl
+        dac o1
+        dac f1
+        law abuf
+        dac argo
+        lac sl
+        jda argp
+        lac abuf
+        sas ['-']               // skip if a "-"
+        jmp file
+        lac abuf+1
+        sad ['l']               // skip unless "l"
+        jmp fl
+        sad ['r']               // skip unless "r"
+        jmp fr
+        sad ['m']               // skip unless "m"
+        jmp fm
+        sad ['c']               // skip unless "c"
+        jmp fc
+        jmp file
+fl,     law 0d78
+        dac plen
+        jmp next
+fr,     law 0d66
+        dac plen
+        jmp next
+fm,     dzm cflg
+        jmp next
+fc,     law 1
+        dac cflg
+        jmp next
+
+// A file's time, then its pages.
+file,   cal SYSOPEN
+o1,     0
+        0
+        spa                     // skip if it opened
+        jmp next
+        dac ifd
+        lac cflg
+        sza                     // skip unless -c
+        jmp fi1
+        law tbuf
+        cal SYSFTIME
+f1,     0
+        spa                     // skip unless refused, the time then 0
+        jmp fi0
+        lac tbuf
+        lio tbuf+1
+        jmp fi2
+fi0,    cla
+        cli
+        jmp fi2
+fi1,    cal SYSGTIME
+fi2,    jda split
+        lac tdays
+        dac fdays
+        lac tsod
+        dac fsod
+        dzm page
+        dzm eof
+        dzm pb
+        dzm rcnt
+pg,     jda peek
+        jmp fend                // the file's end
+        law 012
+        jda putc
+        law 012
+        jda putc
+        jda pdate
+        law mpg1
+        jda puts
+        law abuf
+        dac p
+pg1,    lac i p
+        sza i                   // skip unless the name's end
+        jmp pg2
+        jda putc
+        idx p
+        jmp pg1
+pg2,    law mpg2
+        jda puts
+        idx page
+        jda pdec
+        law mpg3
+        jda puts
+        lac plen
+        sub [013]
+        cma
+        dac lc                  // the file's lines on a page, negative
+pg3,    jda nextc
+        dac c
+        jda putc
+        lac c
+        sas [012]               // skip if a new line
+        jmp pg3
+        isp lc
+        jmp pg3
+        law mpg4
+        jda puts
+        jmp pg
+fend,   lac ifd
+        cal SYSCLOSE
+next,   isp na
+        jmp a1
+
+// At the end, the output is written and the terminal's mode given back.
+done,   jda flush
+        jda mback
+        cal SYSEXIT
+
+// The interrupt key gives the terminal's mode back, as at the end.
+pint,   jda mback
+        cal SYSEXIT
+
+// mback -- make the terminal's mode 015 again, if pr made it 014.
+// AC and IO are clobbered.  Called via jda.
+mback,  0
+        dap mbX
+        lac mflg
+        sza i                   // skip if pr changed it
+        jmp mbX
+        law 015
+        cal SYSCHMOD
+        tnm
+mbX,    jmp .
+
+// nextc -- the file's next character, or one given back by peek.
+// At and after the file's end it is a new line.
+// A NUL given back is lost, as the binary's was.
+// Exit: AC = the character.
+// IO is clobbered.  Called via jda.
+nextc,  0
+        dap ncX
+        lac pb
+        sza i                   // skip if one was given back
+        jmp nc1
+        dzm pb
+        jmp ncX
+nc1,    lac eof
+        sza                     // skip unless at the end
+        jmp nc9
+        jda rdc
+        jmp nc8                 // the end
+        jmp ncX
+nc8,    law 1
+        dac eof
+nc9,    law 012
+ncX,    jmp .
+
+// peek -- read the file's next character and give it back.
+// Exit: a skip unless that read found the file's end.
+// AC and IO are clobbered.  Called via jda.
+peek,   0
+        dap pkX
+        jda nextc
+        dac pb
+        lac eof
+        sza                     // skip unless at the end
+        jmp pkX
+        idx pkX
+pkX,    jmp .
+
+// rdc -- the file's next byte, RBYTES read at a time, the output written
+// first.
+// Exit: a skip with AC = the byte; no skip at the end of the file or an
+// error.
+// IO is clobbered.  Called via jda.
+rdc,    0
+        dap rcX
+        lac rcnt
+        sza                     // skip if none is left
+        jmp rc2
+        jda flush
+        lac ifd
+        cal SYSREAD
+        rbuf
+        RBYTES
+        sma sza i               // skip if any byte came
+        jmp rcX
+        dac rcnt
+        law rbuf
+        dac rcp
+        dzm rch
+rc2,    lac rch
+        sza                     // skip for a word's high half
+        jmp rc3
+        lac i rcp
+        rar 9s
+        and [0777]
+        dac rcb
+        law 1
+        dac rch
+        jmp rc4
+rc3,    lac i rcp
+        and [0777]
+        dac rcb
+        dzm rch
+        idx rcp
+rc4,    lac rcnt
+        sub [1]
+        dac rcnt
+        idx rcX
+        lac rcb
+rcX,    jmp .
+
+// pdec -- type the number in AC in decimal.
+// AC and IO are clobbered.  Called via jda.
+pdec,   0
+        dap pdX
+        law dstk
+        dac dsp
+pd1,    lio pdec
+        cla
+        scl 1s
+        div [012]
+        hlt                     // never, the quotient fits
+        dac pdec
+        dio i dsp
+        idx dsp
+        lac pdec
+        sza                     // skip if no digit is left
+        jmp pd1
+pd2,    lac dsp
+        sub [1]
+        dac dsp
+        lac i dsp
+        add ['0']
+        jda putc
+        lac dsp
+        sas [dstk]              // skip at the first digit
+        jmp pd2
+pdX,    jmp .
+
+// pdate -- type the file's time, "Mmm dd hh:mm:ss", as date types it after
+// the weekday.
+// The year and the month are walked from fdays, the day padded by a blank,
+// then the time of day from fsod.
+// AC and IO are clobbered.  Called via jda.
+pdate,  0
+        dap pdtX
+        lac fdays
+        dac tdays
+        lac fsod
+        dac tsod
+        jda year
+        dzm tm
+pm1,    lac tm
+        add [mlen]
+        dac p
+        lac i p
+        dac t
+        lac tm
+        sas [1]                 // skip if February
+        jmp pm2
+        lac t
+        add tleap
+        dac t
+pm2,    lac tdoy
+        sub t
+        spa                     // skip if past this month
+        jmp pm3
+        dac tdoy
+        idx tm
+        jmp pm1
+pm3,    lac tm
+        add [mntab]
+        dac p
+        lac i p
+        jda puts
+        lac tdoy
+        add [1]                 // the day of the month, padded by a blank
+        dac t
+        sub [012]
+        sma                     // skip if one digit
+        jmp pm4
+        law 040
+        jda putc
+        lac t
+        add ['0']
+        jda putc
+        jmp pm5
+pm4,    lac t
+        jda p2z
+pm5,    law 040
+        jda putc
+        lio tsod
+        cla
+        scl 1s
+        div [0d3600]
+        hlt                     // never, the quotient fits
+        dio tsod
+        jda p2z
+        law ':'
+        jda putc
+        lio tsod
+        cla
+        scl 1s
+        div [0d60]
+        hlt
+        dio tsod
+        jda p2z
+        law ':'
+        jda putc
+        lac tsod
+        jda p2z
+pdtX,   jmp .
+
+// split -- the calendar time into tdays, the days since 2000, and tsod, the
+// second of the day, as date's split.
+// The 36 bits are made as div takes them, the high word doubled with the
+// low word's top bit, the low 17 bits shifted left one.
+// Entry: AC = the time's high word, IO its low 18 bits.
+// AC and IO are clobbered.  Called via jda.
+split,  0
+        dap spX
+        dio tlo
+        lac tlo
+        ral 1s
+        and [1]
+        dac t
+        lac split
+        ral 1s
+        ior t
+        dac t
+        lac tlo
+        and [0377777]
+        ral 1s
+        lia
+        lac t
+        div [0d86400]
+        jmp sp0                 // past 17 bits of days, never set, so taken as 0
+        dac tdays
+        dio tsod
+        jmp spX
+sp0,    dzm tdays
+        dzm tsod
+spX,    jmp .
+tlo,    0
+
+// year -- find tdays's year, as date's year does.
+// It sets ty, the year less 2000; tbase, the days before it; tdoy, the day
+// of the year from 0; and tleap, 1 in a leap year, else 0.
+// AC and IO are clobbered.  Called via jda.
+year,   0
+        dap yrX
+        dzm ty
+        dzm tbase
+yr1,    jda ylen
+        dac t
+        lac tdays
+        sub tbase
+        sub t
+        spa                     // skip if past this year
+        jmp yr2
+        lac tbase
+        add t
+        dac tbase
+        idx ty
+        jmp yr1
+yr2,    lac tdays
+        sub tbase
+        dac tdoy
+        jda ylen
+        sub [0d365]
+        dac tleap
+yrX,    jmp .
+
+// ylen -- the days of the year ty after 2000, as date's ylen, 366 in a leap
+// year, Gregorian.
+// Exit: AC = the days.
+// IO is clobbered.  Called via jda.
+ylen,   0
+        dap ylX
+        lac ty
+        and [3]
+        sza                     // skip if a multiple of 4
+        jmp yl5
+        lio ty
+        cla
+        scl 1s
+        div [0d100]
+        hlt                     // never, the quotient fits
+        dio t
+        lac t
+        sza                     // skip if a multiple of 100
+        jmp yl6
+        lio ty
+        cla
+        scl 1s
+        div [0d400]
+        hlt
+        dio t
+        lac t
+        sza                     // skip if a multiple of 400
+        jmp yl5
+yl6,    law 0d366
+        jmp ylX
+yl5,    law 0d365
+ylX,    jmp .
+
+// p2z -- type two decimal digits, the first 0 if need be.
+// Entry: AC = the number, below 100.
+// AC and IO are clobbered.  Called via jda.
+p2z,    0
+        dap p2X
+        lio p2z
+        cla
+        scl 1s
+        div [012]
+        hlt                     // never, the quotient fits
+        dio p2t
+        add ['0']
+        jda putc
+        lac p2t
+        add ['0']
+        jda putc
+p2X,    jmp .
+p2t,    0
+
+ap,     0                       // the count word
+na,     0                       // the arguments left, negative
+sl,     0                       // the argument's slot
+ifd,    0                       // the file
+plen,   0d66                    // a page's lines, 78 with -l
+cflg,   0                       // 1 after -c
+mflg,   0                       // 1 when pr made the terminal's mode 014
+page,   0
+lc,     0
+c,      0
+p,      0
+t,      0
+eof,    0                       // 1 at the file's end
+pb,     0                       // a character given back, 0 for none
+rcnt,   0                       // the bytes read and not yet taken
+rcp,    0
+rch,    0                       // 1 for a word's low half
+rcb,    0
+dsp,    0
+dstk,   0; 0; 0; 0; 0; 0        // a number's digits, the last first
+tbuf,   0; 0; 0; 0              // ftime's modification and creation times
+fdays,  0                       // the file's time, its days since 2000,
+fsod,   0                       // and the second of the day
+tdays,  0
+tsod,   0
+tbase,  0
+tdoy,   0
+tleap,  0
+ty,     0
+tm,     0
+mlen,   0d31; 0d28; 0d31; 0d30; 0d31; 0d30; 0d31; 0d31; 0d30; 0d31; 0d30; 0d31
+mntab,  mjan; mfeb; mmar; mapr; mmay; mjun; mjul; maug; msep; moct; mnov; mdec
+mjan,   ascii "Jan "
+mfeb,   ascii "Feb "
+mmar,   ascii "Mar "
+mapr,   ascii "Apr "
+mmay,   ascii "May "
+mjun,   ascii "Jun "
+mjul,   ascii "Jul "
+maug,   ascii "Aug "
+msep,   ascii "Sep "
+moct,   ascii "Oct "
+mnov,   ascii "Nov "
+mdec,   ascii "Dec "
+mpg1,   ascii "  "
+mpg2,   ascii " Page "
+mpg3,   ascii "\n\n\n\n"
+mpg4,   ascii "\n\n\n\n\n"
+tnm,    0400000+tpath
+tpath,  ascii "/dev/ttyx"
+
+#include "ttyn.ac"
+#include "bio.ac"
+        constants
+abuf,                           // an argument, a character a word, and its NUL
+        .+(2*ARGPW+1)/
+rbuf,                           // a read, RBYTES/2 words
+        .+(RBYTES/2)/
+prE,
+assert prE <= 07570, "below the argument block"
+start 020000

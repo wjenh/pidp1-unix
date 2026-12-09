@@ -1,0 +1,44 @@
+.pa 1
+.he '12/7/26''SYS MKDIR (II)'
+.ti 0
+NAME		mkdir  --  make a directory
+.sp
+.ti 0
+SYNOPSIS	sys	mkdir; name; mode	" mkdir = 32
+.sp
+.ti 0
+DESCRIPTION	mkdir creates an empty directory
+whose name is name, a path name, short or long, as in open.
+The mode of the directory is the low four bits of mode,
+its permissions; its owner is the caller.
+The special entries "." and ".." are present:
+"." names the directory itself and ".." its parent,
+which gains a link for it.
+.sp
+mkdir may be invoked by any user with write
+access to the directory that is to hold the new one.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	rmdir, mkdir (I)
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776)
+if the name already exists,
+if one of the necessary directories
+does not exist or is unreadable,
+if the user may not write the directory that is to hold it,
+if no i-node is free,
+or if no block is free on a 1301 module (dsk (IV)) or a tape (tap (IV)):
+then nothing is made.
+The drum full halts the system.
+.sp
+.ti 0
+BUGS		V1's mkdir was the super-user's alone
+and made neither "." nor "..";
+V1 halted the system when any device filled.
+.sp
+.ti 0
+OWNER		ken, dmr

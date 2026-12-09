@@ -1,0 +1,1106 @@
+// The kernel's code in bank 016, the read, write, seek and tell calls, and
+// under them the byte layer, between the calls' bytes and iread's and
+// iwrite's words.
+// Its image is the drum's field 28, which the boot reads in.
+// Needs unix.ah, and K0 from k1.ac.
+//
+// The conventions of code here are bank 017's (k3.ac).
+// A bank 0 word is reached through a constant, "lac i [sym:0]", a bank 0
+// routine by K0, a bank 1 or 017 one by jsp i or jmp i.
+// The calls are reached from bank 0's dispatch table by jmp i, never through
+// K0, so they may use K0 themselves.
+// Nothing here sleeps; a call that waits, at a terminal or a pipe, waits in
+// the code it is sent to and is made again from its cal.
+//
+// A process counts in its unit, uUnit, its image's FRUNIT (exec), 0 in
+// words, as 1970's, 1 in bytes, as V1's.
+// A file's offset, fBadd, and its size, iSize, are in bytes for both.
+// A word-unit caller's counts and offsets are doubled on the way in and the
+// result halved, rounded up, on the way out.
+// A byte is a character, half a word, the high half first; a buffer's bytes
+// begin at its first word's high half.
+
+// The bank's word 0, which the cold start reads to know the image came in
+// (k3.ac, cold1; unix.ah, K4MARK).
+k4mark, K4MARK
+
+// sysRead, sysWrite -- sys read; buffer; count and sys write; buffer; count,
+// AC = the file descriptor.
+// Exit: AC = the count moved, in the caller's unit.
+// A special file goes to its device's routine (s3.ac, spRead and spWrite),
+// which ends the call itself, as 1970's device switch did, and a pipe's end
+// to its pipe (k3.ac, pfin, from finac).
+// A read writes its i-node back only when it changed something.
+// A read changes the i-node only where pget allocates a block for a hole,
+// and alloc sets uKch, so a read with uKch still 0 skips iput, its block
+// search and its comparison of the i-node's 16 words.
+// -DRDNOIPUT is a test build in which every read skips iput, so a read
+// through a hole leaves its new block lost.
+sysRead,
+        dzm xWr
+        jmp xr0
+sysWrite,
+        law FWRITE
+        dac xWr
+xr0,    jda rwargs
+        K0(finac)
+        lac i [fFlags:0]
+        and [FWRITE]
+        sas xWr             // skip if open in the call's direction
+        jmp i [error:0]
+        lac i [iFlags:0]
+        and [ISPEC]
+        sza                 // skip unless a special file
+        jmp xr1
+        lac i [fBadd:0]
+        dac xOff
+        lac xWr
+        sza                 // skip for a read
+        jmp xr2
+        jda bread
+        jmp xr3
+xr2,    jda bwrite
+xr3,    dac xM              // the bytes moved
+        add i [fBadd:0]
+        dac i [fBadd:0]
+        lac xM
+        jda tounit
+        dac i [uAc:0]
+        lac xWr
+#ifndef RDNOIPUT
+        ior i [uKch:0]
+#endif
+        sza i               // skip unless a read that changed nothing
+        jmp xr4
+        K0(iput)
+xr4,    K0(fput)
+        jmp i [sysexit:0]
+xr1,    lac xWr
+        sza i               // skip for a write
+        jmp i [spRead:0]
+        jmp i [spWrite:0]
+
+// rwargs -- the read and write calls' arguments, checked, in the caller's
+// unit.
+// uBase is set to the buffer's word, uCount the count, and uLimit forall's
+// end (s3.ac), the word after the last whole one, with 0400000 set when the
+// count's last byte is a word's high half.
+// rwBase is the buffer's 16-bit pointer, for a pipe and a device's special
+// file (k3.ac, dev.ac).
+// xP is the pointer and xBc the count in bytes, which the pipes read too.
+// A negative count, or a buffer past 07776, is error, as 1970's buffer ended
+// below 017777.
+// AC is clobbered, IO is preserved.  Called via jda.
+rwargs, 0
+        dap raX
+        jda argk
+        and [07777]
+        dac i [uBase:0]
+        dac xB
+        jda argk
+        dac i [uCount:0]
+        dac xBc
+        spa                 // skip if not negative
+        jmp i [error:0]
+        sub [2*BANKW]
+        sma                 // skip if below two banks' bytes, so no sum overflows
+        jmp i [error:0]
+        lac i [uUnit:0]
+        sza                 // skip if the caller counts words
+        jmp ra1
+        lac xBc             // words, the count's end,
+        add xB
+        dac xE
+        dac i [uLimit:0]
+        lac xBc             // and their bytes
+        add xBc
+        dac xBc
+        jmp ra2
+ra1,    lac xBc             // bytes, the word after the last,
+        add [1]
+        sar 1s
+        add xB
+        dac xE
+        lac xBc             // and after the last whole one
+        sar 1s
+        add xB
+        dac xT
+        lac xBc
+        and [1]
+        sza i               // skip if the last byte is a high half
+        jmp ra3
+        lac xT
+        ior [0400000]
+        dac xT
+ra3,    lac xT
+        dac i [uLimit:0]
+ra2,    lac xE
+        sub [BANKW]
+        sma                 // skip if the word past the buffer is at or below 07777
+        jmp i [error:0]
+        lac xB
+        jda uptrk
+        dac xP
+        dac i [rwBase:0]
+#if CALLCOUNT
+        jda ccrw            // its size counted
+#endif
+raX,    jmp .
+
+// bread -- the loaded file's bytes from offset xOff to the buffer at xP, xBc
+// of them, or to the end of the file, whichever is fewer.
+// From an even offset the words go straight in, by iread, and a count whose
+// last byte is a word's high half sets that word's low half to 0.
+// From an odd one each word of the buffer is made of two of the file's, a
+// block's words at a time through xBuf, the last one's low half 0 the same
+// way.
+// A read at or past the end moves nothing, unlike 1970's iread, which took
+// the count whole there.
+// Exit: AC = the bytes moved.
+// IO is clobbered.  Called via jda.
+bread,  0
+        dap brX
+        lac i [iSize:0]
+        sub xOff
+        spa                 // skip unless past the end
+        cla
+        dac xT              // the bytes to the end
+        lac xBc
+        sub xT
+        spa                 // skip unless fewer are asked for
+        jmp br1
+        lac xT
+        jmp br2
+br1,    lac xBc
+br2,    dac xN              // the bytes to move
+        sza i               // skip if there are any
+        jmp brX
+        lac xOff
+        and [1]
+        sza                 // skip if the offset is even
+        jmp br4
+        lac xP              // even, the words straight in
+        dac i [rwBase:0]
+        lac xN
+        add [1]
+        sar 1s
+        dac i [rwCount:0]
+        lac xOff
+        sar 1s
+        K0(iread)
+        lac xN
+        and [1]
+        sza i               // skip if the last byte is a high half
+        jmp br9
+        lac xN
+        sar 1s
+        add xP
+        dac xQ
+        lac i xQ
+        and [0777000]
+        dac i xQ
+        jmp br9
+br4,    lac xOff            // odd, from the word whose low half is the first byte
+        sar 1s
+        dac xW
+        lac xN
+        sar 1s
+        add [1]
+        dac xK              // the file's words to read
+        lac xP
+        dac xQ              // the buffer's next word
+        dzm xF              // no word of the file read yet
+br5,    lac xK              // a piece, a block's words at most
+        sub [BLKW]
+        spa                 // skip if a block's words or more
+        jmp br6
+        law BLKW
+        jmp br7
+br6,    lac xK
+br7,    dac xC
+        lac [xBuf:.]
+        dac i [rwBase:0]
+        lac xC
+        dac i [rwCount:0]
+        lac xW
+        K0(iread)
+        lac xW
+        add xC
+        dac xW
+        lac xK
+        sub xC
+        dac xK
+        lac [xBuf:.]
+        dac xS
+        lac xC
+        cma
+        dac xJ
+br8,    lac i xS            // a word of the file
+        dac xT
+        lac xF
+        sza i               // skip unless the first
+        jmp br10
+        lac xPrev           // the last word's low half and this one's high half
+        and [0777]
+        ral 9s
+        dac xV
+        lac xT
+        rar 9s
+        and [0777]
+        ior xV
+        dac i xQ
+        idx xQ
+        jmp br11
+br10,   idx xF
+br11,   lac xT
+        dac xPrev
+        idx xS
+        isp xJ
+        jmp br8
+        lac xK
+        sza                 // skip when all are read
+        jmp br5
+        lac xN
+        and [1]
+        sza i               // skip if a byte is left, the last word's low half
+        jmp br9
+        lac xPrev
+        and [0777]
+        ral 9s
+        dac i xQ
+br9,    lac xN
+brX,    jmp .
+
+// bwrite -- xBc bytes from the buffer at xP to the loaded file at offset
+// xOff.
+// The file is made longer, its size the larger of what it was and the
+// write's end, and its modification time is set, by iwrite.
+// Up to MAXBYTES; a write that would pass it moves what fits, and one that
+// starts past it is taken whole, as iwrite takes 1970's.
+// A byte to a word's low half, an odd offset's first, or to its high half,
+// an odd count's last, keeps the word's other half (read, merge, write).
+// The whole words between go by iwrite, straight from the buffer while its
+// bytes lie as the file's, else made of two of the buffer's words each, a
+// block's words at a time through xBuf.
+// Exit: AC = the bytes moved.
+// IO is clobbered.  Called via jda.
+bwrite, 0
+        dap bwX
+        lac i [iSize:0]
+        dac xOld
+        lac [MAXBYTES]
+        sub xOff
+        spa                 // skip unless the offset is past MAXBYTES
+        jmp bw1
+        dac xT              // the room left
+        lac xBc
+        sub xT
+        spa                 // skip unless more is given than fits
+        jmp bw1
+        lac xT
+        jmp bw2
+bw1,    lac xBc
+bw2,    dac xN
+        dac xR              // the bytes still to write
+        dzm xSi             // the buffer's next byte
+        lac xOff
+        dac xO              // and its place in the file
+        lac xN
+        sza                 // skip if nothing is given
+        jmp bw3
+        lac [xT1:.]         // as iwrite, nothing moved, the modification time set
+        dac i [rwBase:0]
+        dzm i [rwCount:0]
+        lac xO
+        sar 1s
+        K0(iwrite)
+        jmp bw9
+bw3,    lac xO
+        and [1]
+        sza i               // skip if the offset is odd
+        jmp bw4
+        jda bbyte           // the first byte, to its word's low half
+        dac xV
+        lac xO
+        sar 1s
+        jda wget
+        lac xT1
+        and [0777000]
+        ior xV
+        dac xT1
+        lac xO
+        sar 1s
+        jda wput
+        idx xO
+        lac xR
+        sub [1]
+        dac xR
+bw4,    lac xR              // the whole words
+        sar 1s
+        sza i               // skip if any
+        jmp bw7
+        dac xK
+        lac xSi
+        and [1]
+        sza                 // skip if the buffer's bytes lie as the file's
+        jmp bw5
+        lac xSi             // straight from the buffer
+        sar 1s
+        add xP
+        dac i [rwBase:0]
+        lac xK
+        dac i [rwCount:0]
+        lac xO
+        sar 1s
+        K0(iwrite)
+        jmp bw6
+bw5,    lac xSi             // made two bytes a word, the first a word's low half
+        sar 1s
+        add xP
+        dac xS
+        lac xO
+        sar 1s
+        dac xW
+        lac xK
+        dac xL              // the words still to make
+bw5a,   lac xL              // a piece, a block's words at most
+        sub [BLKW]
+        spa                 // skip if a block's words or more
+        jmp bw5b
+        law BLKW
+        jmp bw5c
+bw5b,   lac xL
+bw5c,   dac xC
+        lac [xBuf:.]
+        dac xQ
+        lac xC
+        cma
+        dac xJ
+bw5d,   lac i xS            // a low half and the next word's high half
+        and [0777]
+        ral 9s
+        dac xV
+        idx xS
+        lac i xS
+        rar 9s
+        and [0777]
+        ior xV
+        dac i xQ
+        idx xQ
+        isp xJ
+        jmp bw5d
+        lac [xBuf:.]
+        dac i [rwBase:0]
+        lac xC
+        dac i [rwCount:0]
+        lac xW
+        K0(iwrite)
+        lac xW
+        add xC
+        dac xW
+        lac xL
+        sub xC
+        dac xL
+        sza                 // skip when all are written
+        jmp bw5a
+bw6,    lac xK              // past the whole words' bytes
+        ral 1s
+        dac xT
+        add xO
+        dac xO
+        lac xSi
+        add xT
+        dac xSi
+        lac xR
+        sub xT
+        dac xR
+bw7,    lac xR
+        sza i               // skip if a byte is left, to a word's high half
+        jmp bw8
+        jda bbyte
+        ral 9s
+        dac xV
+        lac xO
+        sar 1s
+        jda wget
+        lac xT1
+        and [0777]
+        ior xV
+        dac xT1
+        lac xO
+        sar 1s
+        jda wput
+        idx xO
+bw8,    lac xO              // the size, the larger of the old and the end
+        sub xOld
+        spa                 // skip if the write ends at or past the old size
+        jmp bw8a
+        lac xO
+        jmp bw8b
+bw8a,   lac xOld
+bw8b,   dac i [iSize:0]
+bw9,    lac xN
+bwX,    jmp .
+
+// bbyte -- the buffer's byte xSi, then xSi the next.
+// Exit: AC = the byte, 9 bits.
+// IO is preserved.  Called via jda.
+bbyte,  0
+        dap bbX
+        lac xSi
+        sar 1s
+        add xP
+        dac xS
+        lac i xS
+        dac xBt
+        lac xSi
+        and [1]
+        sza                 // skip if a high half
+        jmp bb1
+        lac xBt
+        rar 9s
+        dac xBt
+bb1,    idx xSi
+        lac xBt
+        and [0777]
+bbX,    jmp .
+
+// wget -- the loaded file's word AC into xT1, by iread.
+// A word past those holding the size's bytes is 0, and is not read, since
+// iread would take a count past the end whole there.
+// AC and IO are clobbered.  Called via jda.
+wget,   0
+        dap wgX
+        dzm xT1
+        lac i [iSize:0]
+        add [1]
+        sar 1s              // the words holding the size's bytes
+        sub wget
+        sma sza i           // skip if the word is one of them
+        jmp wgX
+        lac [xT1:.]
+        dac i [rwBase:0]
+        law 1
+        dac i [rwCount:0]
+        lac wget
+        K0(iread)
+wgX,    jmp .
+
+// wput -- xT1 to the loaded file's word AC, by iwrite.
+// AC and IO are clobbered.  Called via jda.
+wput,   0
+        dap wpX
+        lac [xT1:.]
+        dac i [rwBase:0]
+        law 1
+        dac i [rwCount:0]
+        lac wput
+        K0(iwrite)
+wpX,    jmp .
+
+// alfull -- no free block on a mounted device (dev.ac, aldev), as V6's
+// writei.
+// The loaded i-node is written as it stands, so that it names every block
+// the call took, which pget has put in iDskps or a held indirect block and
+// aldev has taken from the map; then the call is error.
+// While iwrite runs, the words before rwOff are written, so the size is
+// raised to them.
+// Reached by jmp i; it ends at error.
+alfull, lac i [rwMode:0]
+        sza i               // skip if iwrite is running
+        jmp af1
+        lac i [rwOff:0]
+        ral 1s              // in bytes
+        sub i [iSize:0]
+        spa                 // skip unless the file is longer already
+        jmp af1
+        add i [iSize:0]
+        dac i [iSize:0]
+af1,    K0(iput)
+        jmp i [error:0]
+
+// sysSeek -- sys seek; offset; whence, AC = the file descriptor.
+// Exit: AC = the new offset, in the caller's unit.
+// Open for writing, a seek past the end makes the file that long; open for
+// reading, the offset stops at the end.
+sysSeek,
+        jda seektell
+        add i [uBase:0]
+        spa                 // skip unless before the start
+        jmp i [error:0]
+        jda tobytes
+        dac xSk
+        lac i [fFlags:0]
+        and [FWRITE]
+        sza i               // skip if open for writing
+        jmp sk1
+        lac i [iSize:0]
+        sub xSk
+        sma                 // skip if past the end
+        jmp sk2
+        lac xSk
+        K0(dacisize)
+        jmp sk2
+sk1,    lac i [iSize:0]
+        sub xSk
+        sma                 // skip if past the end
+        jmp sk2
+        lac i [iSize:0]
+        dac xSk
+sk2,    lac xSk
+        dac i [fBadd:0]
+        jda tounit
+        dac i [uAc:0]
+        K0(fput)
+        jmp i [sysexit:0]
+
+// sysTell -- sys tell; offset; whence, AC = the file descriptor.
+// Exit: AC = offset less the place whence names, as 1970 computed it, in the
+// caller's unit.
+sysTell,
+        jda seektell
+        dac xSk
+        lac i [uBase:0]
+        sub xSk
+        dac i [uAc:0]
+        jmp i [sysexit:0]
+
+// seektell -- seek's and tell's arguments, uBase the offset, uLimit whence,
+// and the file descriptor in uAc loaded.
+// V1's whence 3 to 5 are 0 to 2 with the offset in blocks, and a device's
+// special file is addressed in blocks whatever whence says, its seek and
+// tell made there (dev.ac, stmode; V1's manual, seek (II) and rf0 (IV)).
+// Exit: AC = the place whence names, in the caller's unit, 0 the start, 1
+//       the offset, else the end.
+// IO is clobbered.  Called via jda.
+seektell, 0
+        dap stX
+        jda argk
+        dac i [uBase:0]
+        jda argk
+        dac i [uLimit:0]
+        K0(finac)
+        jsp i [stmode:1]
+        lac i [uLimit:0]
+        sza i               // skip unless from the start
+        jmp stX
+        sas [1]             // skip if from the offset
+        jmp st1
+        lac i [fBadd:0]
+        jmp st2
+st1,    lac i [iSize:0]
+st2,    jda tounit
+stX,    jmp .
+
+// s5.ac's arg and uptr, copied here so that rwargs and seektell, five calls
+// in a seek and read pair, reach them by jda, not by a far call.
+// Keep each in step with its original in s5.ac.
+
+// argk -- the call's next inline argument, the word at uPc in the caller's
+// bank.
+// Exit: AC = the word; uPc past it.
+// IO is preserved.  Called via jda.
+argk,   0
+        dap akX
+        lac i [uPc:0]
+        ior i [uBank:0]
+        dac akP
+        idx i [uPc:0]
+        and [07777]
+        dac i [uPc:0]
+        lac i akP
+akX,    jmp .
+akP,    0                   // the argument's 16-bit pointer
+
+// uptrk -- a user address made a 16-bit pointer into the caller's bank.
+// Entry: AC = the address; its low 12 bits are taken.
+// Exit: AC = the pointer.
+// IO is preserved.  Called via jda.
+uptrk,  0
+        dap ukX
+        lac uptrk
+        and [07777]
+        ior i [uBank:0]
+ukX,    jmp .
+
+// tounit -- a count of bytes in the caller's unit, itself for bytes, halved
+// and rounded up for words.
+// Entry: AC = the bytes, 0 or more.
+// Exit: AC = the count.
+// IO is preserved.  Called via jda.
+tounit, 0
+        dap tuX
+        lac i [uUnit:0]
+        sza                 // skip if the caller counts words
+        jmp tu1
+        lac tounit
+        add [1]
+        sar 1s
+        jmp tuX
+tu1,    lac tounit
+tuX,    jmp .
+
+// tobytes -- a count in the caller's unit in bytes, itself for bytes,
+// doubled for words, a negative one too.
+// Entry: AC = the count.
+// Exit: AC = the bytes.
+// IO is preserved.  Called via jda.
+tobytes, 0
+        dap tbX
+        lac i [uUnit:0]
+        sza                 // skip if the caller counts words
+        jmp tb1
+        lac tobytes
+        add tobytes
+        jmp tbX
+tb1,    lac tobytes
+tbX,    jmp .
+
+// bank 016's words, each set before use
+xWr,    0                   // FWRITE for a write, 0 for a read
+xB,     0                   // the buffer's 12-bit address
+xBc,    0                   // the count in bytes (rwargs; k3.ac's pipes read it)
+xP,     0                   // the buffer's 16-bit pointer
+xE,     0                   // the word past the buffer
+xOff,   0                   // the file's offset, in bytes
+xM,     0                   // the bytes moved
+xN,     0                   // the bytes to move
+xR,     0                   // the bytes still to write
+xO,     0                   // the write's place in the file
+xOld,   0                   // the size before the write
+xSi,    0                   // the buffer's next byte, for a write
+xSk,    0                   // seek's new offset
+xW,     0                   // the file's next word
+xK,     0                   // words
+xL,     0
+xC,     0                   // a piece's words
+xJ,     0                   // and their count, negative
+xS,     0                   // pointers
+xQ,     0
+xF,     0                   // nonzero once a word of the file is read
+xPrev,  0                   // the last word read
+xT,     0
+xT1,    0                   // a word of the file, read or written alone
+xV,     0
+xBt,    0
+xBuf,                       // a block's words, read or made
+table BLKW
+
+// The cache's buffers, least recent first (dbuse).
+// Bank 0 reaches it as [dbOrd:016].
+// Any order of the sixteen serves, so a restart needs no reset.
+dbOrd,  DSKBS
+        DSKBS+DSKBW
+        DSKBS+(2*DSKBW)
+        DSKBS+(3*DSKBW)
+        DSKBS+(4*DSKBW)
+        DSKBS+(5*DSKBW)
+        DSKBS+(6*DSKBW)
+        DSKBS+(7*DSKBW)
+        DSKBS+(010*DSKBW)
+        DSKBS+(011*DSKBW)
+        DSKBS+(012*DSKBW)
+        DSKBS+(013*DSKBW)
+        DSKBS+(014*DSKBW)
+        DSKBS+(015*DSKBW)
+        DSKBS+(016*DSKBW)
+        DSKBS+(017*DSKBW)
+assert NDSKBS == 020, "dbOrd names sixteen buffers"
+
+// dbuse -- make dbP's buffer the most recent.
+// The cache's order is kept in dbOrd's pointers, not by moving the buffers
+// themselves, 65 words a place, as 1970's did.
+// The buffer is mostly the most recent already (s4.ac, srcdbs's memos), and
+// when it is not, it is nearly always next to the end, so the search starts
+// at the most recent end.
+// Entry: dbP = a buffer.
+// Exit: dbP unchanged.
+// AC is clobbered, IO is preserved.  Called via jsp i from bank 0.
+dbuse,  dac duR
+        lac i [dbP:0]
+        dac duB
+        lac i [dbOrd:016+NDSKBS-1]
+        sad duB             // skip unless the most recent already
+        jmp i duR
+        lac [dbOrd:016+NDSKBS-1]
+        dac duP
+du1,    lac duP             // from the most recent end
+        sub [1]
+        dac duP
+        lac i duP
+        sas duB             // skip if this place
+        jmp du1
+du2,    lac duP             // the places after it move down one
+        sad [dbOrd:016+NDSKBS-1]
+        jmp du3
+        add [1]
+        dac duQ
+        lac i duQ
+        dac i duP
+        lac duQ
+        dac duP
+        jmp du2
+du3,    lac duB
+        dac i duP
+        jmp i duR
+duR,    0                   // the return, 16 bits
+duB,    0                   // the buffer
+duP,    0
+duQ,    0
+
+// dbclean -- dbtake's choice while a buffer may wait for a held write
+// (s4.ac), the least recent clean buffer, not pinned by a restart, into dbP.
+// So the held writes stay held while the cache has a clean buffer to give.
+// With none, every held write is made (dsk.ac, dbflush), in the classes'
+// order, and dbtake's choice, the least recent not pinned, is kept, clean
+// after the flush.
+// Entry: dbP = dbtake's choice.
+// AC and IO are clobbered.  Called via jsp i from bank 0.
+dbclean, dac dcR
+        lac [dbOrd:.]
+        dac dcP
+        law i NDSKBS
+        dac dcN
+dc1,    lac i dcP
+        dac dcB
+#if DRUMRESTART
+        sad i [pnBuf:1]
+        jmp dc2             // pinned
+        sad i [pnBuf:1+1]
+        jmp dc2
+#endif
+        add [DBCLS]
+        dac dcQ
+        lac i dcQ
+        sza                 // skip if clean
+        jmp dc2
+        lac dcB
+        dac i [dbP:0]
+        jmp i dcR
+dc2,    idx dcP
+        isp dcN
+        jmp dc1
+        jsp i [dbflush:2]   // none clean, so all made
+        jmp i dcR
+dcR,    0                   // the return, 16 bits
+dcP,    0
+dcN,    0
+dcB,    0
+dcQ,    0
+
+// dbmark -- give dskwr's buffer, dbP, its class (unix.ah).
+// The class is dwCls when the write was held, as a 1301 module's and a
+// tape's are (dsk.ac, dkw; tape.ac, tgio), else 0, the buffer clean, its
+// words written.
+// A buffer waiting already keeps the earlier of its class and dwCls, so
+// that a new block's first words, a directory's or an indirect block's, are
+// made with its zeros, before the i-node that names it.
+// A dirty buffer is noted in dbDty, with the tick it was first set at in
+// dbSince for svdev's age (dev.ac), and in nDirty, so that the call's end
+// looks.
+// dbSince is kept while a tape's group is still dirty from an earlier flush,
+// so that the group's age is not reset by a later write.
+// dwCls is cleared.
+// The test build's stand-ins (-DDEVSTUB=1) write at once, as the drum does.
+// A 1301 module's buffer newly held when DBCAP of the 1301's are held
+// already (unix.ah) sets dbSince DBAGE + 1 ticks back, so that this call's
+// end makes every held write (dev.ac, svdev), not at once.
+// The call may have held an indirect block naming a block whose data it has
+// still to write, and the classes' order makes the data first only among
+// writes made together.
+// A tape's held buffers are not counted, since on a tape a write's search
+// costs most, so its writes are held as long as the age allows.
+// AC is clobbered, IO is preserved.  Called via jsp i from bank 0 (s4.ac,
+// dskwr).
+dbmark, dac mkR
+        lac i [dbP:0]
+        add [DBCLS]
+        dac mkP
+#if DEVSTUB
+        cla
+#else
+        lac i [dbP:0]
+        add [1]
+        dac mkQ
+        lac i mkQ           // its device
+        sza i               // skip unless the drum, written at once
+        jmp mkD
+        lac i [dwCls:0]
+        sza i               // skip if held
+        jmp mkS
+        lac i mkP
+        sza i               // skip if waiting already
+#if DBCAP
+        jmp mkG
+#else
+        jmp mkW
+#endif
+        sub i [dwCls:0]
+        spa                 // skip unless its class is the earlier
+        jmp mkC
+mkW,    lac i [dwCls:0]
+        jmp mkS
+#if DBCAP
+mkG,    lac i mkQ           // newly held, if a 1301 module's,
+        sub [DEVTAP1<<014]
+        sma                 // skip for a 1301 module's
+        jmp mkW
+        lac [DSKBS]         // the 1301's held buffers counted
+        dac mkB
+        law i NDSKBS
+        dac mkCn
+        law i DBCAP
+        dac mkK
+mkG1,   lac mkB
+        add [DBCLS]
+        dac mkQ
+        lac i mkQ
+        sza i               // skip if held
+        jmp mkG2
+        lac mkB
+        add [1]
+        dac mkQ
+        lac i mkQ           // its device
+        sub [DEVTAP1<<014]
+        sma                 // skip if a 1301 module's
+        jmp mkG2
+        isp mkK             // skip at the DBCAPth
+        jmp mkG2
+        lac i [nTick:0]     // DBCAP held already, so old, made at the call's end
+        sub [DBAGE+1]
+        dac i [dbSince:2]
+        jmp mkW
+mkG2,   lac mkB
+        add [DSKBW]
+        dac mkB
+        isp mkCn
+        jmp mkG1
+        jmp mkW
+#endif
+mkD,    cla
+mkS,
+#endif
+        dac i mkP
+        sza i               // skip if held
+        jmp mkC
+        lac i [dbDty:2]
+#if !NOHOLD
+        ior i [GB+TGDTY]    // GB is bank 2's, 16 bits (unix.ah)
+        ior i [GB+GBW+TGDTY]
+#endif
+        sza                 // skip if no buffer or group was dirty
+        jmp mkN
+        lac i [nTick:0]
+        dac i [dbSince:2]
+mkN,    law 1
+        dac i [dbDty:2]
+        dac i [nDirty:0]
+mkC,    dzm i [dwCls:0]
+        jmp i mkR
+mkR,    0                   // the return, 16 bits
+mkP,    0
+mkQ,    0
+#if DBCAP
+mkB,    0                   // the cap's count, a buffer,
+mkCn,   0                   // the buffers left,
+mkK,    0                   // and the held ones, from -DBCAP
+#endif
+
+// dskpw -- write the block dskput gave (s4.ac), changed in its buffer, as
+// dskwr writes dskbuf's.
+// On the drum it is written at once, from the buffer; on a 1301 module or a
+// tape it is held in dwCls's class, or made at once when dwCls is 0; then
+// dbmark gives it its class.
+// dbP must still be dskput's buffer, so nothing between the two may reach
+// the cache.
+// dwCls is cleared.
+// Entry: dkDev the block's device.
+// AC and IO are clobbered.  Called via jsp i from bank 0.
+dskpw,  dac pwR
+        idx i [uKch:0]      // the call changes the file system
+        law 1
+        dac i [dioWr:0]
+        lac i [dbP:0]
+        add [2]
+        dac i [dsCore:0]    // the buffer's words
+        lac i [dbP:0]
+        dac pwQ
+        lac i pwQ           // its block
+        K0(dskio)
+        jsp i [dbmark:.]
+        jmp i pwR
+pwR,    0                   // the return, 16 bits
+pwQ,    0
+#if DRUMRESTART
+assert NPIN == 2, "dbclean skips two pins"
+#endif
+
+#if CALLCOUNT
+// The measuring build's counts (unix.ah, CALLCOUNT), read by ad1 while the
+// system runs, and never cleared but by a new boot's image.
+
+// ccount -- a system call counted by its number, from sysent (s1.ac).
+// Entry: sysN 1 or more.
+// AC is clobbered, IO is preserved.  Called via jsp i.
+ccount, dac ccR
+        lac i [sysN:0]
+        add [ccTab:.]
+        dac ccQ
+        idx i ccQ
+        jmp i ccR
+assert SYSPSTAT < CCNCALL, "ccTab holds every call number"
+
+// ccrw -- a read's or write's count, in bytes, counted by size, from rwargs.
+// ccRw's eight words count the reads, 0 bytes, 1, 2 to 15, 16 to 63, 64 to
+// 127, 128 to 255, 256 to 1023, 1024 or more, then eight the writes.
+// Entry: xBc and xWr set.
+// AC is clobbered, IO is preserved.  Called via jda.
+ccrw,   0
+        dap ccrX
+        dzm ccK
+        lac [ccB:.]
+        dac ccQ
+cr1,    lac xBc
+        sub i ccQ
+        spa                 // skip if at or past this bound
+        jmp cr2
+        idx ccK
+        idx ccQ
+        sas [ccBE:.]        // skip past the last bound
+        jmp cr1
+cr2,    lac xWr
+        sza i               // skip for a write
+        jmp cr3
+        lac ccK
+        add [010]
+        dac ccK
+cr3,    lac ccK
+        add [ccRw:.]
+        dac ccQ
+        idx i ccQ
+ccrX,   jmp .
+
+// ccdsk -- a block transfer counted by kind, from dskio (s4.ac).
+// ccDsk's four words count the drum's reads and writes, then another
+// device's.
+// AC is clobbered, IO is preserved.  Called via jsp i.
+ccdsk,  dac ccR
+        lac i [dkDev:0]
+        sza                 // skip on the drum
+        law 2
+        dac ccK
+        lac i [dioWr:0]
+        sza                 // skip for a read
+        law 1
+        add ccK
+        add [ccDsk:.]
+        dac ccQ
+        idx i ccQ
+        jmp i ccR
+
+// cccopy -- a copy counted in the class ccTag names, from copy (s4.ac).
+// ccCp has three words a class, the copies, the words left over, and the
+// 4096s of words, so a class may pass an 18-bit count.
+// The words left over may end at 4096 where a subtraction makes -0; the
+// reader takes 4096 x the third word plus the second.
+// Entry: copy's word its count.
+// AC is clobbered, IO is preserved.  Called via jsp i.
+cccopy, dac ccR
+        lac i [ccTag:0]
+        dac ccK
+        ral 1s
+        add ccK             // three words a class
+        add [ccCp:.]
+        dac ccQ
+        idx i ccQ           // the copies
+        idx ccQ
+        lac i ccQ
+        add i [copy:0]
+        dac i ccQ
+        sub [BANKW]
+        spa                 // skip if 4096 words or more are left over
+        jmp i ccR
+        dac i ccQ
+        idx ccQ
+        idx i ccQ
+        jmp i ccR
+
+ccB,    1                   // ccrw's bounds
+        2
+        020
+        0100
+        0200
+        0400
+        02000
+ccBE,
+ccR,    0
+ccQ,    0
+ccK,    0
+ccDsk,  0
+        0
+        0
+        0
+ccRw,
+table 020
+ccTab,
+table CCNCALL
+ccCp,
+table 3*NCCT
+#endif
+
+#if IKCHECK
+// ikchk -- the kept i-node's check (unix.ah, IKCHECK), at each call's exit.
+// With igK set and its block in the cache, inode is compared with the
+// i-node's words there, a difference the halt HIKEEP.
+// Only the cache is searched, no transfer made.
+// A block not there is counted in ikS, a check made in ikN, both read by
+// ad1.
+// The call is over, so fcStk is emptied first, as sysent would, since error
+// leaves it from any depth.
+// Exit: dkDev as it was.
+// AC and IO are clobbered.  Called via jsp i from sysexit (s1.ac).
+ikchk,  dac ikR
+        lac i [igK:0]
+        sza i               // skip if an i-node is kept
+        jmp i ikR
+        lac [fcStk:0]
+        dac i [fcSp:0]
+        lac i [dkDev:0]
+        dac ikD
+        lac i [igDev:0]
+        dac i [dkDev:0]
+        lac i [igBlk:0]
+        K0(srcdbs)
+        jmp ik1             // in the cache, at dbP
+        idx ikS
+        jmp ik3
+ik1,    lac i [dbP:0]
+        add [2]             // past its block and device words
+        add i [igPtr:0]
+        sub [dskbuf:0]      // igPtr's place in the block
+        dac ikP
+        lac [inode:0]
+        dac ikQ
+        law i INOSZ
+        dac ikJ
+ik2,    lac i ikP
+        sas i ikQ           // skip if the same
+        jmp ik4
+        idx ikP
+        idx ikQ
+        isp ikJ
+        jmp ik2
+        idx ikN
+ik3,    lac ikD
+        dac i [dkDev:0]
+        jmp i ikR
+ik4,    law HIKEEP
+        jmp i [halt:0]
+ikR,    0                   // the return, 16 bits
+ikD,    0
+ikP,    0
+ikQ,    0
+ikJ,    0
+ikN,    0                   // the checks made
+ikS,    0                   // the kept i-node's block not in the cache
+#endif

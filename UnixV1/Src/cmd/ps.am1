@@ -1,0 +1,391 @@
+ps
+// ps -- every process, a line each in the kernel's table's order, under a
+// heading, from sys pstat.
+//
+//        PID TTY USER   S COMMAND
+//          1   - root   S init
+//         14   0 ken    W sh
+//
+// The pid is in decimal.
+// The control terminal is 0 to 5, "-" for none.
+// The user is the real user's name from /etc/uids, as ls -l types a name,
+// else the uid in octal.
+// The state is R running or ready, S asleep (a terminal, a pipe, a device,
+// a message) or W in wait for a child, with "*" after it while the image is
+// on the drum's swap area.
+// The command is the file name exec ran, so every shell is sh.
+// Takes no argument and ignores any; types "?" when the call fails.
+// A departure, since V1 had no ps.
+// A byte-unit program, its frame SYSFRAMEB(), in /bin.
+//
+// 07-Dec-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define NUID    024             // the users kept from /etc/uids, 20
+#define UNC     014             // a user's name's characters kept, 12
+#define UW      (UNC+2)         // a user's uid, name length, and name a character a word
+#define USERW   6               // the user's column, a blank after it
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+go,     cal SYSPSTAT
+        pbuf
+        spa                     // skip unless refused
+        jmp err
+        sma sza i               // skip if a record came
+        jmp err
+        cma
+        dac cnt                 // the records, negative
+        jda ldpw
+        law mhdr
+        jda puts
+        law pbuf
+        dac rp
+// A line a record.
+r1,     law 6
+        dac w
+        lac i rp                // PSPID
+        jda pdec
+        law 040
+        jda putc
+        lac rp                  // PSTTY
+        add [PSTTY]
+        dac p
+        lac i p
+        spa                     // skip unless none
+        jmp r2
+        dac t
+        law 3
+        dac w
+        lac t
+        jda pdec
+        jmp r3
+r2,     law mnot
+        jda puts
+r3,     law 040
+        jda putc
+        lac rp                  // PSUID
+        add [PSUID]
+        dac p
+        lac i p
+        jda puser
+        law 040
+        jda putc
+        lac rp                  // PSSTATE
+        add [PSSTATE]
+        dac p
+        lac i p
+        and [3]
+        add [mst]
+        dac q
+        lac i q
+        jda putc
+        lac i p
+        and [PSOUT]
+        sza i                   // skip if swapped out
+        jmp r4
+        law '*'
+        jda putc
+r4,     law 040
+        jda putc
+        lac rp                  // PSNAME
+        add [PSNAME]
+        jda pname
+        law 012
+        jda putc
+        lac rp
+        add [PSREC]
+        dac rp
+        isp cnt
+        jmp r1
+        jda flush
+        cal SYSEXIT
+
+err,    law mq
+        jda puts
+        jda flush
+        cal SYSEXIT
+assert PSRUN == 0, "mst's letters are the states'"
+assert PSWAIT == 3, "mst's letters are the states'"
+
+// pdec -- type a number in decimal, right-aligned in w characters, more
+// when it is wider.
+// Entry: AC = the number, 0 or more; w = the width.
+// AC and IO are clobbered.  Called via jda.
+pdec,   0
+        dap pdX
+        law 012
+        dac rad
+        lac pdec
+        jda pnum
+        dac t                   // the digits
+        lac w
+        sub t
+        jda pads
+        jda pdig
+pdX,    jmp .
+
+// pads -- type as many blanks as AC says, none when it is 0 or less.
+// AC and IO are clobbered.  Called via jda.
+pads,   0
+        dap paX
+pa1,    lac pads
+        sma sza i               // skip if more are wanted
+        jmp paX
+        law 040
+        jda putc
+        lac pads
+        sub [1]
+        dac pads
+        jmp pa1
+paX,    jmp .
+
+// pnum -- put a number's digits, in the radix rad, into dbuf, the lowest
+// first.
+// Entry: AC = the number, 0 or more.
+// Exit: AC = the digits' count, also in nd.
+// IO is clobbered.  Called via jda.
+pnum,   0
+        dap pnX
+        lac pnum
+        dac v
+        dzm nd
+pn1,    lio v
+        cla
+        scl 1s
+        div rad
+        hlt                     // never, the quotient fits
+        dac v
+        lac nd
+        add [dbuf]
+        dac q
+        dio i q
+        idx nd
+        lac v
+        sza                     // skip once no digit is left
+        jmp pn1
+        lac nd
+pnX,    jmp .
+
+// pdig -- type pnum's digits, the highest first.
+// AC and IO are clobbered.  Called via jda.
+pdig,   0
+        dap pgX
+        lac nd
+        add [dbuf-1]
+        dac q
+        lac nd
+        cma
+        dac k
+pg1,    lac i q
+        add ['0']
+        jda putc
+        lac q
+        sub [1]
+        dac q
+        isp k
+        jmp pg1
+pgX,    jmp .
+
+// puser -- type a user in USERW characters, more when the name is longer.
+// It is the name /etc/uids gives the uid, else the uid in octal, then
+// blanks.
+// Entry: AC = the uid.
+// AC and IO are clobbered.  Called via jda.
+puser,  0
+        dap puX
+        lac puser
+        dac uid
+        law utab
+        dac q
+        lac nu
+        sza i                   // skip unless no user is kept
+        jmp pu5
+        cma
+        dac k
+pu1,    lac i q
+        sad uid                 // skip unless this user
+        jmp pu2
+        lac q
+        add [UW]
+        dac q
+        isp k
+        jmp pu1
+pu5,    law 010                 // not there, so in octal
+        dac rad
+        lac uid
+        jda pnum
+        jda pdig
+        lac nd
+        jmp pu4
+pu2,    idx q                   // the name
+        lac i q
+        dac t                   // its length
+        sza i                   // skip unless empty
+        jmp pu4
+        cma
+        dac k
+pu3,    idx q
+        lac i q
+        jda putc
+        isp k
+        jmp pu3
+        lac t
+pu4,    dac t                   // the characters typed
+        law USERW
+        sub t
+        jda pads                // the blanks to USERW
+puX,    jmp .
+
+// pname -- type a command name, its four words two characters each, to its
+// first blank or NUL.
+// Entry: AC = its address.
+// AC and IO are clobbered.  Called via jda.
+pname,  0
+        dap pmX
+        lac pname
+        dac q
+        law i 4
+        dac k
+pm1,    lac i q
+        rar 9s
+        and [0777]
+        jda pmc
+        jmp pmX
+        lac i q
+        and [0777]
+        jda pmc
+        jmp pmX
+        idx q
+        isp k
+        jmp pm1
+pmX,    jmp .
+
+// pmc -- type a name's character, unless it ends the name.
+// Entry: AC = the character.
+// Exit: a skip if it was typed.
+// AC and IO are clobbered.  Called via jda.
+pmc,    0
+        dap pmcX
+        lac pmc
+        sza i                   // skip unless a NUL
+        jmp pmcX
+        sad [040]               // skip unless a blank
+        jmp pmcX
+        jda putc
+        idx pmcX
+pmcX,   jmp .
+
+// ldpw -- keep the users of /etc/uids in utab, each line's name and its uid
+// in decimal ("name:uid", V1's manual, uids (V)), as ls keeps them.
+// Up to NUID users, UNC characters of each name; none if the file cannot
+// be read.
+// AC and IO are clobbered.  Called via jda.
+ldpw,   0
+        dap lpX
+        cal SYSOPEN
+        pwnm
+        0
+        spa                     // skip unless refused
+        jmp lpX
+        dac bifd
+        law utab
+        dac up
+lp1,    lac nu
+        sad [NUID]              // skip unless the table is full
+        jmp lp9
+        lac up
+        add [2]
+        dac q
+        dzm ul
+lp2,    jda getc
+        jmp lp9
+        sad [':']               // skip unless the name's end
+        jmp lp3
+        dac t
+        lac ul
+        sad [UNC]               // skip unless the name is full
+        jmp lp2
+        lac t
+        dac i q
+        idx q
+        idx ul
+        jmp lp2
+// The uid's decimal digits, to the first that is not one.
+lp3,    dzm uid
+lp5,    jda getc
+        jmp lp6
+        dac t
+        sub ['0']
+        spa                     // skip unless below "0"
+        jmp lp6
+        sub [012]
+        sma                     // skip if "9" or below
+        jmp lp6
+        lac uid                 // uid*10: uid*8 + uid*2
+        ral 2s
+        add uid
+        ral 1s
+        add t
+        sub ['0']
+        dac uid
+        jmp lp5
+// The user kept, then the rest of the line passed over.
+lp6,    lac uid
+        dac i up
+        lac up
+        add [1]
+        dac q
+        lac ul
+        dac i q
+        lac up
+        add [UW]
+        dac up
+        idx nu
+        lac t
+lp8,    sad [012]               // skip unless the line's end
+        jmp lp1
+        jda getc
+        jmp lp9
+        jmp lp8
+lp9,    lac bifd
+        cal SYSCLOSE
+lpX,    jmp .
+
+cnt,    0                       // the records left, negative
+rp,     0                       // the record
+p,      0
+q,      0
+k,      0
+t,      0
+v,      0
+w,      0                       // pdec's width
+rad,    0                       // pnum's radix
+nd,     0                       // and its digits
+uid,    0
+nu,     0                       // the users kept
+up,     0
+ul,     0
+dbuf,   0; 0; 0; 0; 0; 0; 0     // a number's digits, the lowest first
+mst,    'R'; 'R'; 'S'; 'W'      // PSRUN, PSREADY, PSSLEEP, PSWAIT
+mhdr,   ascii "   PID TTY USER   S COMMAND\n"
+mnot,   ascii "  -"
+mq,     ascii "?\n"
+pwtxt,  ascii "/etc/uids"
+pwnm,   0400000+pwtxt           // /etc/uids's long form, for open
+
+#include "bio.ac"
+        constants
+pbuf,                           // pstat's records
+        .+(PSREC*PSNPROC)/
+utab,                           // the users, UW words each
+        .+(NUID*UW)/
+psE,
+assert psE <= 07570, "below the argument block"
+start 020000

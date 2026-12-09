@@ -1,0 +1,283 @@
+// argv.ac -- strings a character a word, and the exec block made from them,
+// for the programs written in am1 for V1's shell, sh and glob.
+// Provides:
+//     streq   two strings compared
+//     pack    a string packed two characters a word, as a long slot's path
+//     slot1   a path's long slot in sl1, for a call
+//     binp    "/bin/" and a name, in bcmd, and its long slot in bsl
+//     mkblk   the exec block in eblk from a list of strings, at most ARGMAX
+//             words
+// The program reserves eblk, 0201 words, after its "constants", which comes
+// after this include for the literals.
+// Needs unixsys.ah.
+//
+// 27-Nov-2026, Claude: written, from sh.am1.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+
+#ifndef ARGV_AC
+#define ARGV_AC
+
+// streq -- compare two strings, a character a word to a NUL.
+// Entry: AC = the first string; the word after the call names the second.
+// A string at 0 equals none.
+// Exit: past that word, with a skip when the two are the same.
+// AC is clobbered, IO is preserved.  Called via jda.
+streq,  0
+        dap sqa
+        lac streq
+        dac sp1
+sqa,    lac .
+        dac sp2
+        idx sqa
+        dap sqX
+        lac sp1
+        sza i                   // skip unless no string
+        jmp sqX
+        lac sp2
+        sza i                   // skip unless no second string
+        jmp sqX
+sq1,    lac i sp1
+        sas i sp2               // skip if the same
+        jmp sqX
+        sza i                   // skip unless both ended
+        jmp sq2
+        idx sp1
+        idx sp2
+        jmp sq1
+sq2,    idx sqX
+sqX,    jmp .
+sp1,    0
+sp2,    0
+
+// pack -- pack a string, a character a word, two a word to its NUL.
+// Entry: AC = the string; pkto = where it goes.
+// Exit: AC = the words written.
+// IO is preserved.  Called via jda.
+pack,   0
+        dap pkX
+        lac pack
+        dac pkp
+        lac pkto
+        dac pkq
+pk1,    lac pkq
+        sub pkto
+        sub [ARGPW-1]
+        sma                     // skip while a path's room is left
+        jmp pk3
+        lac i pkp
+        ral 9s
+        dac i pkq
+        sza i                   // skip unless the NUL
+        jmp pk2
+        idx pkp
+        lac i pkp
+        ior i pkq
+        dac i pkq
+        lac i pkp
+        sza i
+        jmp pk2
+        idx pkp
+        idx pkq
+        jmp pk1
+pk3,    dzm i pkq               // cut at ARGPW words, a path the kernel refuses
+pk2,    idx pkq
+        sub pkto
+pkX,    jmp .
+pkto,   0
+pkp,    0
+pkq,    0
+
+// slot1 -- make sl1 a path's long slot for the calls, the string packed in
+// pk1buf.
+// Entry: AC = the string.
+// AC is clobbered, IO is preserved.  Called via jda.
+slot1,  0
+        dap s1X
+        law pk1buf
+        dac pkto
+        lac slot1
+        jda pack
+s1X,    jmp .
+
+// binp -- put "/bin/" and a name in bcmd, a character a word, and make its
+// long slot in bsl.
+// Entry: AC = the name.
+// AC is clobbered, IO is preserved.  Called via jda.
+binp,   0
+        dap bnX
+        lac binp
+        dac bnp
+        law bcmd+5
+        dac bnq
+        law i 072               // 58 characters, and "/bin/" in 63
+        dac bnk
+bn1,    lac i bnp
+        dac i bnq
+        sza i                   // skip unless the NUL
+        jmp bn2
+        idx bnp
+        idx bnq
+        isp bnk
+        jmp bn1
+        dzm i bnq
+bn2,    law bpkbuf
+        dac pkto
+        law bcmd
+        jda pack
+bnX,    jmp .
+
+// mkblk -- make the exec block in eblk from a list of strings.
+// The block is the count, four times the strings, then a slot each, four
+// words, then the long slots' paths.
+// A string of eight characters or fewer with no blank is a short slot,
+// space-padded; any other a long one, 63 characters at most.
+// At most 0200 words in all, ARGMAX.
+// Entry: AC = the list, its pointers ended by 0.
+// Exit: a skip when it fits.
+// AC is clobbered, IO is preserved.  Called via jda.
+mkblk,  0
+        dap mbX
+        lac mkblk
+        dac mlp
+        dzm mn
+mb1,    lac i mlp
+        sza i                   // skip unless the list's end
+        jmp mb2
+        idx mlp
+        idx mn
+        jmp mb1
+mb2,    lac mn
+        ral 2s
+        dac eblk
+        add [eblk+1]
+        dac mpool
+        sub [eblk+0201]
+        sma                     // skip if the slots fit
+        jmp mbX
+        law eblk+1
+        dac msl
+        lac mkblk
+        dac mlp
+mb3,    lac i mlp
+        sza i
+        jmp mb9
+        dac ms
+        dzm mlen
+        dzm msp
+        dac mqq
+mb4,    lac i mqq
+        sza i
+        jmp mb5
+        sad [040]
+        dac msp                 // a blank makes msp nonzero
+        idx mqq
+        idx mlen
+        jmp mb4
+mb5,    lac msp
+        sza                     // skip unless a blank
+        jmp mbl
+        lac mlen
+        sub [011]
+        sma                     // skip if eight or fewer
+        jmp mbl
+        lac ms
+        jda short
+        jmp mb8
+mbl,    lac mlen
+        sub [0100]
+        sma                     // skip if 63 or fewer
+        jmp mbX
+        lac mlen
+        sar 1s
+        add [1]
+        add mpool
+        sub [eblk+0201]
+        sma                     // skip if it fits
+        jmp mbX
+        lac mpool
+        ior [0400000]
+        dac i msl
+        lac mpool
+        dac pkto
+        lac ms
+        jda pack
+        add mpool
+        dac mpool
+mb8,    lac msl
+        add [4]
+        dac msl
+        idx mlp
+        jmp mb3
+mb9,    idx mbX
+mbX,    jmp .
+mlp,    0
+mn,     0
+mpool,  0
+msl,    0
+ms,     0
+mqq,    0
+mlen,   0
+msp,    0
+
+// short -- make a short slot at msl, a string two characters a word, padded
+// with blanks to eight.
+// Entry: AC = the string.
+// AC is clobbered, IO is preserved.  Called via jda.
+short,  0
+        dap shX
+        lac short
+        dac shp
+        dzm shend
+        lac msl
+        dac shq
+        law i 4
+        dac shk
+sh1,    jda shc
+        ral 9s
+        dac sht
+        jda shc
+        ior sht
+        dac i shq
+        idx shq
+        isp shk
+        jmp sh1
+shX,    jmp .
+// shc -- the string's next character, or a blank once its NUL is met.
+// Exit: AC = the character.
+// IO is preserved.  Called via jda.
+shc,    0
+        dap scX
+        lac shend
+        sza                     // skip until the NUL
+        jmp sc2
+        lac i shp
+        sza i
+        jmp sc1
+        dac sct
+        idx shp
+        lac sct
+        jmp scX
+sc1,    law 1
+        dac shend
+sc2,    law 040
+scX,    jmp .
+shp,    0
+shq,    0
+shk,    0
+shend,  0
+bnp,    0
+bnq,    0
+bnk,    0
+sht,    0
+sct,    0
+
+sl1,    0400000+pk1buf          // a path's long slot, for slot1
+bsl,    0400000+bpkbuf          // /bin/name's, for binp
+bcmd,   '/'; 'b'; 'i'; 'n'; '/' // then the command's name, to 63 in all
+        table 073
+pk1buf,                         // a path packed, for sl1
+        table ARGPW
+bpkbuf,                         // /bin/name packed, for bsl
+        table ARGPW
+
+#endif

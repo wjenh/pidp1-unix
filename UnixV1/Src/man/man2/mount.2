@@ -1,0 +1,58 @@
+.pa 1
+.he '12/6/26''SYS MOUNT (II)'
+.ti 0
+NAME		mount  --  mount file system
+.sp
+.ti 0
+SYNOPSIS	sys	mount; special; name	" mount = 34
+.sp
+.ti 0
+DESCRIPTION	mount
+announces to the system that a removable file system has
+been mounted on special file special;
+from now on, references to file name will refer to
+the root file on the newly mounted file system.
+special and name are path names, short or long, as in open.
+.sp
+special is one of the devices' special files in /dev:
+dsk0 and dsk1, the IBM 1301's modules,
+or tap1 to tap8, the Microtape drives.
+name must exist already, and must be a directory,
+not a root nor a directory mounted on already.
+If it had useful contents,
+they are inaccessible while the file system
+is mounted.
+.sp
+Writes held for any device are made first (see sync),
+and any of the device's blocks left in the system's cache
+are dropped, so that a tape the operator has changed
+is read anew.
+Then the device's system block is read and checked.
+.sp
+Only the super-user may use this call.
+.sp
+.ti 0
+FILES		/dev/dsk0, /dev/dsk1, /dev/tap1 to /dev/tap8
+.sp
+.ti 0
+SEE ALSO	umount, sync, mount (I), dsk (IV), tap (IV)
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776)
+if the user is not the super-user,
+if special is not a device's special file,
+if the device is mounted already,
+if name does not exist, is not a directory,
+or is a root or mounted on already,
+if four devices are mounted already,
+or if the device's system block does not describe
+a file system that fits it, with a directory for its root.
+.sp
+.ti 0
+BUGS		Four
+removable devices can be mounted at a time, where V1 allowed one,
+and ".." at a mounted device's root names the parent
+of the directory it is mounted on.
+.sp
+.ti 0
+OWNER		ken, dmr

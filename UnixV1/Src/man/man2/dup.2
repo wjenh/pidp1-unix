@@ -1,0 +1,43 @@
+.pa 1
+.he '12/6/26''SYS DUP (II)'
+.ti 0
+NAME		dup  --  duplicate an open file descriptor
+.sp
+.ti 0
+SYNOPSIS	(file descriptor in AC)
+.br
+sys	dup	" dup = 40
+.br
+(new file descriptor in AC)
+.sp
+.ti 0
+DESCRIPTION	dup gives a second file descriptor, the lowest not in use,
+for the file open on the descriptor in AC:
+the same file, read or written as the first,
+its file pointer set where the first's is.
+Either may be closed without closing the other.
+.sp
+With close, dup puts a file or a pipe's end on
+a chosen descriptor, as the shell puts a pipe's ends
+on 0 and 1: the descriptor is closed first,
+and dup gives it if no lower one is free.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	pipe, open, close
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776)
+if the descriptor is not open,
+or if all ten descriptors are in use.
+.sp
+.ti 0
+BUGS		The two descriptors' file pointers are each their own:
+a read, write or seek on one does not move the other.
+.sp
+V1 had no dup call.
+.sp
+.ti 0
+OWNER		--

@@ -1,0 +1,38 @@
+.pa 1
+.he '11/3/71''NM (I)'
+.ti 0
+NAME		nm  --  get name list
+.sp
+.ti 0
+SYNOPSIS	nm [ name ... ]
+.sp
+.ti 0
+DESCRIPTION	nm
+prints the symbol table from the output file of an
+assembler run, n.out.
+Only relocatable and undefined symbols--
+not absolute-- are given.
+Temporary labels ("n:") are not given either.
+Each defined symbol is followed by its value in octal and "r";
+each undefined symbol by blanks and "u".
+The output is sorted by the first two characters of each name;
+names alike in those keep the name list's order.
+Each file's list begins with an empty line.
+.sp
+If no file is given, the symbols in n.out are listed.
+.sp
+.ti 0
+FILES		n.out
+.sp
+.ti 0
+SEE ALSO	as, as1, un
+.sp
+.ti 0
+DIAGNOSTICS	"?"
+.sp
+.ti 0
+BUGS		nm is 1970's: it reads n.out, where V1's read
+the symbol table in a.out.
+.sp
+.ti 0
+OWNER		dmr, ken

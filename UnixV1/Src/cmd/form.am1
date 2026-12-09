@@ -1,0 +1,952 @@
+form
+// form proto [arg1 ...] -- V1's form (I), the form letter generator.
+// With proto x, x.f is copied to x.r.
+// "\1" to "\9" are replaced by that argument, then rescanned.
+// An argument not given is asked for, "\n: ", and the response is kept as
+// it for the rest of the run.
+// "\0" is the date, "December 3", the month's full name and the day.
+// "\" before any other character writes that character.
+// "[name]" is replaced by the memory's entry under the name, rescanned.
+// A name not there is asked for, "name: ", the response used, rescanned,
+// and added to the memory when it is writable.
+// A response is text ended by two new lines, the first kept.
+// The memory is x.am, else form.am in the current directory, else x.am
+// made, empty.
+// It is text, each entry its name on a line, its text, then an empty line,
+// searched from its start for each name.
+// A "[" with no "]" on its line, "[]", and a name past NMX characters are
+// written as they stand.
+// Rescanning nests FDEPTH deep; an element met past that is written as it
+// stands, so an entry that names itself ends.
+// The texts being scanned and the responses kept share a pool of POOLSZ
+// characters; a text past its room is cut there.
+// An end of file at the terminal ends the run, with what x.r has so far
+// written.
+// "settup error", the manual's spelling, is typed for no proto, a path past
+// PATHMX characters, x.f not opened, no memory found or made, or x.r not
+// made.
+// A byte-unit program, its read and write counting bytes, in /usr/bin.
+//
+// 03-Dec-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define NMX     0100            // a name's characters kept, 64
+#define FDEPTH  010             // the rescanning's levels above x.f, 8
+#define PATHMX  077             // the longest path the kernel takes, 63
+#define RBW     0100            // a read block's buffer in words, 128 bytes
+#define POOLSZ  04000           // the pool's characters, a word each, 2048
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word that 07777 names,
+// the command's first, then proto's, then arg1's.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        dac argc
+        sub [2]
+        spa                     // skip if proto is given
+        jmp serr
+        dac nargs
+        law pbuf
+        dac argo
+        lac ap
+        add [5]
+        jda argp
+
+// x.f, the prototype.
+        law sfxf
+        jda mkpath
+        jmp serr
+        dac pksl
+        cal SYSOPEN
+        pksl
+        0
+        spa                     // skip if opened
+        jmp serr
+        dac rbf
+
+// The memory is x.am, else form.am, each read and, when it allows, written;
+// else x.am is made.
+// mwfd is negative when the memory is not writable.
+        law sfxam
+        jda mkpath
+        jmp serr
+        dac pksl
+        cal SYSOPEN
+        pksl
+        0
+        spa                     // skip if x.am is there
+        jmp om2
+        dac rbm
+        cal SYSOPEN
+        pksl
+        1
+        dac mwfd
+        jmp om9
+om2,    cal SYSOPEN
+        formam
+        0
+        spa                     // skip if form.am is there
+        jmp om3
+        dac rbm
+        cal SYSOPEN
+        formam
+        1
+        dac mwfd
+        jmp om9
+om3,    law 017                 // "rwrw", as cp makes a file
+        cal SYSCREAT
+        pksl
+        spa                     // skip if made
+        jmp serr
+        dac mwfd
+        cal SYSOPEN
+        pksl
+        0
+        spa                     // skip if opened
+        jmp serr
+        dac rbm
+
+// x.r, the letter.
+om9,    law sfxr
+        jda mkpath
+        jmp serr
+        dac pksl
+        law 017
+        cal SYSCREAT
+        pksl
+        spa                     // skip if made
+        jmp serr
+        dac rfd
+        dac bofd
+
+// The arguments given, 1 to 9, into the pool's bottom, where they stay.
+        law pool
+        dac poolb
+        law poolE
+        dac poolt
+        law 1
+        dac k
+ar1,    lac nargs
+        sub k
+        spa                     // skip while k is given
+        jmp loop
+        lac k
+        sad [0d10]              // jump when past the ninth
+        jmp loop
+        lac poolb
+        dac argo
+        lac k
+        ral 2s
+        add ap
+        add [5]
+        jda argp
+        lac k
+        add [argtab]
+        dac q
+        lac poolb
+        dac i q
+        lac argo
+        dac poolb
+        idx k
+        jmp ar1
+
+// The copy takes each character of the level scanned, acting on "\" and
+// "[".
+loop,   jda nextc
+        jmp lvend
+        dac c
+        sad [0134]              // jump if "\"
+        jmp bsl
+        sad [0133]              // jump if "["
+        jmp brk
+        jda putc
+        jmp loop
+
+// At a level's end, x.f's ends the run, and a text's gives back its pool.
+lvend,  lac lev
+        sza i                   // skip unless x.f's
+        jmp done
+        add [lvmk]
+        dac q
+        lac i q
+        dac poolb
+        lac lev
+        sub [1]
+        dac lev
+        jmp loop
+done,   jda flush
+        cal SYSEXIT
+
+// After "\", a digit 1 to 9 is an argument, 0 the date, else the character.
+bsl,    jda nextc
+        jmp bs9
+        dac c
+        sad ['0']               // jump if "0"
+        jmp bs5
+        sub ['1']
+        spa                     // skip if "1" or past it
+        jmp bs8
+        sub [0d9]
+        sma                     // skip if "1" to "9"
+        jmp bs8
+        lac c
+        sub ['0']
+        dac an
+        lac lev
+        sad [FDEPTH]            // jump when too deep to rescan
+        jmp bs7
+        lac an
+        add [argtab]
+        dac q
+        lac i q
+        sza                     // skip if not given
+        jmp bs3
+        jda askarg
+        lac an
+        add [argtab]
+        dac q
+        lac i q
+bs3,    dac bsv
+        lac poolb
+        dac tmark
+        lac bsv
+        jda pushtx
+        jmp loop
+bs5,    jda pdate
+        jmp loop
+bs7,    law 0134
+        jda putc
+bs8,    lac c
+        jda putc
+        jmp loop
+bs9,    law 0134                // "\" ending its level
+        jda putc
+        jmp lvend
+
+// After "[", the name to "]" is looked up, else asked for.
+brk,    law nbuf
+        dac q
+        dzm nlen
+bk1,    jda nextc
+        jmp bk9
+        dac c
+        sad [0135]              // jump if "]"
+        jmp bk3
+        sad [012]               // jump if a new line, no "]"
+        jmp bk8
+        lac nlen
+        sad [NMX]               // jump if too long
+        jmp bk8
+        lac c
+        dac i q
+        idx q
+        idx nlen
+        jmp bk1
+bk3,    dzm i q
+        lac nlen
+        sza i                   // skip unless "[]"
+        jmp bk4
+        lac lev
+        sad [FDEPTH]            // jump when too deep to rescan
+        jmp bk4
+        jda mfind
+        jmp bk5
+        lac tmark
+        jda pushtx
+        jmp loop
+bk4,    jda bkraw
+        law 0135
+        jda putc
+        jmp loop
+bk5,    jda tobeg
+        law nbuf
+        jda putcs
+        law mcolon
+        jda puts
+        jda toend
+        dzm rdsrc
+        dzm rdskp
+        jda rdtext
+        jmp quit
+        lac poolb
+        dac tmark
+        lac rtend
+        dac poolb
+        jda mstore
+        lac tmark
+        jda pushtx
+        jmp loop
+bk8,    dzm i q
+        jda bkraw
+        lac c
+        jda putc
+        jmp loop
+bk9,    dzm i q
+        jda bkraw
+        jmp lvend
+
+// An end of file at the terminal ends the run, x.r as written so far.
+quit,   jda flush
+        cal SYSEXIT
+
+serr,   law 1
+        dac bofd
+        law mserr
+        jda puts
+        jda flush
+        cal SYSEXIT
+
+// nextc -- the next character of the level scanned, x.f's with a NUL
+// dropped, or a text's, to its NUL.
+// Exit: a skip with AC = the character; no skip at the level's end.
+// IO is clobbered.  Called via jda.
+nextc,  0
+        dap ncX
+        lac lev
+        sza                     // skip if x.f's
+        jmp nc2
+nc1,    law rbf
+        jda rbget
+        jmp ncX
+        sza i                   // skip unless a NUL
+        jmp nc1
+        dac ncc
+        jmp nc3
+nc2,    add [lvtab]
+        dac ncq
+        lac i ncq
+        dac ncp
+        lac i ncp
+        sza i                   // skip unless the text's end
+        jmp ncX
+        dac ncc
+        lac ncp
+        add [1]
+        dac i ncq
+nc3,    idx ncX
+        lac ncc
+ncX,    jmp .
+ncc,    0
+ncp,    0
+ncq,    0
+
+// pushtx -- make the text at the address in AC the level scanned.
+// tmark is the pool's bottom given back when the level ends.
+// Entry: AC = the text's address.
+// AC is clobbered, IO is preserved.  Called via jda.
+pushtx, 0
+        dap puX
+        idx lev
+        add [lvtab]
+        dac q
+        lac pushtx
+        dac i q
+        lac lev
+        add [lvmk]
+        dac q
+        lac tmark
+        dac i q
+puX,    jmp .
+
+// askarg -- ask for argument an, typing "\n: ", and read the response into
+// the pool's bottom.
+// It is then moved to the pool's top, where it stays, and named in argtab.
+// An end of file ends the run.
+// AC and IO are clobbered.  Called via jda.
+askarg, 0
+        dap aaX
+        jda tobeg
+        law 0134
+        jda putc
+        lac an
+        add ['0']
+        jda putc
+        law mcolon
+        jda puts
+        jda toend
+        dzm rdsrc
+        dzm rdskp
+        jda rdtext
+        jmp quit
+// From its last word down, as the top is never below the text's end.
+        lac rtend
+        dac mvs
+aa1,    lac mvs
+        sad poolb               // jump when all are moved
+        jmp aa2
+        sub [1]
+        dac mvs
+        lac poolt
+        sub [1]
+        dac poolt
+        lac i mvs
+        dac i poolt
+        jmp aa1
+aa2,    lac an
+        add [argtab]
+        dac q
+        lac poolt
+        dac i q
+aaX,    jmp .
+mvs,    0
+
+// rdtext -- read text until a new line that follows a new line, the first
+// of the two kept.
+// It reads from the terminal when rdsrc is 0, else from the memory's read
+// block.
+// The text goes into the pool from poolb, NUL-ended, cut where the pool's
+// room ends, or nowhere when rdskp is 1; rtend is left past the NUL.
+// A NUL read is dropped.
+// Exit: a skip at the text's end; no skip at the end of the file, the text
+// so far kept.
+// AC and IO are clobbered.  Called via jda.
+rdtext, 0
+        dap rtX
+        lac poolb
+        dac rtp
+        dzm rtpv
+rt1,    lac rdsrc
+        sza i                   // skip for the memory
+        jmp rt2
+        law rbm
+        jda rbget
+        jmp rt8
+        jmp rt3
+rt2,    jda getc
+        jmp rt8
+rt3,    sza i                   // skip unless a NUL
+        jmp rt1
+        dac rtc
+        sas [012]               // skip if a new line
+        jmp rt4
+        lac rtpv
+        sas [012]               // skip if it follows a new line
+        jmp rt4
+        idx rtX
+        jmp rt8
+rt4,    lac rtc
+        dac rtpv
+        lac rdskp
+        sza                     // skip if kept
+        jmp rt1
+        lac rtp
+        add [1]
+        sub poolt
+        sma                     // skip if there is room past the NUL's
+        jmp rt1
+        lac rtc
+        dac i rtp
+        idx rtp
+        jmp rt1
+rt8,    lac rdskp
+        sza                     // skip if kept
+        jmp rtX
+        dzm i rtp
+        idx rtp
+        dac rtend
+rtX,    jmp .
+rtp,    0
+rtc,    0
+rtpv,   0                       // the character before, 0 at the start
+
+// mfind -- look up the name in nbuf in the memory, from its start.
+// Each entry's name line is compared whole, and an entry not the name's is
+// read past.
+// Exit: a skip when found, its text in the pool from poolb, tmark its
+// address and poolb past it; no skip when not.
+// AC and IO are clobbered.  Called via jda.
+mfind,  0
+        dap mfX
+        lac rbm
+        cal SYSSEEK
+        0
+        0
+        dzm rbm+1
+mf1,    law nbuf
+        dac mfq
+        law 1
+        dac mfok
+mf2,    law rbm
+        jda rbget
+        jmp mfX                 // the memory's end, not found
+        sad [012]               // jump at the name line's end
+        jmp mf4
+        dac mfc
+        lac i mfq
+        sas mfc                 // skip if the same
+        dzm mfok
+        lac i mfq
+        sza                     // skip at the name's end
+        idx mfq
+        jmp mf2
+mf4,    lac i mfq
+        sza                     // skip if the whole name was met
+        dzm mfok
+        law 1
+        dac rdsrc
+        dac rdskp
+        lac mfok
+        sza i                   // skip if the name's entry
+        jmp mf5
+        dzm rdskp
+        lac poolb
+        dac tmark
+mf5,    jda rdtext
+        nop                     // the memory's end ends the entry too
+        lac mfok
+        sza i                   // skip if the name's entry
+        jmp mf1
+        lac rtend
+        dac poolb
+        idx mfX
+mfX,    jmp .
+mfq,    0
+mfc,    0
+mfok,   0                       // 1 while the name line matches
+
+// mstore -- add the response at tmark to the memory's end, when the memory
+// is writable.
+// It adds the name's line, the text, ended by a new line if it is not, and
+// an empty line.
+// AC and IO are clobbered.  Called via jda.
+mstore, 0
+        dap msX
+#ifndef FORMCTL
+        lac mwfd
+        spa                     // skip if writable
+        jmp msX
+        jda flush
+        lac mwfd
+        dac bofd
+        cal SYSSEEK
+        0
+        2                       // to the end
+        law nbuf
+        jda putcs
+        law 012
+        jda putc
+        lac tmark
+        jda putcs
+        lac pzl
+        sad [012]               // jump if it ends a line
+        jmp ms2
+        law 012
+        jda putc
+ms2,    law 012
+        jda putc
+        jda flush
+        lac rfd
+        dac bofd
+#endif
+msX,    jmp .
+
+// bkraw -- put "[", then the name's characters as met, for a name not
+// taken as one.
+// AC and IO are clobbered.  Called via jda.
+bkraw,  0
+        dap brX
+        law 0133
+        jda putc
+        law nbuf
+        jda putcs
+brX,    jmp .
+
+// tobeg, toend -- write what is kept, then switch the output to the
+// terminal (tobeg) or back to x.r (toend).
+// AC and IO are clobbered.  Called via jda.
+tobeg,  0
+        dap tbX
+        jda flush
+        law 1
+        dac bofd
+tbX,    jmp .
+toend,  0
+        dap teX
+        jda flush
+        lac rfd
+        dac bofd
+teX,    jmp .
+
+// rbget -- the next byte of a file through its read block.
+// The read block is the descriptor, the bytes left in the buffer, the next
+// word's address, 0 or 1 for that word's high or low half, then RBW words
+// of buffer.
+// Entry: AC = the read block's address.
+// Exit: a skip with AC = the character; no skip at the file's end or an
+// error.
+// IO is clobbered.  Called via jda.
+rbget,  0
+        dap rgX
+        lac rbget
+        dac rgb
+        add [1]
+        dac rgn
+        add [1]
+        dac rgw
+        add [1]
+        dac rgh
+        add [1]
+        dac rgbf
+        lac i rgn
+        sza                     // skip if the buffer is spent
+        jmp rg2
+        lac rgbf
+        dac rgra
+        lac i rgb
+        cal SYSREAD
+rgra,   0
+        RBW+RBW                 // bytes
+        sma sza i               // skip if any came
+        jmp rgX
+        dac i rgn
+        lac rgbf
+        dac i rgw
+        dzm i rgh
+rg2,    lac i rgw
+        dac rgp
+        lac i rgh
+        sza                     // skip for the word's high half
+        jmp rg3
+        lac i rgp
+        rar 9s
+        and [0777]
+        dac rgc
+        law 1
+        dac i rgh
+        jmp rg4
+rg3,    lac i rgp
+        and [0777]
+        dac rgc
+        dzm i rgh
+        lac rgp
+        add [1]
+        dac i rgw
+rg4,    lac i rgn
+        sub [1]
+        dac i rgn
+        idx rgX
+        lac rgc
+rgX,    jmp .
+rgb,    0
+rgn,    0
+rgw,    0
+rgh,    0
+rgbf,   0
+rgp,    0
+rgc,    0
+
+// mkpath -- make proto's characters and a suffix a path, packed for a call.
+// Entry: AC = the suffix's address, a character a word, NUL-ended.
+// Exit: a skip with AC = the long slot's word (pack's); no skip when the
+// path is past PATHMX characters.
+// IO is preserved.  Called via jda.
+mkpath, 0
+        dap mkX
+        lac mkpath
+        dac mks
+        law pbuf
+        dac mkq
+        law ptbuf
+        dac mkd
+        dzm mkn
+mk1,    lac i mkq
+        sza i                   // skip unless proto's end
+        jmp mk2
+        jda mkc
+        idx mkq
+        jmp mk1
+mk2,    lac i mks
+        sza i                   // skip unless the suffix's end
+        jmp mk3
+        jda mkc
+        idx mks
+        jmp mk2
+mk3,    dzm i mkd
+        lac mkn
+        sub [PATHMX+1]
+        sma                     // skip unless too long
+        jmp mkX
+        law ptbuf
+        jda pack
+        dac mkv
+        idx mkX
+        lac mkv
+mkX,    jmp .
+mks,    0
+mkq,    0
+mkv,    0
+
+// mkc -- add the character in AC to the path at mkd while it fits, counted
+// in mkn whether or not.
+// AC is clobbered, IO is preserved.  Called via jda.
+mkc,    0
+        dap mcX
+        lac mkn
+        sub [PATHMX+1]
+        sma                     // skip if it fits
+        jmp mc2
+        lac mkc
+        dac i mkd
+        idx mkd
+mc2,    idx mkn
+mcX,    jmp .
+mkd,    0
+mkn,    0
+
+// pack -- pack characters, a word each to a NUL, two a word in pkbuf, and
+// give its long slot's word, as login.am1's pack does.
+// Entry: AC = the characters.
+// Exit: AC = 0400000 plus pkbuf's address.
+// IO is preserved.  Called via jda.
+pack,   0
+        dap pkX
+        lac pack
+        dac pkp
+        law pkbuf
+        dac pkq
+pk1,    lac i pkp
+        ral 9s
+        dac i pkq
+        sza i                   // skip unless the NUL
+        jmp pk2
+        idx pkp
+        lac i pkp
+        ior i pkq
+        dac i pkq
+        lac i pkp
+        sza i
+        jmp pk2
+        idx pkp
+        idx pkq
+        jmp pk1
+pk2,    lac [0400000+pkbuf]
+pkX,    jmp .
+pkp,    0
+pkq,    0
+pksl,   0                       // a path's long slot, 0400000 plus pkbuf
+
+// putcs -- put the characters at the address in AC, a word each to a NUL.
+// pzl is left the last of them, 0 for none.
+// AC and IO are clobbered.  Called via jda.
+putcs,  0
+        dap pzX
+        lac putcs
+        dac pzp
+        dzm pzl
+pz1,    lac i pzp
+        sza i                   // skip unless the NUL
+        jmp pzX
+        dac pzl
+        jda putc
+        idx pzp
+        jmp pz1
+pzX,    jmp .
+pzp,    0
+pzl,    0
+
+// pdate -- put the date, "December 3".
+// The calendar time's days since 2000 are walked through the years and
+// months, Gregorian, as mail.am1's ptime walks them.
+// AC and IO are clobbered.  Called via jda.
+pdate,  0
+        dap pdX
+        cal SYSGTIME
+        dac thi
+        dio tlo
+// The 36 bits as div takes them, as the kernel's time.ac has them.
+// The high word is doubled with the low word's top bit, and the low 17 bits
+// shifted left one.
+        lac tlo
+        ral 1s
+        and [1]
+        dac t
+        lac thi
+        ral 1s
+        ior t
+        dac t
+        lac tlo
+        and [0377777]
+        ral 1s
+        lia
+        lac t
+        div [0d86400]
+        jmp pd0                 // past 17 bits of days, never set, taken as 0
+        dac tdays
+        jmp pd1
+pd0,    dzm tdays
+// The year, its length taken off while the days pass it.
+pd1,    dzm ty
+py1,    jda ylen
+        dac t
+        lac tdays
+        sub t
+        spa                     // skip if past this year
+        jmp pmo
+        dac tdays
+        idx ty
+        jmp py1
+// The month likewise, February 29 days in a leap year.
+pmo,    dzm tm
+        jda ylen
+        sub [0d365]
+        dac tleap
+pm9,    lac tm
+        add [mlen]
+        dac p
+        lac i p
+        dac t
+        lac tm
+        sas [1]                 // skip if February
+        jmp pm10
+        lac t
+        add tleap
+        dac t
+pm10,   lac tdays
+        sub t
+        spa                     // skip if past this month
+        jmp pm11
+        dac tdays
+        idx tm
+        jmp pm9
+// The month's name, a blank, the day with no leading 0.
+pm11,   lac tm
+        add [mfull]
+        dac p
+        lac i p
+        jda puts
+        law 040
+        jda putc
+        lac tdays
+        add [1]
+        dac t
+        lio t
+        cla
+        scl 1s
+        div [012]
+        hlt                     // never, the quotient fits
+        dio t2
+        sza i                   // skip unless the tens are 0
+        jmp pd3
+        add ['0']
+        jda putc
+pd3,    lac t2
+        add ['0']
+        jda putc
+pdX,    jmp .
+
+// ylen -- the days of the year ty after 2000, 366 in a leap year,
+// Gregorian.
+// 2000 is a multiple of 400, so ty's remainders are the year's.
+// Exit: AC = the days.
+// IO is clobbered.  Called via jda.
+ylen,   0
+        dap ylX
+        lac ty
+        and [3]
+        sza                     // skip if a multiple of 4
+        jmp yl5
+        lio ty
+        cla
+        scl 1s
+        div [0d100]
+        hlt                     // never, the quotient fits
+        dio t
+        lac t
+        sza                     // skip if a multiple of 100
+        jmp yl6
+        lio ty
+        cla
+        scl 1s
+        div [0d400]
+        hlt
+        dio t
+        lac t
+        sza                     // skip if a multiple of 400
+        jmp yl5
+yl6,    law 0d366
+        jmp ylX
+yl5,    law 0d365
+ylX,    jmp .
+
+ap,     0
+argc,   0                       // the arguments, the command's included
+nargs,  0                       // the arguments after proto
+rfd,    0                       // x.r
+mwfd,   0                       // the memory written, negative if it is not writable
+lev,    0                       // the level scanned, 0 for x.f
+poolb,  0                       // the pool's bottom, its next free word
+poolt,  0                       // the pool's top, the last response kept, or poolE
+tmark,  0                       // the pool's bottom given back when a level ends
+rtend,  0                       // past the NUL of the text rdtext read
+rdsrc,  0                       // rdtext's source, 0 the terminal, 1 the memory
+rdskp,  0                       // 1 when rdtext keeps nothing
+an,     0                       // the argument asked for, 1 to 9
+bsv,    0
+nlen,   0                       // the name's characters in nbuf
+c,      0
+k,      0
+p,      0
+q,      0
+t,      0
+t2,     0
+thi,    0                       // the time, its high word
+tlo,    0                       // and its low 18 bits
+tdays,  0
+ty,     0                       // the year less 2000
+tm,     0                       // the month less 1
+tleap,  0                       // 1 in a leap year, else 0
+argtab, 0; 0; 0; 0; 0; 0; 0; 0; 0; 0   // argument n's text at n, 0 when not given
+lvtab,                          // each level's next character, by level
+        .+(FDEPTH+1)/
+lvmk,                           // each level's tmark, by level
+        .+(FDEPTH+1)/
+mlen,   0d31; 0d28; 0d31; 0d30; 0d31; 0d30; 0d31; 0d31; 0d30; 0d31; 0d30; 0d31
+mfull,  mjan; mfeb; mmar; mapr; mmay; mjun; mjul; maug; msep; moct; mnov; mdec
+mjan,   ascii "January"
+mfeb,   ascii "February"
+mmar,   ascii "March"
+mapr,   ascii "April"
+mmay,   ascii "May"
+mjun,   ascii "June"
+mjul,   ascii "July"
+maug,   ascii "August"
+msep,   ascii "September"
+moct,   ascii "October"
+mnov,   ascii "November"
+mdec,   ascii "December"
+mserr,  ascii "settup error\n"
+mcolon, ascii ": "
+sfxf,   '.'; 'f'; 0
+sfxr,   '.'; 'r'; 0
+sfxam,  '.'; 'a'; 'm'; 0
+formam, 0146157; 0162155; 0056141; 0155040  // "form.am"
+
+#include "bio.ac"
+        constants
+nbuf,                           // a name, a character a word, and its NUL
+        .+(NMX+1)/
+pbuf,                           // proto, a character a word, and its NUL
+        .+(2*ARGPW+1)/
+ptbuf,                          // a path, a character a word, and its NUL
+        .+(PATHMX+2)/
+pkbuf,                          // the path packed, two characters a word
+        .+(PATHMX/2+2)/
+rbf,                            // x.f's read block (rbget)
+        .+(4+RBW)/
+rbm,                            // the memory's read block
+        .+(4+RBW)/
+pool,                           // the texts, a character a word, kept arguments at
+        .+POOLSZ/               // the bottom, then the levels', responses kept at the top
+poolE,
+formE,
+assert formE <= 07570, "below the argument block"
+start 020000

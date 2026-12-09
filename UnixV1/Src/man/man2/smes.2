@@ -1,0 +1,38 @@
+.pa 1
+.he '12/6/26''SYS SMES (II)'
+.ti 0
+NAME		smes  --  send a message to a process
+.sp
+.ti 0
+SYNOPSIS	(process ID in AC, message in MQ)
+.br
+sys	smes	" smes = 27
+.sp
+.ti 0
+DESCRIPTION	smes sends the message, one word in MQ (IO on the PDP-1),
+to the process whose process ID is in AC.
+If that process is waiting in rmes, it is given the
+message and the sender's process ID,
+and is ready to run again;
+smes returns with AC 0.
+Otherwise the caller waits until that process
+calls rmes, and the message is sent then.
+.sp
+A process ID is the one fork returns.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	rmes, fork
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) if AC is not 1 or more,
+if no process has that process ID,
+or if the process exits while the caller waits to send to it.
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

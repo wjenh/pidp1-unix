@@ -1,0 +1,47 @@
+.pa 1
+.he '12/6/26''SYS QUIT (II)'
+.ti 0
+NAME		quit  --  turn off quit signal
+.sp
+.ti 0
+SYNOPSIS	sys	42; flag	" quit = 42
+.sp
+.ti 0
+DESCRIPTION	When flag is 0, this call disables
+quit signals from the typewriter (ASCII FS).
+When flag is 1, quits are re-enabled,
+and cause execution to cease and a core image to be produced:
+the file core in the current directory.
+Where core cannot be made, the process ends all the same.
+When flag is an address in the program,
+a quit causes control to be sent to that address,
+as intr describes for an interrupt.
+.sp
+A quit reaches every process whose control terminal
+it was typed on, as intr describes.
+Each that ends by it writes its own core image,
+so the processes of a pipeline write core in turn
+and the last one written is kept.
+quit drops an interrupt or quit typed on the caller's
+control terminal and not yet taken.
+quit returns in AC the flag it replaces.
+exec sets an address back to 1; 0 stays 0.
+.sp
+Quits should be turned off only with due consideration.
+.sp
+.ti 0
+FILES		core
+.sp
+.ti 0
+SEE ALSO	intr, intrp, exec, core (V)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		V1 gave a quit to one process, the first
+that did not ignore it; its quit returned 0,
+and its exec set flag to 1 whatever it was.
+.sp
+.ti 0
+OWNER		ken, dmr

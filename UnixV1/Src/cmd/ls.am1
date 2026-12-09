@@ -1,0 +1,1627 @@
+ls
+// ls [-ltasd] [name ...] -- V1's ls (I), with V1's ls.s as its
+// specification.
+// For each name in turn, it lists a directory's entries, or the name's
+// entry for a file or after -d.
+// No name means ".".
+// The entries are sorted by name, or with -t by modification time, latest
+// first, by V1's exchange sort, so equal times fall as V1's do.
+// Names beginning "." are left out but with -a.
+// -s gives each entry's blocks.
+// -l gives its long line of i-number, mode, links, owner, size in bytes,
+// the modification time and name.
+// With either, a directory's listing begins with its total of blocks.
+// The flags apply to the names after them, and with more than one name a
+// directory's listing is headed by its name, as in V1.
+// Run as "list", it lists as "ls -l", 1970's long listing.
+// Run as "stat", it is V1's stat (I).
+// Each argument is then a name, with no flags, typed as its -l line ending
+// in the name as given, or "name?" when it has no status, and a header
+// comes first unless there is exactly one name.
+//
+// These depart from V1's.
+// The blocks are this system's, 128 bytes, counted as du counts them, a
+// special file none.
+// The owner's name comes from /etc/uids, with a decimal uid, and an owner
+// not there is typed in octal.
+// A number wider than its column is typed whole, where V1's lost its high
+// digits.
+// A directory of more than NENT entries lists the first NENT, then its name
+// and " ?".
+//
+// 26-Nov-2026, Claude: written, replacing 1970's translated ls.
+// 27-Nov-2026, Claude: the size in bytes.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define PCHMAX  0177            // the path's characters kept, 127
+#define NENT    0220            // the entries one listing holds, 144
+#define ENW     013             // an entry's words, laid out as E_ below
+#define E_FL    4               // after the name's four words, the i-node's flags,
+#define E_UID   5               // the owner,
+#define E_LK    6               // the links,
+#define E_SZ    7               // the size in bytes,
+#define E_MH    010             // the modification time, high word first,
+#define E_ML    011
+#define E_IN    012             // and the i-number
+#define NUID    024             // the users kept from /etc/uids, 20
+#define UNC     014             // a user's name's characters kept, 12
+#define UW      (UNC+2)         // a user, its uid, name length, the name a character a word
+#define ILARGE  0200000         // the i-node's flags, a large file
+#define ISPEC   040             // a special file
+#define IDIR    020             // a directory
+
+0/
+        jmp go
+0100/
+        SYSFRAME()
+0110/
+// The arguments are four words each after the count word that 07777
+// names, the command's name first; the count is four times theirs.
+// ocnt is V1's ocount, the names less one for each flag met so far.
+go,     lac 07777
+        dac ap
+        lac i ap
+        dac an
+        sar 2s
+        sub [1]
+        dac ocnt
+        idx ap              // the command's name
+// "list" is "ls -l".
+        jda getarg
+        lac pl
+        sas [4]             // skip if four characters
+        jmp nx0
+        law pch
+        dac sp
+        law lname
+        dac sq
+        law i 4
+        dac sk
+gl1,    lac i sp
+        sas i sq            // skip if the same
+        jmp nx0
+        idx sp
+        idx sq
+        isp sk
+        jmp gl1
+        law 1
+        dac lflg
+        jmp nx
+// "stat" is V1's stat, its header typed unless there is exactly one name.
+nx0,    lac pl
+        sas [4]             // skip if four characters
+        jmp nx
+        law pch
+        dac sp
+        law sname
+        dac sq
+        law i 4
+        dac sk
+gs1,    lac i sp
+        sas i sq            // skip if the same
+        jmp nx
+        idx sp
+        idx sq
+        isp sk
+        jmp gs1
+        law 1
+        dac stflg
+        dac lflg
+        lac ocnt
+        sad [1]             // skip unless exactly one name
+        jmp nx
+        law shdr
+        jda pstr
+
+nx,     lac an
+        sad [4]             // skip if an argument is left
+        jmp noarg
+        sub [4]
+        dac an
+        lac ap
+        add [4]
+        dac ap
+        jda getarg
+        lac stflg
+        sza                 // skip unless stat, which takes no flag
+        jmp nm
+        lac pch
+        sas ['-']           // skip if a flag
+        jmp nm
+
+// A flag, each of its letters taken; any other letter is passed over, as
+// V1's.
+        lac ocnt
+        sub [1]
+        dac ocnt
+        law pch+1
+        dac sp
+fl1,    lac i sp
+        sza i               // skip unless the NUL
+        jmp nx
+        dac ch
+        idx sp
+        lac ch
+        sas ['l']
+        jmp fl2
+        dac lflg
+        jmp fl1
+fl2,    sas ['t']
+        jmp fl3
+        dac tflg
+        jmp fl1
+fl3,    sas ['a']
+        jmp fl4
+        dac aflg
+        jmp fl1
+fl4,    sas ['s']
+        jmp fl5
+        dac sflg
+        jmp fl1
+fl5,    sas ['d']
+        jmp fl1
+        dac dflg
+        jmp fl1
+
+nm,     law 1
+        dac given
+        lac stflg
+        sza                 // skip unless stat
+        jmp nm1
+        jda doarg
+        jmp nx
+nm1,    jda dostat
+        jmp nx
+
+// With no name left, "." is listed if none was given, but for stat.
+noarg,  lac given
+        ior stflg
+        sza                 // skip unless a name was given, or stat
+        jmp done
+        law '.'
+        dac pch
+        dzm pch+1
+        law 1
+        dac pl
+        dac given
+        jda doarg
+done,   jda owrite
+        cal SYSEXIT
+
+// doarg -- list the name in pch, as V1's do, a directory's entries, or with
+// -d or for a file the name's entry, sorted and typed.
+// Entry: pch and pl = the name.
+// AC and IO are clobbered.  Called via jda.
+doarg,  0
+        dap doX
+        dzm tblk
+        dzm ne
+        dzm isdir
+        dzm ovf
+        law etab
+        dac ep
+        lac pl
+        dac alen
+        lac dflg
+        sza                 // skip unless -d
+        jmp nond
+        jda stpath
+        jmp dnex
+        lac sbuf
+        and [IDIR]
+        sza i               // skip if a directory
+        jmp nond
+        law 1
+        dac isdir
+        jda pack
+        cal SYSOPEN
+        pnm
+        0
+        spa                 // skip unless refused
+        jmp dunr
+        dac fd
+// The entries' paths are the name and a "/", unless it ends in one.
+        lac pl
+        add [pch-1]
+        dac sq
+        lac i sq
+        sad ['/']           // skip unless the name ends in "/"
+        jmp dr0
+        law '/'
+        jda keep
+        nop                 // a full path, its entries unstatable
+dr0,    lac pl
+        dac dlen
+
+// The directory read eight entries at a time; a free entry is passed over.
+drd,    lac fd
+        cal SYSREAD
+        dbuf
+        0100
+        sma sza i           // skip if words were read
+        jmp dend
+        sar 3s
+        cma
+        dac dk
+        law dbuf
+        dac dep
+de1,    lac i dep
+        sza                 // skip if the entry is free
+        jda dent
+        lac dep
+        add [010]
+        dac dep
+        isp dk
+        jmp de1
+        jmp drd
+dend,   lac fd
+        cal SYSCLOSE
+        jmp pass2
+
+// Not found, or a directory that cannot be opened, types the name and V1's
+// word.
+dnex,   law snex
+        jmp dmsg
+dunr,   law sunr
+dmsg,   dac t
+        lac alen
+        jda ppath
+        lac t
+        jda pstr
+        jmp doX
+
+// For a file, or -d, the entry is named by the path's last part, its first
+// eight characters, after the last "/".
+nond,   lac pl
+        dac k
+nb1,    lac k
+        sza i               // skip unless at the start
+        jmp nb2
+        add [pch-1]
+        dac sq
+        lac i sq
+        sad ['/']           // skip unless a "/"
+        jmp nb2
+        lac k
+        sub [1]
+        dac k
+        jmp nb1
+nb2,    law nmw
+        dac pkp
+        dzm pkh
+        lac k
+        add [pch]
+        dac sp
+        lac pl
+        sub k
+        dac nl
+        law i 010
+        dac sk
+nb3,    lac nl
+        sma sza i           // skip if a character is left
+        jmp nb4
+        sub [1]
+        dac nl
+        lac i sp
+        dac t
+        idx sp
+        lac t
+        jmp nb5
+nb4,    law 040             // a space past the name's end, as a directory pads it
+nb5,    jda pkc
+        isp sk
+        jmp nb3
+        law nmw
+        jda newent
+
+// The entries sorted and typed.
+pass2,  lac ne
+        sza i               // skip unless none
+        jmp doX
+        jda sort
+        lac ocnt
+        sub [2]
+        spa                 // skip if more than one name
+        jmp p3a
+        lac isdir
+        sza i               // skip if a directory
+        jmp p3b
+        lac alen
+        jda ppath
+        law scol
+        jda pstr
+p3a,    lac lflg
+        ior sflg
+        sza i               // skip if -l or -s
+        jmp p3b
+        law stot
+        jda pstr
+        law 4
+        dac pw
+        lac tblk
+        jda pdec
+        law 012
+        jda putc
+p3b,    lac lflg
+        sza                 // skip unless -l
+        jda ldpw
+        law ptab
+        dac pp
+        lac ne
+        cma
+        dac pk
+p3c,    lac i pp
+        dac e
+        jda pentry
+        jda pname
+        law 012
+        jda putc
+        idx pp
+        isp pk
+        jmp p3c
+        lac ovf
+        sza i               // skip if entries were left out
+        jmp p3d
+        lac alen
+        jda ppath
+        law sque
+        jda pstr
+p3d,    lac ocnt
+        sub [2]
+        spa                 // skip if more than one name
+        jmp doX
+        lac isdir
+        sza i               // skip if a directory
+        jmp doX
+        law 012
+        jda putc
+doX,    jmp .
+
+// dostat -- type stat's line for the name in pch, as V1's, its -l line and
+// the name as given, or the name and "?" when it has no status.
+// Entry: pch and pl = the name.
+// AC and IO are clobbered.  Called via jda.
+dostat, 0
+        dap dsX
+        lac pl
+        dac alen
+        jda stpath
+        jmp ds9
+        dzm ne
+        law etab
+        dac ep
+        law nmw             // the entry's name, never typed
+        jda newent
+        law etab
+        dac e
+        jda ldpw
+        jda pentry
+        lac alen
+        jda ppath
+        law 012
+        jda putc
+        jmp dsX
+ds9,    lac alen
+        jda ppath
+        law sqst
+        jda pstr
+dsX,    jmp .
+
+// dent -- make the path of the directory entry at dep and add its entry,
+// unless its name begins "." and -a is not given.
+// AC and IO are clobbered.  Called via jda.
+dent,   0
+        dap dnX
+        lac dep
+        add [1]
+        dac dnm
+        lac aflg
+        sza                 // skip unless -a
+        jmp dn1
+        lac i dnm
+        and [0777000]
+        sad [056000]        // skip unless the name begins "."
+        jmp dnX
+dn1,    lac dlen
+        dac pl
+        lac dnm
+        dac sp
+        law i 4
+        dac sk
+dn2,    lac i sp
+        rar 9s
+        jda gach
+        jmp dn3
+        lac i sp
+        jda gach
+        jmp dn3
+        idx sp
+        isp sk
+        jmp dn2
+dn3,    lac dnm
+        jda newent
+dnX,    jmp .
+dnm,    0
+
+// newent -- add an entry, its name, and with -l, -s or -t its status and
+// times, its blocks added to the total.
+// The path in pch names the file.
+// An entry past the table's room is left out and noted in ovf.
+// Entry: AC = the name's four words.
+// AC and IO are clobbered.  Called via jda.
+newent, 0
+        dap neX
+        lac ne
+        sad [NENT]          // skip unless the table is full
+        jmp ne9
+        lac newent
+        dac sp
+        lac ep
+        dac sq
+        law i 4
+        dac sk
+ne1,    lac i sp
+        dac i sq
+        idx sp
+        idx sq
+        isp sk
+        jmp ne1
+        law i ENW-4
+        dac sk
+ne2,    dzm i sq
+        idx sq
+        isp sk
+        jmp ne2
+        lac lflg
+        ior sflg
+        ior tflg
+        sza i               // skip if the status is wanted
+        jmp ne8
+        jda stpath
+        jmp ne7
+        lac sbuf
+        dac t
+        law E_FL
+        jda eput
+        lac sbuf+010        // the owner
+        dac t
+        law E_UID
+        jda eput
+        lac sbuf+011        // the links, kept negative
+        cma
+        dac t
+        law E_LK
+        jda eput
+        lac sbuf+012
+        dac t
+        law E_SZ
+        jda eput
+        lac sbuf+014        // the i-number, after the i-node's twelve words
+        dac t
+        law E_IN
+        jda eput
+        law tbuf
+        cal SYSFTIME
+        pnm
+        spa                 // skip unless refused, the times left 0
+        jmp ne6
+        lac tbuf
+        dac t
+        law E_MH
+        jda eput
+        lac tbuf+1
+        dac t
+        law E_ML
+        jda eput
+ne6,    lac ep
+        jda blocks
+        add tblk
+        dac tblk
+        jmp ne8
+// Status refused types the path and V1's word, the entry kept with zeros.
+ne7,    lac pl
+        jda ppath
+        law sust
+        jda pstr
+ne8,    lac ep
+        add [ENW]
+        dac ep
+        idx ne
+        jmp neX
+ne9,    law 1
+        dac ovf
+neX,    jmp .
+
+// eput -- set a word of the entry at ep.
+// Entry: AC = its offset; t = the word.
+// AC is clobbered, IO is preserved.  Called via jda.
+eput,   0
+        dap epX
+        lac eput
+        add ep
+        dac eq
+        lac t
+        dac i eq
+epX,    jmp .
+eq,     0
+
+// eget -- the word of the entry at e at an offset.
+// Entry: AC = the offset.
+// Exit: AC = the word.
+// IO is preserved.  Called via jda.
+eget,   0
+        dap egX
+        lac eget
+        add e
+        dac eq
+        lac i eq
+egX,    jmp .
+
+// blocks -- an entry's blocks, as du counts them.
+// They are its size in 64-word blocks, rounded up, and past seven the
+// indirect blocks, one for each 64; a special file has none.
+// Entry: AC = the entry.
+// Exit: AC = the blocks.
+// IO is preserved.  Called via jda.
+blocks, 0
+        dap bkX
+        lac blocks
+        add [E_FL]
+        dac eq
+        lac i eq
+        and [ISPEC]
+        sza                 // skip unless a special file
+        jmp bk0
+        lac blocks
+        add [E_SZ]
+        dac eq
+        lac i eq
+        add [0177]          // bytes to 128-byte blocks
+        sar 7s
+        dac bk
+        sub [010]
+        spa                 // skip if eight or more, a large file
+        jmp bk1
+        lac bk
+        add [077]
+        sar 6s
+        add bk
+        jmp bkX
+bk0,    cla
+        jmp bkX
+bk1,    lac bk
+bkX,    jmp .
+bk,     0
+
+// sort -- put the entries' pointers into ptab, sorted by V1's exchange sort.
+// Each place in turn takes, of the entries after it, any that goes before
+// it.
+// AC is clobbered, IO is preserved.  Called via jda.
+sort,   0
+        dap soX
+        law etab
+        dac t
+        law ptab
+        dac pp
+        lac ne
+        cma
+        dac pk
+so1,    lac t
+        dac i pp
+        add [ENW]
+        dac t
+        idx pp
+        isp pk
+        jmp so1
+        lac pp
+        sub [1]
+        dac plast
+        law ptab
+        dac pi
+so2,    lac pi
+        sad plast           // skip unless the last place
+        jmp soX
+        add [1]
+        dac pj
+so3,    jda cmpe
+        jmp so4
+        lac i pi
+        dac t
+        lac i pj
+        dac i pi
+        lac t
+        dac i pj
+so4,    lac pj
+        sad plast           // skip unless the last
+        jmp so5
+        idx pj
+        jmp so3
+so5,    idx pi
+        jmp so2
+soX,    jmp .
+
+// cmpe -- whether the entries at i pi and i pj are exchanged.
+// With -t they are when pi's time is earlier, else when pi's name is later.
+// A tie is never exchanged.
+// Exit: a skip to exchange.
+// AC is clobbered, IO is preserved.  Called via jda.
+cmpe,   0
+        dap ceX
+        lac tflg
+        sza i               // skip if -t
+        jmp cen
+        lac i pi
+        add [E_MH]
+        dac ca
+        lac i pj
+        add [E_MH]
+        dac cb
+        lac i ca
+        dac ux
+        lac i cb
+        dac uy
+        jda ucmp
+        sma                 // skip if pi's is earlier
+        jmp ct1
+        jmp ceY
+ct1,    sza                 // skip if the same high word
+        jmp ceX
+        idx ca
+        idx cb
+        lac i ca
+        dac ux
+        lac i cb
+        dac uy
+        jda ucmp
+        sma                 // skip if pi's is earlier
+        jmp ceX
+        jmp ceY
+// The names are compared word by word, two characters a word, high first,
+// padded with spaces, so a word's order is the characters' order.
+cen,    lac i pi
+        dac ca
+        lac i pj
+        dac cb
+        law i 4
+        dac ck
+cn1,    lac i ca
+        dac ux
+        lac i cb
+        dac uy
+        jda ucmp
+        sma sza i           // skip if pi's is later
+        jmp cn2
+        jmp ceY
+cn2,    sza                 // skip if the same
+        jmp ceX
+        idx ca
+        idx cb
+        isp ck
+        jmp cn1
+        jmp ceX
+ceY,    idx ceX
+ceX,    jmp .
+ca,     0
+cb,     0
+ck,     0
+
+// ucmp -- compare two words as unsigned 18-bit numbers, ux with uy.
+// The low 17 bits are compared by sub, whose x - x is +0.
+// Exit: AC = -1, 0 or 1 as ux is below, equal to or above uy.
+// IO is preserved.  Called via jda.
+ucmp,   0
+        dap ucX
+        lac ux
+        xor uy
+        and [0400000]
+        sza i               // skip if the top bits differ
+        jmp uc1
+        lac ux
+        and [0400000]
+        sza i               // skip if ux's is set, ux above
+        jmp ucm
+        law 1
+        jmp ucX
+ucm,    law i 1
+        jmp ucX
+uc1,    lac uy
+        and [0377777]
+        dac ut
+        lac ux
+        and [0377777]
+        sub ut
+        sza i               // skip unless equal
+        jmp ucX
+        spa                 // skip if above
+        jmp ucm
+        law 1
+ucX,    jmp .
+ux,     0
+uy,     0
+ut,     0
+
+// pentry -- type, before the entry e's name, with -l its long line's
+// fields, or with -s its blocks, as V1's pentry.
+// AC and IO are clobbered.  Called via jda.
+pentry, 0
+        dap peX
+        lac lflg
+        sza                 // skip unless -l
+        jmp pl1
+        lac sflg
+        sza i               // skip if -s
+        jmp peX
+        law 3
+        dac pw
+        lac e
+        jda blocks
+        jda pdec
+        law 040
+        jda putc
+        jmp peX
+// The i-number, then the mode.
+// The mode is large or small; then a directory, set-uid, executable, or
+// none, the first that holds, as V1's (a special file has no letter); then
+// the owner's read and write, then the others'.
+pl1,    law 3
+        dac pw
+        law E_IN
+        jda eget
+        jda pdec
+        law 040
+        jda putc
+        law E_FL
+        jda eget
+        dac fl
+        and [ILARGE]
+        sza i               // skip if large
+        jmp pm1
+        law 'l'
+        jmp pm2
+pm1,    law 's'
+pm2,    jda putc
+        lac fl
+        and [IDIR]
+        sza i               // skip if a directory
+        jmp pm3
+        law 'd'
+        jmp pm5
+pm3,    lac fl
+        and [IFSUID]
+        sza i               // skip if set-uid
+        jmp pm4
+        law 'u'
+        jmp pm5
+pm4,    lac fl
+        and [IFEXEC]
+        sza i               // skip if executable
+        jmp pm4a
+        law 'x'
+        jmp pm5
+pm4a,   law '-'
+pm5,    jda putc
+        law mbits
+        dac sp
+        law i 4
+        dac sk
+pm6,    lac i sp
+        and fl
+        sza i               // skip if the permission is given
+        jmp pm7
+        idx sp
+        lac i sp
+        jmp pm8
+pm7,    idx sp
+        law '-'
+pm8,    jda putc
+        idx sp
+        isp sk
+        jmp pm6
+// The links, the owner, the size, the time.
+        law 040
+        jda putc
+        law 2
+        dac pw
+        law E_LK
+        jda eget
+        jda pdec
+        jda puid
+        law 5
+        dac pw
+        law E_SZ
+        jda eget
+        jda pdec
+        law 040
+        jda putc
+        jda ptime
+        law 040
+        jda putc
+peX,    jmp .
+fl,     0
+mbits,  010; 'r'; 04; 'w'; 02; 'r'; 01; 'w'     // each permission bit and its letter
+
+// puid -- type the entry e's owner, as V1's puid.
+// That is a space, the name from /etc/uids and spaces to six characters,
+// one at least; or a space, the uid in octal in three, and three spaces.
+// AC and IO are clobbered.  Called via jda.
+puid,   0
+        dap puX
+        law 040
+        jda putc
+        law E_UID
+        jda eget
+        dac uid
+        law utab
+        dac up
+        lac nu
+        sza i               // skip unless no user is kept
+        jmp pu5
+        cma
+        dac pk2
+pu1,    lac i up
+        sad uid             // skip if another uid
+        jmp pu2
+        lac up
+        add [UW]
+        dac up
+        isp pk2
+        jmp pu1
+        jmp pu5
+// Found, the name is typed, then 6 less its length in spaces, one at least.
+pu2,    lac up
+        add [1]
+        dac sp
+        lac i sp
+        dac pk2             // the name's length
+        idx sp
+        lac pk2
+        sza i               // skip unless empty
+        jmp pu4
+        cma
+        dac sk
+pu3,    lac i sp
+        jda putc
+        idx sp
+        isp sk
+        jmp pu3
+pu4,    law 6
+        sub pk2
+        sma sza i           // skip if more than 0
+        law 1
+        cma
+        dac sk
+pu6,    law 040
+        jda putc
+        isp sk
+        jmp pu6
+        jmp puX
+pu5,    law 3
+        dac pw
+        lac uid
+        jda poct
+        law 040
+        jda putc
+        law 040
+        jda putc
+        law 040
+        jda putc
+puX,    jmp .
+uid,    0
+up,     0
+pk2,    0
+
+// ptime -- type the entry e's modification time as V1's ctime prints it,
+// "Mmm dd hh:mm:ss".
+// The seconds since 2000 are divided into days and the second of the day,
+// and the days walked through the years and months, Gregorian.
+// AC and IO are clobbered.  Called via jda.
+ptime,  0
+        dap ptX
+// The 36 bits as div takes them, as the kernel's time.ac has them.
+// The high word is doubled with the low word's top bit, and the low 17 bits
+// shifted left one.
+        law E_ML
+        jda eget
+        ral 1s
+        and [1]
+        dac tt
+        law E_MH
+        jda eget
+        ral 1s
+        ior tt
+        dac tt
+        law E_ML
+        jda eget
+        and [0377777]
+        ral 1s
+        lia
+        lac tt
+        div [0d86400]
+        jmp pt0             // past 17 bits of days, never set, taken as 0
+        dac tdays
+        dio tsod
+        jmp pt1
+pt0,    dzm tdays
+        dzm tsod
+// The year, its length taken off while the days pass it.
+pt1,    dzm ty
+py1,    jda ylen
+        dac t
+        lac tdays
+        sub t
+        spa                 // skip if past this year
+        jmp pmo
+        dac tdays
+        idx ty
+        jmp py1
+// The month likewise, February 29 days in a leap year.
+pmo,    dzm tm
+        jda ylen
+        sub [0d365]
+        dac tleap
+pm9,    lac tm
+        add [mlen]
+        dac sq
+        lac i sq
+        dac t
+        lac tm
+        sas [1]             // skip if February
+        jmp pm10
+        lac t
+        add tleap
+        dac t
+pm10,   lac tdays
+        sub t
+        spa                 // skip if past this month
+        jmp pm11
+        dac tdays
+        idx tm
+        jmp pm9
+// "Mmm dd hh:mm:ss"
+pm11,   lac tm
+        add tm
+        add tm
+        add [mnam]
+        dac sp
+        law i 3
+        dac sk
+pm12,   lac i sp
+        jda putc
+        idx sp
+        isp sk
+        jmp pm12
+        law 040
+        jda putc
+        law 2
+        dac pw
+        lac tdays
+        add [1]
+        jda pdec
+        law 040
+        jda putc
+        lac tsod
+        lio tsod
+        cla
+        scl 1s
+        div [0d3600]
+        hlt                 // never, the quotient fits
+        dio tsod
+        jda p2z
+        law ':'
+        jda putc
+        lio tsod
+        cla
+        scl 1s
+        div [0d60]
+        hlt
+        dio tsod
+        jda p2z
+        law ':'
+        jda putc
+        lac tsod
+        jda p2z
+ptX,    jmp .
+tt,     0
+tdays,  0
+tsod,   0
+ty,     0                   // the year less 2000
+tm,     0                   // the month less 1
+tleap,  0                   // 1 in a leap year, else 0
+mlen,   0d31; 0d28; 0d31; 0d30; 0d31; 0d30; 0d31; 0d31; 0d30; 0d31; 0d30; 0d31
+mnam,   'J'; 'a'; 'n'; 'F'; 'e'; 'b'; 'M'; 'a'; 'r'; 'A'; 'p'; 'r'
+        'M'; 'a'; 'y'; 'J'; 'u'; 'n'; 'J'; 'u'; 'l'; 'A'; 'u'; 'g'
+        'S'; 'e'; 'p'; 'O'; 'c'; 't'; 'N'; 'o'; 'v'; 'D'; 'e'; 'c'
+
+// ylen -- the days of the year ty after 2000, 366 in a leap year,
+// Gregorian.
+// 2000 is a multiple of 400, so ty's remainders are the year's.
+// Exit: AC = the days.
+// IO is clobbered.  Called via jda.
+ylen,   0
+        dap ylX
+        lac ty
+        and [3]
+        sza                 // skip if a multiple of 4
+        jmp yl5
+        lio ty
+        cla
+        scl 1s
+        div [0d100]
+        hlt                 // never, the quotient fits
+        dio t
+        lac t
+        sza                 // skip if a multiple of 100
+        jmp yl6
+        lio ty
+        cla
+        scl 1s
+        div [0d400]
+        hlt
+        dio t
+        lac t
+        sza                 // skip if a multiple of 400
+        jmp yl5
+yl6,    law 0d366
+        jmp ylX
+yl5,    law 0d365
+ylX,    jmp .
+
+// p2z -- type two decimal digits, the first 0 if need be.
+// Entry: AC = the number, below 100.
+// AC and IO are clobbered.  Called via jda.
+p2z,    0
+        dap p2X
+        lio p2z
+        cla
+        scl 1s
+        div [012]
+        hlt                 // never, the quotient fits
+        dio t2
+        add ['0']
+        jda putc
+        lac t2
+        add ['0']
+        jda putc
+p2X,    jmp .
+t2,     0
+
+// pname -- type the entry e's name, to its first space or NUL.
+// AC and IO are clobbered.  Called via jda.
+pname,  0
+        dap pnaX
+        lac e
+        dac sp
+        law i 4
+        dac sk
+pna1,   lac i sp
+        rar 9s
+        and [0777]
+        sza i               // skip unless a NUL
+        jmp pnaX
+        sad [040]           // skip unless a space
+        jmp pnaX
+        jda putc
+        lac i sp
+        and [0777]
+        sza i               // skip unless a NUL
+        jmp pnaX
+        sad [040]           // skip unless a space
+        jmp pnaX
+        jda putc
+        idx sp
+        isp sk
+        jmp pna1
+pnaX,   jmp .
+
+// ldpw -- keep the users of /etc/uids in utab, once, each line's name and
+// its uid in decimal ("name:uid", as uids (V) has it).
+// It keeps up to NUID users, UNC characters of each name, and nothing if
+// the file cannot be read.
+// AC and IO are clobbered.  Called via jda.
+ldpw,   0
+        dap lpX
+        lac pwdone
+        sza                 // skip unless read already
+        jmp lpX
+        law 1
+        dac pwdone
+        cal SYSOPEN
+        pwnm
+        0
+        spa                 // skip unless refused
+        jmp lpX
+        dac pfd
+        law utab
+        dac up
+lp1,    lac nu
+        sad [NUID]          // skip unless the table is full
+        jmp lp9
+        lac up
+        add [2]
+        dac sp
+        dzm ul
+lp2,    jda gch
+        jmp lp9
+        sad [':']           // skip unless the name's end
+        jmp lp3
+        dac t
+        lac ul
+        sad [UNC]           // skip unless the name is full
+        jmp lp2
+        lac t
+        dac i sp
+        idx sp
+        idx ul
+        jmp lp2
+// The uid's decimal digits, to the first that is not one.
+lp3,    dzm uid
+lp5,    jda gch
+        jmp lp6
+        dac t
+        sub ['0']
+        sma                 // skip if below "0"
+        jmp lp7
+        jmp lp6
+lp7,    sub [012]
+        sma                 // skip if below "9"+1
+        jmp lp6
+        lac uid             // uid*10 = uid*8 + uid*2
+        ral 2s
+        add uid
+        ral 1s
+        add t
+        sub ['0']
+        dac uid
+        jmp lp5
+// The user kept, then the rest of the line passed over.
+lp6,    lac uid
+        dac i up
+        lac up
+        add [1]
+        dac sq
+        lac ul
+        dac i sq
+        lac up
+        add [UW]
+        dac up
+        idx nu
+        lac t
+lp8,    sad [012]           // skip unless the line's end
+        jmp lp1
+        jda gch
+        jmp lp9
+        jmp lp8
+lp9,    lac pfd
+        cal SYSCLOSE
+lpX,    jmp .
+ul,     0
+pwdone, 0
+pfd,    0
+
+// gch -- the next character of /etc/uids, a NUL passed over.
+// Exit: a skip with AC = the character; no skip at the end.
+// IO is clobbered.  Called via jda.
+gch,    0
+        dap gcX
+gc0,    lac ghf
+        sza                 // skip for a word's high half
+        jmp gc2
+        lac gcn
+        sza                 // skip if the words read are used up
+        jmp gc1
+        lac pfd
+        cal SYSREAD
+        pwbuf
+        0100
+        sma sza i           // skip if words were read
+        jmp gcX
+        dac gcn
+        law pwbuf
+        dac gcp
+gc1,    lac gcn
+        sub [1]
+        dac gcn
+        law 1
+        dac ghf
+        lac i gcp
+        rar 9s
+        jmp gc3
+gc2,    dzm ghf
+        lac i gcp
+        dac t
+        idx gcp
+        lac t
+gc3,    and [0777]
+        sza i               // skip unless a NUL
+        jmp gc0
+        dac gcc
+        idx gcX             // the skip return (idx leaves its word in AC)
+        lac gcc
+gcX,    jmp .
+gcc,    0                   // the character returned
+ghf,    0                   // 1 when the word at gcp's low half is next
+gcn,    0                   // the words read and not yet begun
+gcp,    0
+
+// stpath -- the path's status into sbuf.
+// Exit: a skip if found.
+// AC and IO are clobbered.  Called via jda.
+stpath, 0
+        dap stX
+        jda pack
+        law sbuf
+        cal SYSSTATUS
+        dot
+        pnm
+        sma                 // skip if an error
+        idx stX
+stX,    jmp .
+
+// pack -- pack the path into pbuf, two characters a word, high half first,
+// a NUL after.
+// pnm, its long form, names it to the kernel.
+// AC is clobbered, IO is preserved.  Called via jda.
+pack,   0
+        dap paX
+        law pbuf
+        dac pkp
+        dzm pkh
+        lac pl
+        sza i               // skip unless empty
+        jmp pa2
+        cma
+        dac sk
+        law pch
+        dac sp
+pa1,    lac i sp
+        jda pkc
+        idx sp
+        isp sk
+        jmp pa1
+// The NUL is a word to itself, or the low half, which pkc left 0.
+pa2,    cla
+        jda pkc
+paX,    jmp .
+
+// pkc -- pack one character at pkp, two a word, high half first.
+// pkh is 1 when the word's high half is filled.
+// Entry: AC = the character.
+// AC is clobbered, IO is preserved.  Called via jda.
+pkc,    0
+        dap pkX
+        lac pkh
+        sza                 // skip for a word's high half
+        jmp pk1
+        lac pkc
+        ral 9s
+        dac i pkp
+        law 1
+        dac pkh
+        jmp pkX
+pk1,    lac i pkp
+        ior pkc
+        dac i pkp
+        idx pkp
+        dzm pkh
+pkX,    jmp .
+
+// getarg -- the argument at ap into pch, a character a word, its length in
+// pl.
+// A short name is its four words to the first space or NUL.
+// A long one's first word is 0400000 plus the path's address, its
+// characters to the NUL.
+// AC is clobbered, IO is preserved.  Called via jda.
+getarg, 0
+        dap gaX
+        dzm pl
+        lac i ap
+        spa                 // skip unless the long form
+        jmp ga2
+        lac ap
+        dac sp
+        law i 4
+        dac sk
+ga1,    lac i sp
+        rar 9s
+        jda gach
+        jmp ga9
+        lac i sp
+        jda gach
+        jmp ga9
+        idx sp
+        isp sk
+        jmp ga1
+        jmp ga9
+ga2,    and [07777]
+        dac sp
+ga3,    lac i sp
+        rar 9s
+        jda gach
+        jmp ga9
+        lac i sp
+        jda gach
+        jmp ga9
+        idx sp
+        jmp ga3
+ga9,    lac pl              // a NUL after the last, for the flags' scan
+        add [pch]
+        dac sq
+        dzm i sq
+gaX,    jmp .
+
+// gach -- keep one character of a name.
+// Entry: AC = the character in its low nine bits.
+// Exit: no skip at a NUL or space, or when pch is full; else a skip.
+// AC is clobbered, IO is preserved.  Called via jda.
+gach,   0
+        dap gcaX
+        lac gach
+        and [0777]
+        sza i               // skip unless a NUL
+        jmp gcaX
+        sad [040]           // skip unless a space
+        jmp gcaX
+        jda keep
+        jmp gcaX
+        idx gcaX
+gcaX,   jmp .
+
+// keep -- add a character to the path, unless pch is full.
+// Entry: AC = the character.
+// Exit: a skip if it was added.
+// AC is clobbered, IO is preserved.  Called via jda.
+keep,   0
+        dap kpX
+        lac pl
+        sad [PCHMAX]        // skip unless full
+        jmp kpX
+        add [pch]
+        dac sq
+        lac keep
+        dac i sq
+        idx pl
+        idx kpX
+kpX,    jmp .
+
+// ppath -- type the path's first characters.
+// Entry: AC = how many.
+// AC and IO are clobbered.  Called via jda.
+ppath,  0
+        dap ppX
+        lac ppath
+        sza i               // skip unless none
+        jmp ppX
+        cma
+        dac pk3
+        law pch
+        dac pq
+pp1,    lac i pq
+        jda putc
+        idx pq
+        isp pk3
+        jmp pp1
+ppX,    jmp .
+pq,     0
+pk3,    0
+
+// pstr -- type a string, ascii's two characters a word, to the NUL.
+// Entry: AC = its address.
+// AC and IO are clobbered.  Called via jda.
+pstr,   0
+        dap psX
+        lac pstr
+        dac ps
+ps1,    lac i ps
+        rar 9s
+        and [0777]
+        sza i               // skip unless the NUL
+        jmp psX
+        jda putc
+        lac i ps
+        and [0777]
+        sza i               // skip unless the NUL
+        jmp psX
+        jda putc
+        idx ps
+        jmp ps1
+psX,    jmp .
+ps,     0
+
+// pdec, poct -- type a number in decimal (pdec) or octal (poct),
+// right-justified in at least pw characters.
+// A wider one is typed whole.
+// Entry: AC = the number, positive for pdec.
+// AC and IO are clobbered.  Called via jda.
+pdec,   0
+        dap pdX
+        law dstk
+        dac dsp
+        lac pdec
+pd1,    dac nq
+        lio nq
+        cla
+        scl 1s              // div wants the dividend doubled
+        div [012]
+        hlt                 // never, the quotient fits
+        dac nq
+        dio i dsp
+        idx dsp
+        lac nq
+        sza                 // skip at the highest digit
+        jmp pd1
+        lac pdX
+        dap nuX
+        jmp nout
+pdX,    jmp .
+poct,   0
+        dap poX
+        law dstk
+        dac dsp
+        lac poct
+po1,    dac nq
+        and [7]
+        dac i dsp
+        idx dsp
+        lac nq
+        rar 3s
+        and [077777]
+        sza                 // skip at the highest digit
+        jmp po1
+        lac poX
+        dap nuX
+        jmp nout
+poX,    jmp .
+// The digits in dstk, the lowest first, typed after pw less their count in
+// spaces.
+nout,   lac dsp
+        sub [dstk]
+        dac nq
+        lac pw
+        sub nq
+        sma sza i           // skip if spaces are wanted
+        jmp nu2
+        cma
+        dac nk
+nu1,    law 040
+        jda putc
+        isp nk
+        jmp nu1
+nu2,    lac dsp
+        sub [1]
+        dac dsp
+        lac i dsp
+        add ['0']
+        jda putc
+        lac dsp
+        sad [dstk]          // skip unless every digit is typed
+        jmp nuX
+        jmp nu2
+nuX,    jmp .
+dsp,    0
+nq,     0
+nk,     0
+dstk,   0; 0; 0; 0; 0; 0; 0 // the digits, the lowest first
+
+// putc -- put one character into obuf, two a word, high half first, obuf
+// written when full.
+// Entry: AC = the character.
+// AC and IO are clobbered.  Called via jda.
+putc,   0
+        dap pcX
+        lac ohf
+        sza                 // skip for a word's high half
+        jmp pc1
+        lac putc
+        ral 9s
+        dac i ow
+        law 1
+        dac ohf
+        jmp pcX
+pc1,    lac i ow
+        ior putc
+        dac i ow
+        dzm ohf
+        idx ow
+        sad [obuf+0100]     // skip unless obuf is full
+        jda owrite
+pcX,    jmp .
+
+// owrite -- write obuf to the terminal, a half-filled last word too.
+// AC and IO are clobbered.  Called via jda.
+owrite, 0
+        dap owX
+        lac ow
+        add ohf
+        sub [obuf]
+        sza i               // skip unless empty
+        jmp owX
+        dac owc
+        law 1
+        cal SYSWRITE
+        obuf
+owc,    0
+        law obuf
+        dac ow
+        dzm ohf
+owX,    jmp .
+
+lname,  'l'; 'i'; 's'; 't'
+sname,  's'; 't'; 'a'; 't'
+shdr,   ascii " i   mode  nl uid    size   tmod\n"
+sqst,   ascii "?\n"
+snex,   ascii " nonexistent\n"
+sunr,   ascii " unreadable\n"
+sust,   ascii " unstatable\n"
+scol,   ascii ":\n"
+stot,   ascii "total "
+sque,   ascii " ?\n"
+pwtxt,  ascii "/etc/uids"
+pwnm,   0400000+pwtxt       // /etc/uids's long form, for open
+dot,    0056040; 0040040; 0040040; 0040040  // ".", status's directory
+pnm,    0400000+pbuf        // the path's long form, for the calls
+ap,     0                   // the argument
+an,     0                   // four times the arguments left, the command's included
+ocnt,   0                   // V1's ocount
+given,  0                   // a name was given
+lflg,   0                   // -l
+tflg,   0                   // -t
+aflg,   0                   // -a
+sflg,   0                   // -s
+dflg,   0                   // -d
+stflg,  0                   // run as stat
+ch,     0
+pl,     0                   // the path's characters in pch
+alen,   0                   // the name's, as given
+dlen,   0                   // a directory's, with its "/"
+isdir,  0                   // the name is a directory being listed
+ovf,    0                   // entries were left out
+tblk,   0                   // the listing's total of blocks
+ne,     0                   // the entries
+ep,     0                   // the next entry's place
+e,      0                   // the entry being typed
+fd,     0
+dk,     0
+dep,    0                   // the directory entry in dbuf
+k,      0
+nl,     0
+t,      0
+sp,     0
+sq,     0
+sk,     0
+pp,     0
+pk,     0
+pi,     0
+pj,     0
+plast,  0
+pkp,    0
+pkh,    0
+pw,     0                   // a number's width
+nu,     0                   // the users kept
+ow,     obuf                // the word of obuf being filled
+ohf,    0                   // 1 when its high half is
+nmw,    0; 0; 0; 0          // a file's name, packed as a directory entry's
+tbuf,   0; 0; 0; 0          // ftime's modification time, then the creation time
+sbuf,   0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0  // status's i-node and i-number
+        constants
+pch,                        // the path, a character a word, and a NUL after
+        .+(PCHMAX+1)/
+pbuf,                       // the path packed for the kernel, with its NUL
+        .+((PCHMAX/2)+1)/
+dbuf,                       // a directory's entries, eight of eight words
+        .+0100/
+obuf,                       // the output
+        .+0100/
+pwbuf,                      // /etc/uids's words
+        .+0100/
+utab,                       // the users, each uid, name length, name
+        .+(NUID*UW)/
+ptab,                       // the entries' pointers, sorted
+        .+NENT/
+etab,                       // the entries
+        .+(NENT*ENW)/
+lsE,
+assert lsE <= 07700, "below the argument block"
+start 020000

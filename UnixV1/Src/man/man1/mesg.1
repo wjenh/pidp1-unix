@@ -1,0 +1,30 @@
+.pa 1
+.he '11/3/71''MESG (I)'
+.ti 0
+NAME		mesg  --  permit or deny messages
+.sp
+.ti 0
+SYNOPSIS	mesg [ n ][ y ]
+.sp
+.ti 0
+DESCRIPTION	mesg n
+forbids messages via write by revoking non-user
+write permission on the user's typewriter.
+mesg y reinstates permission.
+mesg with no argument reverses the current permission.
+In all cases the previous state is reported.
+.sp
+.ti 0
+FILES		/dev/tty?
+.sp
+.ti 0
+SEE ALSO	write
+.sp
+.ti 0
+DIAGNOSTICS	"?" if the standard input file is not a typewriter
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		dmr, ken

@@ -1,0 +1,946 @@
+// The Microtape's driver, devices 11 to 18, /dev/tap1 to tap8, the Type
+// 550's drives 1 to 8, each a tape with a Unix file system of 2,304 64-word
+// blocks.
+// Bank 2, after the 1301's driver (dsk.ac), whose conventions hold here.
+// Needs unix.ah.
+//
+// A tape block holds four file-system blocks, a group, and the tape is
+// written back a group at a time.
+// A group is read whole into one of the two group buffers, and a block read
+// or written there.
+// A group made dirty is written back when its buffer is wanted for another
+// (tgget), at umount (tgumnt), at sync (tgsync), and, for a tape not
+// mounted, at the call's end (tgsave).
+// Group g lies at tape block MTIL (g mod MTPASS) + g / MTPASS (unix.ah), so
+// that the groups a file takes in order are every third block.
+//
+// One operation runs at a time, over the tape and the 1301 together.
+// dkAsy is MTOP while a group is read or written, and the restart and the
+// hold are the 1301's (dsk.ac, dkab and dkwt).
+// The tape searches, a break at each block mark (s7.ac, through rsbrk,
+// tgbrk).
+// The mark before the target's, in the tape's direction, arms the transfer
+// (tgarm), which waits for the target's mark with breaks off and moves the
+// 258 words itself, polling the flags, so that no break's time is spent
+// between a flag and its answer.
+// That is up to two block times, about 106 ms, with breaks off.
+// A tape past its target by two blocks turns.
+// A pass that fails, a bad checksum, a miss, the wrong block or no mark, is
+// tried again from the search, five passes, then dkFail.
+// After an operation the tape searches on for MTIL marks, to the next group
+// in order's, then stops, so that that group is armed from the mark before
+// it, at once when tgstart finds the tape there.
+//
+// asyRun counts the tape while it moves, so that the break routine steps
+// it, and its operation as the 1301's.
+// tgSgn is the tape's direction, 0 forward, 0777777 in reverse.
+// So a mark's step is tgSgn xor 1, the mlc's reverse bit tgSgn and mtrev,
+// and xor tgSgn negates a distance in reverse.
+
+// A group buffer's words, TGTAG, TGDTY and TGWDS, are in unix.ah, for the
+// flushes in banks 1 and 016 that look at its dirty word (dev.ac, svdev;
+// tty.ac, tz21; k4.ac, dbmark).
+assert NGB == 2, "tgfind and tgpick keep two group buffers"
+
+// tgio -- dkio's transfer on a tape (dsk.ac).
+// A read is copied from the group's buffer.
+// On a miss, when the call may restart (uKch, uRsd) and the buffer the group
+// would take is clean, the read starts and the call is abandoned, as the
+// 1301's is (dkab); otherwise the call holds while the group is read
+// (tgget).
+// A write goes into the group's buffer, read first when it is not in core,
+// and makes it dirty.
+// A write dskwr's caller defers (dwCls) is not made, as a 1301 module's is
+// not (dsk.ac, dkw), so that a map block, rewritten at each block a write
+// takes, does not take a group buffer from the data until the call's end.
+// Entry: window open, dkDv set, the block in dskio, dioWr and dsCore set.
+// Exit: to dskio's return; error when the group cannot be read.
+// Reached by jmp.
+tgio,   lac i [dskio:0]
+        dac wtB
+        lac i [dsCore:0]
+        dac wtC
+        jda tgset
+        lac i [dioWr:0]
+        sza                 // skip for a read
+        jmp tgw
+// a read
+tgr,    jda tgfind
+        sza i               // skip if a buffer holds the group
+        jmp tgr2
+        add tgQ
+        dac kcS
+        lac tgC
+        dac kcD
+        jda dkcpy
+        idx tgHits
+        jmp i [dsX:0]
+tgr2,   lac i [uKch:0]
+        ior i [uRsd:0]
+        sza                 // skip if the call may restart
+        jmp tgr4
+        lsm
+        lac dkAsy
+        sza                 // skip unless an operation runs
+        jmp dkab            // asleep until it ends, then the call again
+        jda tgpick
+        dac tgE
+        add [TGDTY]
+        dac tgW
+        lac i tgW
+        sza                 // skip if clean
+        jmp tgr3
+        lac tgTg
+        dac tgOpTg
+        dzm tgOpW
+        lac tgE
+        jda tgstart
+        lac dkAsy
+        sza i               // skip unless it ended already, armed at once
+        jmp tgr5
+        law 1
+        dac i [uRsd:0]
+        idx tgRsts
+        jmp dkab
+tgr5,   esm
+        lac dkFail
+        sza                 // skip unless it failed
+        jmp i [error:0]
+        jmp tgr
+tgr3,   esm                 // its group to be written back first, so held
+// The call holds, the last operation's end waited for, and the buffers
+// searched again, since it may have read this group; then the read.
+tgr4,   jda dkwt
+        jda tgfind
+        sza                 // skip unless a buffer holds the group
+        jmp tgr
+        jda tgget
+        sza                 // skip if read
+        jmp i [error:0]
+        jmp tgr
+// A write, deferred when dskwr's caller asks, else into the group's buffer,
+// read first if need be.
+tgw,    lac i [dwCls:0]
+        sza                 // skip unless deferred
+        jmp i [dsX:0]
+        jda tgwr
+        sza                 // skip if written
+        jmp i [error:0]
+        jmp i [dsX:0]
+
+// tgwrt -- a deferred write made (dsk.ac, dbflush), as dkwrt makes a 1301
+// module's, the block into its group's buffer.
+// Entry: breaks on; dkDv = the device, wtB = the block, wtC = its words'
+//        16-bit address.
+// Exit: AC = 0 when written, else nonzero.
+// IO is clobbered.  Called via jda.
+tgwrt,  0
+        dap gtX
+        jda tgset
+        jda tgwr
+gtX,    jmp .
+
+// tgset -- the block wtB of dkDv, its group's tag in tgTg, its first word in
+// the group's buffer, past the leading checksum, in tgQ, and its words,
+// wtC, in tgC.
+// AC is clobbered, IO is preserved.  Called via jda.
+tgset,  0
+        dap gtY
+        lac wtB
+        sar 2s              // the group
+        ior dkDv
+        dac tgTg
+        lac wtB
+        and [3]             // the block's quarter of the group
+        ral 6s
+        add [TGWDS+1]
+        dac tgQ
+        lac wtC
+        dac tgC
+gtY,    jmp .
+
+// tgwr -- the block tgset named written into its group's buffer, the group
+// read first, holding, if it is not there, and the buffer made dirty.
+// Entry: breaks on.
+// Exit: AC = 0 when written, else nonzero.
+// IO is clobbered.  Called via jda.
+tgwr,   0
+        dap gwrX
+tgw1,   jda dkwt
+        jda tgfind
+        sza                 // skip unless held
+        jmp tgw2
+        jda tgget
+        sza                 // skip if read
+        jmp gwrX
+        jmp tgw1
+tgw2,   dac tgE
+        add tgQ
+        dac kcD
+        lac tgC
+        dac kcS
+        jda dkcpy
+        idx tgE             // its dirty word
+        law 1
+        dac i tgE
+        dac i [nDirty:0]    // so that the call's end looks (tgsave)
+        cla
+gwrX,   jmp .
+
+// tgfind, tgpick -- the buffer holding the group tgTg (tgfind), or the
+// buffer a group is to take (tgpick), a free one, else the least recent;
+// made the most recent.
+// Exit: AC = the buffer's tag word's 16-bit address, tgfind's 0 for none.
+// IO is preserved.  Called via jda.
+tgfind, 0
+        dap gkX
+        lac tgTg
+        sad i [GB]
+        jmp gk1
+        sad i [GB+GBW]
+        jmp gk2
+        cla
+        jmp gkX
+tgpick, 0
+        dap gkX
+        lac [0777777]
+        sad i [GB]
+        jmp gk1
+        sad i [GB+GBW]
+        jmp gk2
+        lac tgLru
+        sad [GB]            // skip unless the first is the least recent
+        jmp gk1
+gk2,    lac [GB]
+        dac tgLru
+        lac [GB+GBW]
+        jmp gkX
+gk1,    lac [GB+GBW]
+        dac tgLru
+        lac [GB]
+gkX,    jmp .
+
+// tgget -- the group tgTg read into a buffer, holding, a dirty one written
+// back first (tgwb).
+// Entry: breaks on, no operation running.
+// Exit: AC = 0 when read, else nonzero.
+// IO is clobbered.  Called via jda.
+tgget,  0
+        dap ggX
+        jda tgpick
+        dac tgE
+        add [TGDTY]
+        dac tgW
+        lac i tgW
+        sza i               // skip if dirty
+        jmp gg1
+        lac tgE
+        jda tgwb
+        sza                 // skip if written
+        jmp ggX
+gg1,    lac tgTg
+        dac tgOpTg
+        dzm tgOpW
+        lsm
+        lac tgE
+        jda tgstart
+        esm
+        jda dkwt
+        lac dkFail
+ggX,    jmp .
+
+// tgwb -- the group in the buffer at AC written back, holding, and the
+// buffer made clean; dropped when it does not write.
+// The checksum is the complement of the data's sum, as the control's -0
+// leading checksum leaves it.
+// -DTGNOWB=1 is a test build that drops it in place of writing it.
+// Entry: breaks on.
+// Exit: AC = 0 when written, else nonzero.
+// IO is clobbered.  Called via jda.
+tgwb,   0
+        dap gbX
+        lac tgwb
+        dac gbE
+#if TGNOWB
+        dzm gbF
+        jmp gb2
+#endif
+        add [TGWDS+1]
+        dac gsP
+        law i MTWDS
+        dac gsN
+        dzm gsS
+gb1,    lac i gsP
+        add gsS
+        dac gsS
+        idx gsP
+        isp gsN
+        jmp gb1
+        lac gsS
+        cma
+        dac tgCk
+        lac i gbE
+        dac tgOpTg
+        law 1
+        dac tgOpW
+        jda dkwt
+        lsm
+        lac gbE
+        jda tgstart
+        esm
+        jda dkwt
+        lac dkFail
+        dac gbF
+        sza                 // skip if written
+gb2,    lac [0777777]       // dropped
+        sza
+        dac i gbE
+        lac gbE
+        add [TGDTY]
+        dac tgW
+        dzm i tgW
+        lac gbF
+gbX,    jmp .
+
+// tgstart -- start the operation tgOpW asks for, 0 a read, on the group
+// tgOpTg, with the buffer at AC.
+// Its tape block is found and its drive selected if it is not.
+// Then the transfer is armed at once if the tape moves just before the
+// block, else the search goes on, started toward the block if the tape is
+// still.
+// A read's buffer holds no group until it ends.
+// Entry: breaks off.
+// Exit: dkAsy MTOP; or 0, ended already, with dkFail set if it failed.
+// AC and IO are clobbered.  Called via jda.
+tgstart, 0
+        dap gsX
+        lac tgstart
+        dac tgOpE
+        add [TGWDS]
+        dac tgOpP
+        lac tgOpW
+        sza                 // skip for a read
+        jmp gs1
+        lac [0777777]
+        dac i tgOpE
+gs1,    lac tgOpTg          // the group's block, its pass p, g / MTPASS,
+        and [DVINUM]        // in tgW, and g mod MTPASS in tgTb,
+        dac tgTb
+        dzm tgW
+gs2,    lac tgTb
+        sub [MTPASS]
+        spa                 // skip if the group is past this pass
+        jmp gs3
+        dac tgTb
+        idx tgW
+        jmp gs2
+gs3,    law i MTIL          // then MTIL times that, plus p, summed in tgW
+        dac gsN             // (isp leaves its count in AC)
+gs8,    lac tgW
+        add tgTb
+        dac tgW
+        isp gsN
+        jmp gs8
+        lac tgW
+        dac tgTb
+        lac tgOpTg
+        and [DVDEV]
+        dac tgOpD
+        sad tgSelD          // skip unless its drive is selected
+        jmp gs4
+        jda tgstop
+        lac tgOpD
+        sub [MTDRV]
+        dac tgW
+        lio tgW
+        mse
+        lac tgOpD
+        dac tgSelD
+        lac [0777777]       // its place not known
+        dac tgLast
+gs4,    law i MTTRIES
+        dac tgTry
+        law i MTFLAGS
+        dac tgFl
+        dzm dkFail
+        dzm tgIdle
+        lac [MTOP]
+        dac dkAsy
+        idx asyRun
+        lac tgMov
+        sza i               // skip if the tape moves
+        jmp gs5
+        lac tgSgn
+        xor [1]
+        add tgLast
+        sas tgTb            // skip if the mark before the block was the last
+        jmp gsX
+        mrs
+        spi                 // skip unless a mark is up, the break's
+        jmp gsX
+        jda tgarm
+        jmp gsX
+// the tape still, so the search started toward the block
+gs5,    dzm tgSgn
+        lac tgLast
+        sub tgTb
+        spa                 // skip if at or past it; not known is before
+        jmp gs6
+        lac [0777777]
+        dac tgSgn
+gs6,    jda tgsrch
+gsX,    jmp .
+
+// tgsrch -- the tape set searching in its direction, started if it is
+// still.
+// The operation fails when the control refuses, with no tape, or none
+// selected.
+// Entry: breaks off, or the break routine.
+// AC and IO are clobbered.  Called via jda.
+tgsrch, 0
+        dap grX
+        lac tgMov
+        sza                 // skip if still
+        jmp gr1
+        law 1
+        dac tgMov
+        idx asyRun
+gr1,    lac tgSgn
+        and [mtrev]
+        ior [mtgo mtsrch]
+        dac tgW
+        lio tgW
+        mlc
+        mrs
+        ril 8s              // UNABLE to bit 0
+        spi i               // skip if refused
+        jmp grX
+        jda tgfail
+grX,    jmp .
+
+// tgturn -- the tape turned, searching the other way.
+// AC and IO are clobbered.  Called via jda.
+tgturn, 0
+        dap guX
+        lac tgSgn
+        cma
+        dac tgSgn
+        idx tgRevs
+        jda tgsrch
+guX,    jmp .
+
+// tgstop -- the tape stopped, if it moves, and its count taken out of
+// asyRun.
+// AC and IO are clobbered.  Called via jda.
+tgstop, 0
+        dap gpX
+        dzm tgIdle
+        lac tgMov
+        sza i               // skip if it moves
+        jmp gpX
+        dzm tgMov
+        lac asyRun
+        sub [1]
+        dac asyRun
+        cli
+        mlc
+gpX,    jmp .
+
+// tgfail -- the operation failed, so dkFail is set, the tape stopped, and
+// the operation ended.
+// Nothing when none runs.
+// AC and IO are clobbered.  Called via jda.
+tgfail, 0
+        dap gaX
+        lac dkAsy
+        sas [MTOP]          // skip if the tape's runs
+        jmp gaX
+        law 1
+        dac dkFail
+        jda tgstop
+        jda dkfin
+gaX,    jmp .
+
+// tgpass -- a pass at the block failed, so the search goes on, and another
+// pass, five, then the operation fails.
+// AC and IO are clobbered.  Called via jda.
+tgpass, 0
+        dap gqX
+        idx tgErrs
+        jda tgsrch
+        isp tgTry
+        jmp gqX
+        jda tgfail
+gqX,    jmp .
+
+// tgerr -- the error flag, its status in tgSt.
+// Refused, the operation fails and the tape stops; with no operation, the
+// tape stops; at the end zone, the tape turns; a mark missed, the search
+// again.
+// AC and IO are clobbered.  Called via jda.
+tgerr,  0
+        dap geX
+        lac tgSt
+        and [mtunab]
+        sza                 // skip unless refused
+        jmp ge2
+        lac tgSt
+        and [mtend]
+        sza                 // skip unless at the end zone
+        idx tgEnds
+        lac dkAsy
+        sas [MTOP]          // skip if the tape's operation runs
+        jmp ge3
+        lac tgSt
+        and [mtend]
+        sza i               // skip at the end zone
+        jmp ge1
+        jda tgturn
+        jmp geX
+ge1,    idx tgErrs
+        jda tgsrch
+        jmp geX
+ge2,    jda tgfail
+ge3,    jda tgstop
+geX,    jmp .
+
+// tgbrk -- from rsbrk (dsk.ac) at each break while the tape moves.
+// The error flag is answered.
+// A mark is taken, and with an operation running, the transfer armed at the
+// mark before its block, or the tape turned two blocks past it; with none,
+// the tape stopped at the second mark.
+// Entry: breaks off.
+// AC and IO are clobbered.  Called via jda.
+tgbrk,  0
+        dap gwX
+        mrs
+        dio tgSt
+        lac tgSt
+        and [mterf]
+        sza i               // skip on the error flag
+        jmp gw1
+        jda tgerr
+        jmp gwX
+gw1,    lac tgSt
+        sma                 // skip if a mark is up
+        jmp gwX
+        mrd
+        dio tgW
+        lac tgW
+        and [mtblk]
+        dac tgLast
+        lac dkAsy
+        sad [MTOP]          // skip unless the tape's operation runs
+        jmp gw2
+        isp tgIdle
+        jmp gwX
+        jda tgstop
+        jmp gwX
+gw2,    isp tgFl
+        jmp gw3
+        jda tgfail          // too many marks
+        jmp gwX
+gw3,    lac tgSgn
+        xor [1]
+        add tgLast
+        sad tgTb            // skip unless the mark before the block
+        jmp gw4
+        lac tgLast
+        sub tgTb
+        xor tgSgn
+        sub [2]
+        spa                 // skip if two or more past it
+        jmp gwX
+        jda tgturn
+        jmp gwX
+gw4,    jda tgarm
+gwX,    jmp .
+
+// tgarm -- the transfer armed, the next mark waited for, polling, breaks
+// off.
+// At the block's mark, unless the drum transfers (its cycles stolen from the
+// loop), the read or write is ordered and its 258 words moved, each flag
+// answered within its word time.
+// Then the search goes on, and the words are checked, the count, a read's
+// checksum, the error flag after a write's checksum.
+// Entry: breaks off, the mark before the block the last taken.
+// Exit: the operation done, failed, or on.
+// AC and IO are clobbered.  Called via jda.
+tgarm,  0
+        dap gxX
+        lac tgSgn
+        and [mtrev]
+        ior [mtgo mtread]
+        dac tgMl
+        lac tgSgn
+        xor [1]
+        dac tgStp
+        lac tgOpP           // forward, the words in order
+        dac tgP
+        add [MTBW-1]
+        dac tgEnd
+        lac tgSgn
+        sza i               // skip if in reverse
+        jmp gx1
+        lac tgEnd           // in reverse, the words last first
+        dac tgP
+        lac tgOpP
+        dac tgEnd
+gx1,    lac tgOpW
+        sza i               // skip for a write
+        jmp gx2
+        idx tgMl            // mtwrit is mtread + 1
+        lac tgP             // the data words only; the control puts the first
+        add tgStp           // checksum, the last the block end flag's
+        dac tgP
+gx2,    lac [MTPOLL]
+        cma
+        dac tgPl
+gx3,    mrs
+        spi i               // skip if a mark is up
+        jmp gx4
+        mrd
+        dio tgW
+        lac tgW
+        and [mtblk]
+        dac tgLast
+        sas tgTb            // skip if the block's
+        jmp gxX             // not, so the search goes on
+        cks
+        dio tgW
+        lac tgW
+        and [CKSDRM]
+        sza                 // skip unless the drum transfers
+        jmp gx5
+        lio tgMl
+        mlc
+        lac tgOpW
+        sza                 // skip for a read
+        jmp gy1
+        jmp gz1
+gx4,    ril 2s
+        spi                 // skip unless the error flag
+        jmp gx6
+        isp tgPl
+        jmp gx3
+        jda tgpass          // no mark
+        jmp gxX
+gx5,    idx tgDrum          // the pass let go by
+        jmp gxX
+gx6,    mrs
+        dio tgSt
+        jda tgerr
+        jmp gxX
+// the read, each word stored, the last at the block end flag
+gz1,    mrs
+        spi i               // skip if the data flag is up
+        jmp gz2
+        mrd
+        dio i tgP
+#if TGSLOW
+        law i TGSLOW
+        dac tgW
+gz0,    isp tgW
+        jmp gz0
+#endif
+        lac tgP
+        add tgStp
+        dac tgP
+        jmp gz1
+gz2,    ril 1s
+        spi                 // skip unless the block end flag
+        jmp gz3
+        ril 1s
+        spi i               // skip on the error flag
+        jmp gz1
+        jmp gz5
+gz3,    mrd
+        dio i tgP
+gz4,    mrs
+        ril 2s
+        spi                 // skip unless a word was missed
+        jmp gz5
+        jda tgsrch
+        lac tgP
+        sas tgEnd           // skip if all the words came, or went
+        jmp gz5
+        lac tgOpW
+        sza                 // skip for a read
+        jmp gz7
+        lac tgOpP
+        dac gsP
+        law i MTBW
+        dac gsN
+        dzm gsS
+gz6,    lac i gsP
+        add gsS
+        dac gsS
+        idx gsP
+        isp gsN
+        jmp gz6
+#if TGBADSUM
+        law i MTTRIES
+        sad tgTry           // skip unless the first pass
+        idx gsS             // its sum spoilt, in the TGBADSUM test build
+#endif
+        lac gsS
+        sza i               // skip unless the block totals zero
+        jmp gz7
+        idx tgSums
+gz5,    jda tgpass
+        jmp gxX
+// the operation done, a read's buffer named the group's, the tape left
+// searching for MTIL marks more, to the next group's
+gz7,    lac tgSgn
+        sza                 // skip if forward
+        idx tgRvr
+        lac tgOpW
+        sza                 // skip for a read
+        jmp gz8
+        lac tgOpTg
+        dac i tgOpE
+        idx tgReads
+        jmp gz9
+gz8,    idx tgWrts
+gz9,    law i MTIL
+        dac tgIdle
+        jda dkfin
+        jmp gxX
+// the write, a data word at each flag, the checksum at the block end flag
+gy1,    mrs
+        spi i               // skip if the data flag is up
+        jmp gy2
+        lio i tgP
+        mwr
+        lac tgP
+        add tgStp
+        dac tgP
+        jmp gy1
+gy2,    ril 1s
+        spi                 // skip unless the block end flag
+        jmp gy3
+        ril 1s
+        spi i               // skip on the error flag
+        jmp gy1
+        jmp gz5
+gy3,    lio tgCk
+        mwr
+        law i 024           // about 300 us, the checksum on the tape
+        dac tgW
+gy4,    isp tgW
+        jmp gy4
+        jmp gz4
+gxX,    jmp .
+
+// tgsave -- at the call's end (dev.ac, svdev), the dirty groups of a tape
+// not mounted written back, as raw writes leave them; error if one does not
+// write.
+// Entry: breaks on.
+// AC and IO are clobbered.  Called via jsp i.
+tgsave, dac gyR
+        dzm tgUd
+        jmp gu1
+
+// tgsync -- sys sync's (tty.ac, sysSync), every dirty group written back, a
+// mounted tape's too, its groups kept; error, after, if one does not write.
+// tgUd 0777777, no device, asks tgfl for every buffer.
+// Entry: breaks on.
+// AC and IO are clobbered.  Called via jsp i.
+tgsync, dac gyR
+        lac [0777777]
+        dac tgUd
+        jmp gu1
+
+// tgumnt -- sys umount's (dev.ac, sysUmount), for the device tgUd, a tape's
+// dirty groups written back, then its groups dropped; error, after, if one
+// does not write.
+// Entry: breaks on.
+// AC and IO are clobbered.  Called via jsp i.
+tgumnt, dac gyR
+        lac tgUd
+        sub [DEVTAP1<<014]
+        spa                 // skip for a tape
+        jmp i gyR
+        jda dkwt
+gu1,    lac [GB]
+        jda tgfl
+        lac [GB+GBW]
+        jda tgfl
+        lac tgUd
+        sza i               // skip unless tgsave's
+        jmp gu2
+        sas [0777777]       // skip for tgsync's
+        jda tgdrop
+gu2,    lac gvE
+        dzm gvE
+        sza                 // skip unless a write failed
+        jmp i [error:0]
+        jmp i gyR
+
+// tgfl -- the buffer at AC written back if it is dirty and its device's is
+// tgUd, or with tgUd 0, if its device is not mounted, or with tgUd 0777777,
+// whatever its device; gvE set if it does not write.
+// AC and IO are clobbered.  Called via jda.
+tgfl,   0
+        dap gvX
+        lac tgfl
+        dac gvP
+        add [TGDTY]
+        dac tgW
+        lac i tgW
+        sza i               // skip if dirty
+        jmp gvX
+        lac tgUd
+        sad [0777777]       // skip unless tgsync's
+        jmp gv3
+        lac i gvP
+        and [DVDEV]
+        dac gvD
+        lac tgUd
+        sza i               // skip for umount's
+        jmp gv1
+        sas gvD             // skip if the device's
+        jmp gvX
+        jmp gv3
+gv1,    lac [MTAB]
+        dac gnP
+        law i NMOUNT
+        dac gnN
+gv2,    lac i gnP
+        sad gvD             // skip unless mounted here
+        jmp gvX
+        lac gnP
+        add [MENT]
+        dac gnP
+        isp gnN
+        jmp gv2
+gv3,    lac gvP
+        jda tgwb
+        sza                 // skip if written
+        dac gvE
+gvX,    jmp .
+
+// tgnew -- sys mount's (dev.ac, sysMount), for the device tgUd, a tape's
+// groups dropped, and its drive selected afresh by the next operation.
+// So a tape the operator has changed is read anew (mse remounts a changed
+// image).
+// Entry: breaks on.
+// AC and IO are clobbered.  Called via jsp i.
+tgnew,  dac gyR
+        lac tgUd
+        sub [DEVTAP1<<014]
+        spa                 // skip for a tape
+        jmp i gyR
+        jda dkwt
+        jda tgdrop
+        lac tgUd
+        sas tgSelD          // skip if its drive is selected
+        jmp i gyR
+        lsm
+        jda tgstop
+        esm
+        lac [0777777]
+        dac tgSelD
+        jmp i gyR
+
+// tgdrop -- the groups of the device tgUd dropped, clean.
+// AC is clobbered, IO is preserved.  Called via jda.
+tgdrop, 0
+        dap gzX
+        lac [GB]
+        jda tgdr1
+        lac [GB+GBW]
+        jda tgdr1
+gzX,    jmp .
+tgdr1,  0
+        dap gdX
+        lac tgdr1
+        dac gnP
+        lac i gnP
+        and [DVDEV]
+        sas tgUd            // skip if the device's
+        jmp gdX
+        lac [0777777]
+        dac i gnP
+        idx gnP             // its dirty word
+        dzm i gnP
+gdX,    jmp .
+
+// tginit -- the cold start's (dsk.ac, dkinit), no drive selected, the tape
+// still, its counts cleared, both buffers free.
+// Entry: breaks off.
+// AC and IO are clobbered.  Called via jda.
+tginit, 0
+        dap giX
+        lac [tgData:.]
+        dac gnP
+        law i tgDataE-tgData
+        dac gnN
+gi1,    dzm i gnP
+        idx gnP
+        isp gnN
+        jmp gi1
+        cli
+        mse
+        lac [0777777]
+        dac tgSelD
+        dac tgLast
+        dac i [GB]
+        dac i [GB+GBW]
+        dzm i [GB+TGDTY]
+        dzm i [GB+GBW+TGDTY]
+        lac [GB]
+        dac tgLru
+giX,    jmp .
+
+// the driver's words, from tgData to tgDataE cleared at the cold start
+tgData,
+tgMov,  0                   // nonzero while the tape moves, counted in asyRun
+tgIdle, 0                   // marks left before the tape stops, negative, with no operation
+tgSgn,  0                   // the tape's direction, 0 forward, 0777777 in reverse
+tgReads, 0                  // the counts, groups read,
+tgWrts, 0                   // written,
+tgHits, 0                   // blocks taken from a buffer,
+tgRsts, 0                   // calls restarted,
+tgRevs, 0                   // turns,
+tgErrs, 0                   // passes failed,
+tgSums, 0                   // of them bad checksums,
+tgDrum, 0                   // passes let go by for the drum,
+tgEnds, 0                   // end zones met, with an operation running or not,
+tgRvr,  0                   // groups moved in reverse
+gvE,    0                   // tgsave's and tgumnt's, nonzero once a write failed
+tgDataE,
+tgLru,  0                   // the least recent buffer, 16 bits
+tgSelD, 0                   // the drive selected, its device; 0777777 for none
+tgLast, 0                   // the last mark's block; 0777777 when not known
+tgUd,   0                   // the device mount and umount name (dev.ac)
+tgTg,   0                   // the block's group's tag (tgset),
+tgQ,    0                   // its first word in the group buffer,
+tgC,    0                   // the caller's words, 16 bits
+tgE,    0                   // a buffer, 16 bits
+tgOpE,  0                   // the operation's buffer, 16 bits,
+tgOpP,  0                   // the buffer's tape block, 16 bits,
+tgOpTg, 0                   // its group's tag,
+tgOpD,  0                   // its device,
+tgOpW,  0                   // nonzero for a write,
+tgTb,   0                   // its tape block,
+tgTry,  0                   // passes left, negative,
+tgFl,   0                   // marks left, negative,
+tgCk,   0                   // a write's checksum
+tgMl,   0                   // the transfer's mlc
+tgP,    0                   // the next word, 16 bits,
+tgStp,  0                   // 1 or -1,
+tgEnd,  0                   // and where the last word lies
+tgPl,   0                   // the polled wait, negative
+tgSt,   0                   // the status
+tgW,    0
+gbE,    0
+gbF,    0
+gsP,    0
+gsN,    0
+gsS,    0
+gvP,    0
+gvD,    0
+gnP,    0
+gnN,    0
+gyR,    0                   // tgsave's, tgumnt's and tgnew's return, 16 bits

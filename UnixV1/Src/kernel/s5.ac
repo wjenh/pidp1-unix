@@ -1,0 +1,443 @@
+// The kernel's fifth part, after 1970's s5.s, access, the open files, the
+// directory slot and the new i-node, and the call's arguments.
+// Bank 0, the window open.
+// Needs unix.ah.
+// Every routine here is called via jda, and those that end the call on an
+// error jump to error from inside.
+
+// access -- the loaded i-node's permission against mode, 1 to write or 2
+// to read.
+// The user bits (010, 04) apply when the caller's uid is the file's, the
+// others' (02, 01) to the rest, and every access to the super-user.
+// No access is error.
+// Write access to a directory is asked for by every call about to change
+// its entries, and by an open for writing, so the directory's modification
+// time is set then (time.ac, tmdir), as V1's writei set it for the entry.
+// AC and IO are clobbered.  Called via jda.
+access, 0
+        dap acX
+        lac uUid
+        sza i               // skip unless the super-user, uid 0
+        jmp ac2
+        lac iFlags
+        dac acF
+        lac uUid
+        sas iUid            // skip if the file's uid
+        jmp ac1
+        lac acF
+        rar 2s
+        dac acF
+ac1,    lac acF
+        and mode
+        sza i               // skip if allowed
+        jmp error
+ac2,    jsp i [tmdir:1]
+acX,    jmp .
+
+// fassign -- assign the first free file descriptor to the loaded i-node,
+// open in mode.
+// Exit: a skip, with uAc = the descriptor; no skip when all ten are open.
+// AC and IO are clobbered.  Called via jda.
+fassign, 0
+        dap faX
+        dzm faFd
+fa1,    lac faFd
+        jda fget
+        hlt                 // never, the descriptor being 0 to 9
+        lac fFlags
+        sma                 // skip if open
+        jmp fa2
+        idx faFd
+        sas [NOFILE]        // skip when all are open
+        jmp fa1
+        jmp faX
+fa2,    lac mode
+        xor [FUSED]
+        dac fFlags
+        lac ii
+        dac fI
+        lac faFd
+        dac uAc
+        dzm fBadd
+        jda fput
+        idx faX
+faX,    jmp .
+
+// fget -- copy an open file's three words from uOfiles to fnode.
+// Entry: AC = the file descriptor.
+// Exit: a skip, fgP at its words, for a descriptor 0 to 9; else no skip.
+// AC and IO are clobbered.  Called via jda.
+fget,   0
+        dap fgX
+        lac fget
+        spa                 // skip if not negative
+        jmp fgX
+        sub [NOFILE]
+        sma                 // skip if below ten
+        jmp fgX
+        lac fget
+        add fget
+        add fget
+        add [uOfiles]
+        dac fgP
+        dac cpSrc
+        lac [fnode]
+        dac cpDst
+        law FNLEN
+        jda copy
+        idx fgX
+fgX,    jmp .
+
+// fput -- copy fnode back to the place fget took it from.
+// AC and IO are clobbered.  Called via jda.
+fput,   0
+        dap fpX
+        idx uKch            // the caller's open file changes
+        lac [fnode]
+        dac cpSrc
+        lac fgP
+        dac cpDst
+        law FNLEN
+        jda copy
+fpX,    jmp .
+
+// dslot -- find the first free entry of the loaded directory, making the
+// directory longer when none is free.
+// Exit: di and dnode the entry.
+// AC and IO are clobbered.  Called via jda.
+dslot,  0
+        dap dlX
+        dzm di
+dl1,    lac di
+        jda dget
+        lac dI
+        sza i               // skip if in use
+        jmp dlX
+        idx di
+        jmp dl1
+dlX,    jmp .
+
+// icreat -- make a file named name in the loaded directory, a free entry,
+// the first free i-node from FIRSTINUM on the directory's device, one link,
+// the caller's uid, its creation and modification times now (time.ac).
+// No free i-node is error.
+// On another device than the drum the bound and the unique number are its
+// mount entry's (dev.ac, icdev).
+// Entry: AC = the permission bits.
+// Exit: the new i-node loaded, ii its dino.
+// AC and IO are clobbered.  Called via jda.
+icreat, 0
+        dap icX
+        lac icreat
+        dac icM
+        jda dslot
+        lac dkDev
+        sza                 // skip on the drum
+        jmp i [icdev:1]     // icI, icLim and icUq for it, back to ic1
+        law FIRSTINUM-1
+        dac icI
+        law NINODE
+        dac icLim
+        law sUniq
+        dac icUq
+ic1,    idx icI
+        sad icLim           // skip if an i-number is left
+        jmp error
+        jda iget
+        lac iFlags
+        spa                 // skip if free
+        jmp ic1
+        lac ii
+        and [DVINUM]
+        dac dI
+        lac [name]
+        dac cpSrc
+        lac [dName]
+        dac cpDst
+        law NAMEW
+        jda copy
+        idx i icUq
+        dac dUniq
+        dac iUniq
+        lac icM
+        xor [IUSED]
+        dac iFlags
+        lac uUid
+        dac iUid
+        law i 1             // one link, kept negative
+        dac iNlks
+        dzm iSize
+        jsp i [tmnew:1]
+        lac [iDskps]
+        dac cpDst
+        law NDSKPS
+        jda copyz
+        jda iput
+        jda dput
+icX,    jmp .
+
+// arg -- the call's next inline argument, the word at uPc in the caller's
+// bank.
+// k4.ac's argk and uptrk are copies of this and uptr, for bank 016's read,
+// write, seek and tell, and are kept in step with them.
+// Exit: AC = the word; uPc past it.
+// IO is preserved.  Called via jda.
+arg,    0
+        dap agX
+        lac uPc
+        ior uBank
+        dac agP
+        idx uPc
+        and [07777]
+        dac uPc
+        lac i agP
+agX,    jmp .
+
+// uptr -- a user address made a 16-bit pointer into the caller's bank.
+// Entry: AC = the address, its low 12 bits taken.
+// Exit: AC = the pointer.
+// IO is preserved.  Called via jda.
+uptr,   0
+        dap upX
+        lac uptr
+        and [07777]
+        ior uBank
+upX,    jmp .
+
+// argname -- the call's next argument, a path from the current directory,
+// looked up.
+// Exit: AC = its i-number; its directory loaded, dnode its entry.
+// Not found is error.
+// IO is clobbered.  Called via jda.
+argname, 0
+        dap anX
+        jda arg
+        jda namep
+anX,    jmp .
+
+// namep, namef -- a path looked up to its file, from the current directory
+// (namep), or from pnStart, which the caller sets (namef).
+// Entry: AC = the argument's address, 12 bits in the caller's bank.
+// Exit: AC = the file's i-number; its directory loaded, dnode and di its
+//       entry there.
+// Not found is error.
+// IO is clobbered.  Called via jda.
+namep,  0
+        dap npX
+        lac uCdir
+        dac pnStart
+        lac namep
+        jmp np1
+namef,  0
+        dap npX
+        lac namef
+np1,    jda pathi
+        lac [name]
+        dac nmPtr
+        lac pnDir
+        jda namei
+        jmp error
+npX,    jmp .
+
+// pathi -- a path argument walked to the directory that holds its last
+// component.
+// The argument is four words, short or long.
+// A short one is up to eight characters two a word, ended by a NUL or the
+// fourth word, trailing spaces padding.
+// A long one's first word is 0400000 plus the 12-bit address of the path,
+// two characters a word to a NUL, at most PATHMAX characters, the other
+// three words not read.
+// The characters go one a word to PBUF in bank 1.
+// A path starting with / starts at the root, any other at pnStart.
+// Each component is looked up as 1970's single name was, eight characters,
+// space padded, any beyond the eighth passed over, as V1's namei did.
+// An empty one (a//b, a / at the end) is skipped.
+// Every directory searched must be one the caller may read (1970's
+// access).
+// Entry: AC = the argument's address, 12 bits in the caller's bank;
+//        pnStart = the directory a relative path starts at.
+// Exit: pnDir = the directory holding the last component, its i-node
+//       loaded; name = that component, or "." when the path has none (""
+//       or "/").
+// A long path past PATHMAX characters, a component on the way not found or
+// not a directory, or a directory the caller may not read, is error.
+// mode is kept.
+// AC and IO are clobbered.  Called via jda.
+pathi,  0
+        dap piX
+        lac pathi
+        jda uptr
+        dac piW
+        lac i piW
+        dac piL             // bit 0 set for the long form
+        sma                 // skip if the long form
+        jmp pi1
+        jda uptr            // the path's words, at the address it holds
+        dac piW
+        law i PATHMAX+1
+        jmp pi2
+pi1,    law i 010           // the short form, eight characters at most
+pi2,    dac piN
+        lac [PBUF]
+        dac piP
+        dac piE
+pi3,    lac i piW           // two characters a word, high half first, pich
+        rar 9s              // ending the loop
+        jda pich
+        lac i piW
+        jda pich
+        lac piW             // the next word, kept in the caller's bank
+        add [1]
+        and [07777]
+        ior uBank
+        dac piW
+        jmp pi3
+// the characters are in, the end marked, then the walk
+piF,    lac piL
+        sma                 // skip for the long form, whose spaces are part of it
+        jmp pf1
+        lac piP
+        dac piE
+pf1,    dzm i piE
+        lac pnStart
+        dac pnDir
+        lac [PBUF]
+        dac piP
+        lac i piP
+        sas [057]           // skip if it starts with /
+        jmp pf2
+        law IDD
+        dac pnDir
+pf2,    lac [0056040]       // "." until a component is found
+        dac name
+        lac [0040040]
+        dac name+1
+        dac name+2
+        dac name+3
+pt1,    lac i piP           // past the slashes
+        sas [057]           // skip if a /
+        jmp pt2
+        idx piP
+        jmp pt1
+pt2,    sza i               // skip unless the path's end
+        jmp pt9
+        lac [0040040]       // a component into name
+        dac name
+        dac name+1
+        dac name+2
+        dac name+3
+        dzm piK
+pt3,    lac i piP
+        sza i               // skip unless the path's end
+        jmp pt5
+        sad [057]           // skip unless a /
+        jmp pt5
+        dac piC
+        idx piP
+        lac piK
+        sad [010]           // skip unless eight are in, the rest passed over
+        jmp pt3
+        sar 1s
+        add [name]
+        dac piQ             // the character's word
+        lac piK
+        and [1]
+        sza                 // skip for the word's high half
+        jmp pt4
+        lac piC
+        ral 9s
+        ior [040]
+        dac i piQ
+        idx piK
+        jmp pt3
+pt4,    lac i piQ
+        and [0777000]
+        ior piC
+        dac i piQ
+        idx piK
+        jmp pt3
+pt5,    lac i piP           // past the slashes after it
+        sas [057]           // skip if a /
+        jmp pt6
+        idx piP
+        jmp pt5
+pt6,    sza i               // skip unless the end, where it is the last
+        jmp pt9
+        jda pidir           // it names the next directory
+        lac [name]
+        dac nmPtr
+        lac pnDir
+        jda namei
+        jmp error
+        dac pnDir
+        jmp pt1
+pt9,    jda pidir
+piX,    jmp .
+
+// pich -- one character of a path argument into PBUF, from pathi's loop.
+// Entry: AC = the character in its low nine bits.
+// Exit: returns while the next one is wanted.
+// At a NUL or the short form's eighth character the unpacking is done, and
+// it jumps to pathi's piF.
+// A long path's character past PATHMAX is error.
+// piE is kept one past the last character that is not a space.
+// AC is clobbered, IO is preserved.  Called via jda.
+pich,   0
+        dap pcX
+        lac pich
+        and [0777]
+        sza i               // skip unless a NUL
+        jmp piF
+        dac i piP
+        idx piP
+        lac pich
+        and [0777]
+        sad [040]           // skip unless a space
+        jmp pc1
+        lac piP
+        dac piE
+pc1,    isp piN             // skip once the form's last character is in
+        jmp pcX
+        lac piL
+        sma                 // skip for the long form
+        jmp piF
+        jmp error
+pcX,    jmp .
+
+// pidir -- pnDir's i-node loaded, a directory the caller may read, else
+// error.
+// mode is kept.
+// AC and IO are clobbered.  Called via jda.
+pidir,  0
+        dap pdX
+        lac pnDir
+        jda iget
+        lac iFlags
+        and [IDIR]
+        sza i               // skip if a directory
+        jmp error
+        lac mode
+        dac piM
+        law FREAD
+        dac mode
+        jda access
+        lac piM
+        dac mode
+pdX,    jmp .
+
+// seek's and tell's arguments are taken in bank 016 (k4.ac, seektell).
+
+// isown -- the call's next argument names a file whose uid is the caller's,
+// or the caller is the super-user, else error.
+// Its i-node is loaded.
+// AC and IO are clobbered.  Called via jda.
+isown,  0
+        dap ioX
+        jda argname
+        jda iget
+        lac uUid
+        sza i               // skip unless the super-user, uid 0
+        jmp ioX
+        sas iUid            // skip if the file's uid
+        jmp error
+ioX,    jmp .

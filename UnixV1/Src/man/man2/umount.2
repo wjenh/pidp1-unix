@@ -1,0 +1,48 @@
+.pa 1
+.he '12/6/26''SYS UMOUNT (II)'
+.ti 0
+NAME		umount  --  dismount file system
+.sp
+.ti 0
+SYNOPSIS	sys	umount; special		" umount = 35
+.sp
+.ti 0
+DESCRIPTION	umount
+announces to the system that special
+file special is no longer to contain
+a removable file system.
+special is a path name, short or long, as in open.
+The file associated with the special
+file reverts to its ordinary interpretation (see mount).
+.sp
+The writes held for any device are made (see sync),
+the device's system block is written if it changed,
+a tape's changed blocks are written back,
+and the device's blocks leave the system's cache.
+.sp
+The user must take
+care that all activity on the file system has ceased.
+.sp
+Only the super-user may use this call.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	mount, sync, umount (I)
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776)
+if the user is not the super-user,
+if special is not a device's special file,
+or if
+no
+file system was mounted on the special file.
+.sp
+.ti 0
+BUGS		A file still open on the device,
+or a current directory there,
+gives errors from then on.
+.sp
+.ti 0
+OWNER		ken, dmr

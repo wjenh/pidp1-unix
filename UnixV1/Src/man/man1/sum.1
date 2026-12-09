@@ -1,0 +1,30 @@
+.pa 1
+.he '11/3/71''SUM (I)'
+.ti 0
+NAME		sum  --  sum file
+.sp
+.ti 0
+SYNOPSIS	sum name
+.sp
+.ti 0
+DESCRIPTION	sum
+sums the contents of a file.
+In practice, it is often used to verify that
+all of a Microtape can be read without error.
+.sp
+.ti 0
+FILES		none
+.sp
+.ti 0
+SEE ALSO	--
+.sp
+.ti 0
+DIAGNOSTICS	"?" if the file cannot be read at all or
+if an error is discovered during the read.
+.sp
+.ti 0
+BUGS		A byte is 9 bits, so the sum of a file with bytes
+past 0177, a program's image, is not what V1's would be.
+.sp
+.ti 0
+OWNER		ken

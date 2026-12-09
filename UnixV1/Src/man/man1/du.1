@@ -1,0 +1,42 @@
+.pa 1
+.he '11/3/71''DU (I)'
+.ti 0
+NAME		du  --  summarize disk usage
+.sp
+.ti 0
+SYNOPSIS	du  [ -s ] [ -a ] [ name ... ]
+.sp
+.ti 0
+DESCRIPTION	du
+gives the number of blocks contained in all files
+and (recursively) directories within each specified directory or file name.
+If name is missing, . is used.
+
+The optional argument -s causes only the grand total to
+be given.
+The optional argument -a causes an entry to be generated
+for each file.
+Absence of either causes an entry to be generated for
+each directory only.
+
+A file which has two links to it is only counted once.
+.sp
+.ti 0
+FILES		/
+.sp
+.ti 0
+SEE ALSO	--
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		Files at the top level
+(not under -a option) are not listed.
+.sp
+A block is 128 bytes.
+A path longer than 63 characters is typed with " ?"
+and counted 0.
+.sp
+.ti 0
+OWNER		dmr

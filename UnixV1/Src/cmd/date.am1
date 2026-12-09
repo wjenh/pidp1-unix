@@ -1,0 +1,519 @@
+date
+// date [mmddhhmm] -- V1's date (I), after V1's date.s of the unix-jun72
+// restoration.
+// With no argument the time is typed as V1's, "Www Mmm dd hh:mm:ss", the
+// weekday's name from V1's table (Thursday "Thur"), the day padded to two
+// by a blank, no year, from sys gtime, Gregorian.
+// With one argument mmddhhmm, eight digits, the time is set by sys stime to
+// that minute of this year, then typed as the s2 binary typed it, the
+// second before the time set (its floating point came a second short).
+// Run as "sdate" it is V1's sdate (I), the setting alone, so no argument is
+// "?".
+// "?" too for more than one argument, an argument not eight digits, a
+// month, day, hour or minute out of range (the manual's "syntactically
+// incorrect"; the binary carried a month 13 into the next year), and stime
+// refused, which it is to all but the super-user (V1's date was set-uid
+// root and never refused).
+// A byte-unit program, its frame SYSFRAMEB(), in /bin; /bin/sdate is a
+// link to it.
+//
+// 28-Nov-2026, Claude: written, replacing the restorers' translated wktdate.s.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times their number.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        dac argc                // the arguments, the command's included
+
+// The command's name after its last "/" is compared with "sdate".
+        law abuf
+        dac argo
+        lac ap
+        add [1]
+        jda argp
+        law abuf
+        dac p
+        dac q
+n1,     lac i p
+        sza i                   // skip unless the name's end
+        jmp n2
+        sas ['/']               // skip if a "/"
+        jmp n1a
+        lac p
+        add [1]
+        dac q                   // the last part starts after it
+n1a,    idx p
+        jmp n1
+n2,     law sdnm
+        dac p
+n3,     lac i q
+        sas i p                 // skip if the same as "sdate"'s
+        jmp n5
+        sza i                   // skip unless both have ended
+        jmp n4
+        idx p
+        idx q
+        jmp n3
+n4,     law 1
+        dac sflg
+n5,     lac argc
+        sad [1]                 // skip unless no argument
+        jmp none
+        sas [2]                 // skip if one
+        jmp bad
+        jmp set
+
+// No argument types the current time, but for sdate.
+none,   lac sflg
+        sza                     // skip unless sdate, which needs its argument
+        jmp bad
+        cal SYSGTIME
+        jda split
+        jmp prt
+
+// mmddhhmm has each field checked, the month's length this year's.
+set,    law abuf
+        dac argo
+        lac ap
+        add [5]
+        jda argp
+        sas [010]               // skip if eight characters
+        jmp bad
+        law abuf
+        dac p
+        jda two
+        sub [1]
+        spa                     // skip if the month is 1 or more
+        jmp bad
+        dac smon                // the month, from 0
+        sub [014]
+        sma                     // skip if 12 or less
+        jmp bad
+        jda two
+        sub [1]
+        spa                     // skip if the day is 1 or more
+        jmp bad
+        dac sday                // the day, from 0
+        jda two
+        dac shr                 // the hour
+        sub [030]
+        sma                     // skip if under 24
+        jmp bad
+        jda two
+        dac smin                // the minute
+        sub [074]
+        sma                     // skip if under 60
+        jmp bad
+        cal SYSGTIME            // this year, from the current time
+        jda split
+        jda year
+        lac smon
+        add [mlen]
+        dac p
+        lac i p
+        dac t
+        lac smon
+        sas [1]                 // skip if February
+        jmp s1
+        lac t
+        add tleap
+        dac t
+s1,     lac sday
+        sub t
+        sma                     // skip if the day is in the month
+        jmp bad
+// The day since 2000 is the days before the year and the month, the day,
+// and from March a leap year's 29 February.
+// Then the second of the day.
+        lac smon
+        add [mdays]
+        dac p
+        lac i p
+        add tbase
+        add sday
+        dac tdays
+        lac smon
+        sub [2]
+        spa                     // skip from March
+        jmp s2
+        lac tdays
+        add tleap
+        dac tdays
+s2,     lac shr
+        mul [0d3600]
+        scr 1s
+        dio t
+        lac smin
+        mul [0d60]
+        scr 1s
+        lai
+        add t
+        dac tsod                // under 86400
+        jda join
+        cal SYSSTIME
+        spa                     // skip unless refused
+        jmp bad
+// The second before, as the binary typed it.
+        lac tsod
+        sza                     // skip at midnight
+        jmp s3
+        lac tdays
+        sza i                   // skip unless 1 January 2000
+        jmp prt
+        sub [1]
+        dac tdays
+        lac [0d86400]
+s3,     sub [1]
+        dac tsod
+
+// tdays and tsod are typed, "Www Mmm dd hh:mm:ss".
+// The weekday counts from 1 January 2000, a Saturday; the year and the
+// month are walked; then the time of day.
+prt,    lac tdays
+        add [6]
+        jda dv7
+        lac rem
+        add [wdtab]
+        dac p
+        lac i p
+        jda puts
+        jda year
+        dzm tm
+pm1,    lac tm
+        add [mlen]
+        dac p
+        lac i p
+        dac t
+        lac tm
+        sas [1]                 // skip if February
+        jmp pm2
+        lac t
+        add tleap
+        dac t
+pm2,    lac tdoy
+        sub t
+        spa                     // skip if past this month
+        jmp pm3
+        dac tdoy
+        idx tm
+        jmp pm1
+pm3,    lac tm
+        add [mntab]
+        dac p
+        lac i p
+        jda puts
+        lac tdoy
+        add [1]                 // the day of the month, padded by a blank
+        dac t
+        sub [012]
+        sma                     // skip if one digit
+        jmp pm4
+        law 040
+        jda putc
+        lac t
+        add ['0']
+        jda putc
+        jmp pm5
+pm4,    lac t
+        jda p2z
+pm5,    law 040
+        jda putc
+        lio tsod
+        cla
+        scl 1s
+        div [0d3600]
+        hlt                     // never, the quotient fits
+        dio tsod
+        jda p2z
+        law ':'
+        jda putc
+        lio tsod
+        cla
+        scl 1s
+        div [0d60]
+        hlt
+        dio tsod
+        jda p2z
+        law ':'
+        jda putc
+        lac tsod
+        jda p2z
+        law 012
+        jda putc
+        jda flush
+        cal SYSEXIT
+
+bad,    law mq
+        jda puts
+        jda flush
+        cal SYSEXIT
+
+// two -- two digits at p, as one number; p is left after them.
+// Anything not a digit goes to bad.
+// Exit: AC = the number.
+// IO is preserved.  Called via jda.
+two,    0
+        dap twX
+        lac i p
+        jda digit
+        jmp bad
+        dac t2
+        sal 2s
+        add t2
+        sal 1s
+        dac t2
+        idx p
+        lac i p
+        jda digit
+        jmp bad
+        add t2
+        dac t2
+        idx p
+        lac t2
+twX,    jmp .
+t2,     0
+
+// digit -- the value of a character that is a digit.
+// Entry: AC = the character.
+// Exit: a skip with AC = its value if a digit; no skip else.
+// IO is preserved.  Called via jda.
+digit,  0
+        dap dgX
+        lac digit
+        sub [060]
+        spa                     // skip unless below "0"
+        jmp dgX
+        dac dgv
+        sub [012]
+        sma                     // skip unless above "9"
+        jmp dgX
+        idx dgX                 // the skip comes before AC is loaded, since idx loads AC
+        lac dgv
+dgX,    jmp .
+dgv,    0
+
+// split -- the calendar time into tdays, the days since 2000, and tsod, the
+// second of the day.
+// The 36 bits are made as div takes them, as the kernel's time.ac does, the
+// high word doubled with the low word's top bit, the low 17 bits shifted
+// left one.
+// Entry: AC = the time's high word, IO its low 18 bits.
+// AC and IO are clobbered.  Called via jda.
+split,  0
+        dap spX
+        dio tlo
+        lac tlo
+        ral 1s
+        and [1]
+        dac t
+        lac split
+        ral 1s
+        ior t
+        dac t
+        lac tlo
+        and [0377777]
+        ral 1s
+        lia
+        lac t
+        div [0d86400]
+        jmp sp0                 // past 17 bits of days, never set, so taken as 0
+        dac tdays
+        dio tsod
+        jmp spX
+sp0,    dzm tdays
+        dzm tsod
+spX,    jmp .
+tlo,    0
+
+// join -- tdays and tsod back into the calendar time.
+// The day x 86400 is made two 17-bit digits, the second added to the low
+// one with its carry, then 1970's two words, the high word and the low 18
+// bits.
+// Exit: AC = the high word, IO the low.
+// Called via jda.
+join,   0
+        dap jnX
+        lac tdays
+        mul [0d86400]
+        dac th                  // the product's high 17 bits
+        lai
+        rar 1s
+        and [0377777]
+        dac tl                  // and its low 17
+        lac tsod
+        add tl
+        dac tl
+        sma                     // skip if it carried into bit 0
+        jmp jn1
+        and [0377777]
+        dac tl
+        idx th
+jn1,    lac th
+        and [1]
+        rar 1s                  // bit 17 to bit 0
+        ior tl
+        dac tl
+        lac th
+        sar 1s
+        lio tl
+jnX,    jmp .
+th,     0
+tl,     0
+
+// year -- find tdays's year.
+// It sets ty, the year less 2000; tbase, the days before it; tdoy, the day
+// of the year from 0; and tleap, 1 in a leap year, else 0.
+// AC and IO are clobbered.  Called via jda.
+year,   0
+        dap yrX
+        dzm ty
+        dzm tbase
+yr1,    jda ylen
+        dac t
+        lac tdays
+        sub tbase
+        sub t
+        spa                     // skip if past this year
+        jmp yr2
+        lac tbase
+        add t
+        dac tbase
+        idx ty
+        jmp yr1
+yr2,    lac tdays
+        sub tbase
+        dac tdoy
+        jda ylen
+        sub [0d365]
+        dac tleap
+yrX,    jmp .
+
+// ylen -- the days of the year ty after 2000, 366 in a leap year,
+// Gregorian.
+// 2000 is a multiple of 400, so ty's remainders are the year's.
+// Exit: AC = the days.
+// IO is clobbered.  Called via jda.
+ylen,   0
+        dap ylX
+        lac ty
+        and [3]
+        sza                     // skip if a multiple of 4
+        jmp yl5
+        lio ty
+        cla
+        scl 1s
+        div [0d100]
+        hlt                     // never, the quotient fits
+        dio t
+        lac t
+        sza                     // skip if a multiple of 100
+        jmp yl6
+        lio ty
+        cla
+        scl 1s
+        div [0d400]
+        hlt
+        dio t
+        lac t
+        sza                     // skip if a multiple of 400
+        jmp yl5
+yl6,    law 0d366
+        jmp ylX
+yl5,    law 0d365
+ylX,    jmp .
+
+// dv7 -- divide the number in AC by 7, the remainder in rem.
+// Exit: AC = the quotient.
+// IO is clobbered.  Called via jda.
+dv7,    0
+        dap d7X
+        lio dv7
+        cla
+        scl 1s
+        div [7]
+        hlt                     // never, the quotient fits
+        dio rem
+d7X,    jmp .
+rem,    0
+
+// p2z -- type two decimal digits, the first 0 if need be.
+// Entry: AC = the number, below 100.
+// AC and IO are clobbered.  Called via jda.
+p2z,    0
+        dap p2X
+        lio p2z
+        cla
+        scl 1s
+        div [012]
+        hlt                     // never, the quotient fits
+        dio p2t
+        add ['0']
+        jda putc
+        lac p2t
+        add ['0']
+        jda putc
+p2X,    jmp .
+p2t,    0
+
+ap,     0                       // the count word, then the argument's slot
+argc,   0
+sflg,   0                       // 1 when run as sdate
+p,      0
+q,      0
+t,      0
+smon,   0                       // the time set, its month from 0,
+sday,   0                       // the day from 0,
+shr,    0                       // the hour,
+smin,   0                       // the minute
+tdays,  0                       // the days since 2000
+tsod,   0                       // the second of the day
+tbase,  0                       // the days before the year
+tdoy,   0                       // the day of the year, from 0
+tleap,  0                       // 1 in a leap year, else 0
+ty,     0                       // the year less 2000
+tm,     0                       // the month less 1
+mlen,   0d31; 0d28; 0d31; 0d30; 0d31; 0d30; 0d31; 0d31; 0d30; 0d31; 0d30; 0d31
+mdays,  0; 0d31; 0d59; 0d90; 0d120; 0d151; 0d181; 0d212; 0d243; 0d273; 0d304; 0d334
+wdtab,  wsun; wmon; wtue; wwed; wthu; wfri; wsat
+mntab,  mjan; mfeb; mmar; mapr; mmay; mjun; mjul; maug; msep; moct; mnov; mdec
+sdnm,   's'; 'd'; 'a'; 't'; 'e'; 0
+wsun,   ascii "Sun "
+wmon,   ascii "Mon "
+wtue,   ascii "Tue "
+wwed,   ascii "Wed "
+wthu,   ascii "Thur "
+wfri,   ascii "Fri "
+wsat,   ascii "Sat "
+mjan,   ascii "Jan "
+mfeb,   ascii "Feb "
+mmar,   ascii "Mar "
+mapr,   ascii "Apr "
+mmay,   ascii "May "
+mjun,   ascii "Jun "
+mjul,   ascii "Jul "
+maug,   ascii "Aug "
+msep,   ascii "Sep "
+moct,   ascii "Oct "
+mnov,   ascii "Nov "
+mdec,   ascii "Dec "
+mq,     ascii "?\n"
+
+#include "bio.ac"
+        constants
+abuf,                           // an argument, a character a word, and its NUL
+        .+(2*ARGPW+1)/
+dateE,
+assert dateE <= 07570, "below the argument block"
+start 020000

@@ -1,0 +1,412 @@
+sort
+// sort input output -- V1's sort (VI), following the s2 binary step for
+// step, since the manual describes none of it and V1 has no source for it.
+// The input's lines are sorted and written to the output, made by creat,
+// mode 017, after the input is opened.
+// Each line is kept as its offset in the input and its first two
+// characters, at most 1,000 lines (the rest are not read).
+// A line is placed by a binary search among those kept, compared from the
+// input.
+// Capitals compare as small letters, a "(" leading a line is not compared,
+// and the key is the line's first 127 characters.
+// A line the same as one kept goes before it, so equal lines come out last
+// first.
+// The line's new line is compared as a character, as the binary compared
+// it.
+// The input ends at its end or at an EOT; a last line with no new line is
+// not kept.
+// With no line kept the line at offset 0 is written, to its new line or the
+// EOT that ends it, as the binary wrote it (an empty input gives one EOT).
+// Anything but two arguments, an input not opened, or an output not made
+// ends it at once (the binary went on with no output file).
+// Nothing is typed, the binary's way.
+// A byte-unit program, its frame SYSFRAMEB(), in /usr/bin.
+//
+// 30-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define SMAX    01750           // the lines kept, 1,000, the binary's
+#define KMAX    0177            // a line's characters kept for its key, 127
+#define IBYTES  01000           // the input's block, 512 bytes, as the binary read
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times their number.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sas [3]                 // skip if two arguments
+        jmp done
+        lac ap
+        add [5]                 // the input's slot
+        dac o1
+        cal SYSOPEN
+o1,     0
+        0
+        spa                     // skip if it opened
+        jmp done
+        dac ifd
+        lac ap
+        add [011]               // the output's slot
+        dac c1
+        law 017
+        cal SYSCREAT
+c1,     0
+        spa                     // skip if made
+        jmp done
+        dac bofd
+
+// The key's buffer is zeroed, as the binary's was by exec.
+// A short line's compare reads characters after its NUL.
+        law kbuf
+        dac p
+        law i KMAX+1
+        dac k
+s0,     dzm i p
+        idx p
+        isp k
+        jmp s0
+// The lines read and placed.
+// Entry 0 is offset 0 until a line is kept.
+        law 1
+        dac n
+        dzm offs
+        jda rdln
+        jmp out                 // no line
+        lac lst
+        dac offs
+        jda kword
+        dac keyw
+s1,     lac n
+        sad [SMAX]              // skip unless full
+        jmp out
+        jda rdln
+        jmp out                 // the end of the input
+        dzm lo
+        lac n
+        sub [1]
+        dac hi
+// In the binary search, a key that goes before the line at mid narrows to
+// the lines from lo to mid; one that goes after, to those after mid.
+s2,     lac lo
+        add hi
+        sar 1s
+        dac mid
+        jda kcmp
+        sma                     // skip if the key goes before mid's line
+        jmp s3
+        lac lo
+        sub hi
+        sma                     // skip if lo is below hi
+        jmp s4                  // placed at mid
+        lac mid
+        dac hi
+        jmp s2
+s3,     lac mid
+        sub hi
+        spa                     // skip unless mid is below hi
+        jmp s3a
+        idx mid                 // placed after mid
+        jmp s4
+s3a,    lac mid
+        add [1]
+        dac lo
+        jmp s2
+// The line is placed at mid, those from mid on moving up one.
+s4,     lac n
+        add [offs]
+        dac p                   // the new last
+        lac n
+        add [keyw]
+        dac q
+        lac mid
+        add [offs]
+        dac t
+s5,     lac p
+        sad t                   // skip unless at mid
+        jmp s6
+        sub [1]
+        dac r
+        lac i r
+        dac i p
+        lac q
+        sub [1]
+        dac r
+        lac i r
+        dac i q
+        lac p
+        sub [1]
+        dac p
+        lac q
+        sub [1]
+        dac q
+        jmp s5
+s6,     lac lst
+        dac i p
+        jda kword
+        dac i q
+        idx n
+        jmp s1
+
+// Each line kept written, from its offset to its new line or an EOT.
+out,    lac n
+        cma
+        dac k
+        law offs
+        dac q
+o2,     lac i q
+        dac pos
+o3,     lac pos
+        jda getb
+        dac c
+        idx pos
+        lac c
+        jda putc
+        lac c
+        sad [012]               // skip unless a new line
+        jmp o4
+        sas [4]                 // skip if an EOT
+        jmp o3
+o4,     idx q
+        isp k
+        jmp o2
+        jda flush
+done,   cal SYSEXIT
+
+// rdln -- read the next line of the input from pos into kbuf, a character a
+// word, small letters for capitals, its first KMAX characters and then a
+// NUL.
+// The characters after a NUL already there stay, as the binary's buffer
+// kept them.
+// Exit: a skip with pos after the line's new line, lst the line's offset;
+// no skip at the input's end or an EOT.
+// AC and IO are clobbered.  Called via jda.
+rdln,   0
+        dap rlX
+        lac pos
+        dac lst
+        law kbuf
+        dac kp
+rl1,    lac pos
+        jda getb
+        dac c
+        idx pos
+        lac c
+        sad [4]                 // skip unless an EOT, or the end
+        jmp rlX
+        sad [012]               // skip unless a new line
+        jmp rl2
+        lac kp
+        sad [kbuf+KMAX]         // skip unless the key is full
+        jmp rl1
+        lac c
+        jda fold
+        dac i kp
+        idx kp
+        jmp rl1
+rl2,    dzm i kp
+        idx rlX
+rlX,    jmp .
+
+// kword -- the key's first two characters as one word, the first in the
+// high half, as the line's table entry keeps them.
+// Exit: AC = the word.
+// IO is preserved.  Called via jda.
+kword,  0
+        dap kwX
+        lac kbuf
+        and [0777]
+        ral 9s
+        dac t
+        lac kbuf+1
+        and [0777]
+        ior t
+kwX,    jmp .
+
+// kcmp -- compare the key in kbuf against line e.
+// The line's first two characters come from the table, the rest from the
+// input after them, a "(" leading the key or the line passed over.
+// The two are never equal, since a line's new line is a character and the
+// key's end a NUL.
+// Entry: AC = e.
+// Exit: AC negative when the key goes before line e, else positive.
+// IO is clobbered.  Called via jda.
+kcmp,   0
+        dap kcX
+        lac kcmp
+        add [keyw]
+        dac t
+        lac i t
+        dac kw
+        lac kcmp
+        add [offs]
+        dac t
+        lac i t
+        add [2]
+        dac eoff                // the line's third character
+        law kbuf
+        dac kq
+        lac kbuf
+        sas ['(']               // skip if the key starts with "("
+        jmp kc1
+        idx kq
+kc1,    lac kw
+        rar 9s
+        and [0777]
+        sad ['(']               // skip unless the line starts with "("
+        jmp kc2
+        jda kch
+        jmp kcX                 // they differ
+kc2,    lac kw
+        and [0777]
+        jda kch
+        jmp kcX
+kc3,    lac eoff
+        jda getb
+        dac c
+        idx eoff
+        lac c
+        jda fold
+        jda kch
+        jmp kcX
+        jmp kc3
+kcX,    jmp .
+
+// kch -- compare a character of the line against the key's next.
+// Past the key's buffer, reached only through NULs both have, the key goes
+// before.
+// Entry: AC = the line's character.
+// Exit: a skip when the same, kq moved on; else no skip, AC negative when
+// the key's is less, positive when greater.
+// IO is preserved.  Called via jda.
+kch,    0
+        dap khX
+        lac kq
+        sad [kbuf+KMAX+1]       // skip unless past the buffer
+        jmp khL
+        lac i kq
+        dac t3
+        idx kq
+        lac kch
+        sad t3                  // skip unless the same
+        jmp khE
+        sub t3
+        cma                     // the key's less the line's
+        jmp khX
+khE,    idx khX
+        jmp khX
+khL,    law i 1
+khX,    jmp .
+
+// fold -- a capital as its small letter, as the binary folded A to Z.
+// Entry: AC = the character.
+// Exit: AC = it, folded.
+// IO is preserved.  Called via jda.
+fold,   0
+        dap fdX
+        lac fold
+        sub [0101]
+        spa                     // skip unless below "A"
+        jmp fd1
+        sub [032]
+        sma                     // skip if "Z" or below
+        jmp fd1
+        lac fold
+        add [040]
+        jmp fdX
+fd1,    lac fold
+fdX,    jmp .
+
+// getb -- the input's byte at an offset, its 512-byte block read when not
+// the one kept, as the binary read it.
+// Entry: AC = the offset.
+// Exit: AC = the byte, or EOT (4) past the input's end, as the binary gave
+// it.
+// IO is clobbered.  Called via jda.
+getb,   0
+        dap gbX
+        lac getb
+        and [0777000]           // the block's offset
+        sad curb                // skip unless the block kept
+        jmp gb1
+        dac curb
+        dac gbo
+        lac ifd
+        cal SYSSEEK
+gbo,    0
+        0
+        lac ifd
+        cal SYSREAD
+        ibuf
+        IBYTES
+        dac nrd
+gb1,    lac getb
+        and [0777]
+        dac t2
+        sub nrd
+        sma                     // skip if within the bytes read
+        jmp gb3
+        lac t2
+        sar 1s
+        add [ibuf]
+        dac gbp
+        lac t2
+        and [1]
+        sza                     // skip for a word's high half
+        jmp gb2
+        lac i gbp
+        rar 9s
+        and [0777]
+        jmp gbX
+gb2,    lac i gbp
+        and [0777]
+        jmp gbX
+gb3,    law 4
+gbX,    jmp .
+gbp,    0
+curb,   1                       // the block kept, 1 (never a block's offset) for none
+nrd,    0                       // the bytes it read
+
+ap,     0                       // the count word
+ifd,    0                       // the input
+n,      0                       // the lines kept
+pos,    0                       // the input's offset read to
+lst,    0                       // the line's offset
+lo,     0
+hi,     0
+mid,    0
+kw,     0                       // line e's table word
+eoff,   0                       // the offset in line e compared
+kp,     0
+kq,     0
+c,      0
+k,      0
+p,      0
+q,      0
+r,      0
+t,      0
+t2,     0
+t3,     0
+
+#include "bio.ac"
+        constants
+kbuf,                           // the key, a character a word, and its NUL
+        .+(KMAX+1)/
+ibuf,                           // the input's block, IBYTES/2 words
+        .+(IBYTES/2)/
+offs,                           // each line's offset, in order
+        .+SMAX/
+keyw,                           // each line's first two characters
+        .+SMAX/
+sortE,
+assert sortE <= 07570, "below the argument block"
+start 020000

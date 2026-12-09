@@ -1,0 +1,167 @@
+.pa 1
+.he '12/6/26''FS (V)'
+.ti 0
+NAME		format of file system
+.sp
+.ti 0
+SYNOPSIS	--
+.sp
+.ti 0
+DESCRIPTION	Every
+file system storage volume
+(the drum, an IBM 1301 module, a Microtape)
+has a common format for certain vital information.
+.sp
+Every such volume is divided into a certain number
+of 64 word (128 byte) blocks:
+the drum's file system 1408, numbered 0 to 1407;
+a 1301 module's as many as mkfs was told,
+480 a cylinder, 12000 for the 25 cylinders it takes by default;
+a tape's 2304.
+Block 0 is the system block for the device;
+it defines its extent.
+Its words are these, followed by zeros:
+.sp
+.nf
+.in +3
+0       the free map's first block
+1       the free map's number of blocks
+2       the first i-node block, 2
+3       the number of i-node blocks
+4       the last block of the device
+5-11    zero
+12      the last unique number given an i-node
+13-14   the time
+.in -3
+.fi
+.sp
+On the drum the time is the system's,
+sixtieths of a second since the start of the year,
+high word first, as last written;
+it is not read back.
+Block 1 is not used.
+.sp
+The i-nodes begin at block 2,
+four to a block, 16 words each.
+Therefore i-node n is in block 2+n/4, at word 16(n mod 4).
+The drum has 63 i-node blocks, i-numbers 0 to 249;
+mkfs gives a module or a tape one i-node block
+for each 64 blocks of the volume.
+I-number 0 is never used.
+I-numbers below 33 are never allocated;
+on the drum the special files of the terminals and the paper tape
+have fixed i-numbers among them, and /etc is 3.
+I-node 4 is reserved for the root directory of the
+file system.
+The system makes new i-nodes from 33.
+There is no i-node map: an i-node is free when its
+allocated flag is off.
+.sp
+After the i-nodes is the free map, in as many blocks
+as its words need.
+There is one bit for each block on the device; the bit is "1"
+if the block is free.
+The bit for block b of the device
+is in word b/18 of the map, the bit 0400000 shifted right
+b (mod 18) places, so the lowest block is the leftmost bit.
+The blocks below the first data block are never free.
+On the drum the map is blocks 65 and 66, and the data
+blocks are 67 to 1407.
+The drum's swap area and the system's own images lie past
+block 1407, outside the file system.
+.sp
+Each i-node represents one file.
+The format of an i-node is as follows, where the
+left column represents the word's offset from the beginning
+of the i-node:
+.sp
+.nf
+.in +3
+0       flags (see below)
+1-7     seven indirect or contents blocks
+8       user ID of owner
+9       number of links, negative
+10      size in bytes
+11      the unique number
+12-13   modification time
+14-15   creation time
+.in -3
+.fi
+.sp
+The number of links n is held as -n, ones' complement.
+Each time is two words, high word first:
+seconds since 00:00, January 1, 2000.
+The unique number is copied into each directory entry
+that names the i-node.
+.sp
+The flags are as follows:
+.sp
+.nf
+.in +3
+400000  i-node is allocated
+200000  large file
+000200  set user ID on execution
+000100  executable
+000040  special file
+000020  directory
+000010  read, owner
+000004  write, owner
+000002  read, non-owner
+000001  write, non-owner
+.in -3
+.fi
+.sp
+A special file of a device holds the device's number
+in its first block word:
+0 the drum, 1 to 10 the 1301's modules 0 to 9,
+11 to 18 the tape drives 1 to 8.
+The other special files are known by their i-numbers.
+.sp
+Byte number n of a file is accessed as follows:
+n is divided by 128 to find its logical block number (say b)
+in the file.
+If the file is small (flag 200000 is 0),
+then b must be less than 7, and the physical block
+number corresponding to b is the bth entry
+in the address portion of the i-node.
+.sp
+If the file is large, b is divided by 64 to yield a number
+which must be less than 7
+(or the file is too large for UNIX to handle).
+The corresponding slot in the i-node address
+portion
+gives the physical block number of an indirect block.
+The word at the residue mod 64 of b in the indirect block
+is the physical address of
+the block corresponding to b.
+.sp
+If block b in a file exists, it
+is not necessary that all blocks less than b exist.
+A zero block number either in the address words of
+the i-node or in an indirect block indicates that the
+corresponding block has never been allocated.
+Such a missing block reads as if it contained all zero words.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	dir (V), drum (IV), dsk (IV), tap (IV), mkfs (I),
+check (I), salv (I)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		These are 1970's formats, with V1's free map
+and times: the root is i-node 4, where V1's was 41,
+and the blocks du, ls -s, df and check count
+are 128 bytes, where V1's were 512.
+.sp
+A file holds at most 448 blocks, 57344 bytes.
+.sp
+The flags are 1970's: chmod's 020 (executable)
+and 040 (set user ID) are held as 000100 and 000200.
+.sp
+.ti 0
+OWNER		--

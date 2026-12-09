@@ -1,0 +1,70 @@
+.pa 1
+.he '12/6/26''TAP (IV)'
+.ti 0
+NAME		tap1 ... tap8  --  Microtape drives
+.sp
+.ti 0
+SYNOPSIS	--
+.sp
+.ti 0
+DESCRIPTION	These files refer to
+Type 550 Microtape drives 1 to 8.
+All eight files exist, as the emulator has eight drives;
+the operator puts a tape on a drive on the host,
+outside the system.
+.sp
+A tape holds 2304 64-word (128-byte) blocks, numbered 0 to 2303,
+four to each of its 576 256-word tape blocks.
+A block can be read or written only if a tape is on the drive;
+a transaction on a drive with no tape is an error at once.
+A tape block that does not read or write correctly is tried
+five times; then the call is an error.
+.sp
+Like the drum and the 1301 special files,
+addressing on the tape files is block-oriented.
+See the drum (IV) section.
+.sp
+A tape holding a file system may be mounted.
+A tape is rewritten a tape block at a time:
+a block written is held in core with the other
+three of its tape block, and written back with them later.
+For a tape not mounted that is done by the end of the call;
+for a mounted tape, as for a 1301 module (dsk (IV)),
+when a program is about to wait for its terminal,
+when the writes are 30 seconds old, when core is wanted for
+another tape block, and at umount and sync.
+So whenever every user waits at a prompt the tape is current.
+mount reads a tape afresh,
+so the operator may change a tape that is not mounted.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	drum (IV), dsk (IV), mkfs (I), mount (I), umount (I),
+sync (I), fs (V)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		See drum (IV).
+.sp
+A tape changed on the host while it is mounted,
+or a halt of the machine while a program runs,
+loses what was held in core for it.
+V1's every write went to the tape at once.
+.sp
+While a tape block is moved, up to about a tenth of a second,
+the machine does nothing else:
+the terminals' input waits, and the display misses
+a frame or two.
+.sp
+A read of block 0 of a mounted tape
+shows the unique number as of the block's last write.
+.sp
+V1's DECtapes were tap0 to tap7;
+tap1 to tap8 are this system's names.
+.sp
+.ti 0
+OWNER		--

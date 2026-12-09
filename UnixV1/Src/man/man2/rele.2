@@ -1,0 +1,41 @@
+.pa 1
+.he '12/6/26''SYS RELE (II)'
+.ti 0
+NAME		rele  --  release the display
+.sp
+.ti 0
+SYNOPSIS	sys	rele	" rele = 24
+.br
+(AC unchanged)
+.sp
+.ti 0
+DESCRIPTION	This call
+stops the Type 340 display, if the calling process holds it,
+and gives the display back to the system,
+which shows nothing until another process captures it.
+If the caller does not hold the display,
+rele does nothing.
+.sp
+A process holds the display from its capt
+until its rele, or until another process captures it.
+exit, and so a core image made by a quit or by save,
+releases the display as rele does;
+so does an exec by the process that holds it.
+While a process holds the display it stays in core.
+.sp
+AC returns as the caller left it.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	capt, exit, display (IV)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		--
+.sp
+.ti 0
+OWNER		ken, dmr

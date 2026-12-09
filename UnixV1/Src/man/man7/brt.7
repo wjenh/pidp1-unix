@@ -1,0 +1,70 @@
+.pa 1
+.he '12/6/26''/ETC/BRT.S (VII)'
+.ti 0
+NAME		brt.s  --  B run time
+.sp
+.ti 0
+SYNOPSIS	--
+.sp
+.ti 0
+DESCRIPTION	B
+compiles to PDP-1 instructions, and its run time is the
+source file /etc/brt.s, assembled with each program:
+after /etc/bop.s, the PDP-1's instruction names,
+and before the program's own files,
+.sp
+.nf
+     as /etc/bop.s /etc/brt.s name.s
+.fi
+.sp
+as /usr/b/rc does.
+bop.s must be first, since its first line sets the
+location counter's relocation to 0, so that the
+program's words are the bank's own.
+brt.s must come next: it puts the jump to its start in
+word 0, the system call frame at 0100, and its start at
+0110, the program following its last word.
+a.out is then the PDP-1 program; as1 is not run on it.
+.sp
+At the start, with no argument the program reads the
+terminal, descriptor 0, and writes it, 1;
+with one argument, the file it names is read;
+with two, the first is read and the second created,
+mode 17, and written.
+If a file cannot be opened or created the program ends,
+typing nothing.
+Two 64-word buffers, one for the input and one for the
+output, are taken below 07770, and main is called.
+When main returns, the output is flushed and the program
+exits.
+.sp
+brt.s's other routines are the call and return of a
+function, which keep each call's arguments, parameters and
+autos on a stack that starts at the program's end and grows
+toward the buffers, and multiplication, division and
+remainder, by the PDP-1's mul and div;
+a zero divisor gives 0.
+Values are 18-bit ones' complement words.
+The library is in brt.s too (libb (VII)).
+.sp
+A program made with brt.s counts words, not bytes,
+in its system calls, as 1970's did.
+.sp
+.ti 0
+FILES		/etc/brt.s, /etc/bop.s
+.sp
+.ti 0
+SEE ALSO	b, as, libb (VII)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		B's code is the PDP-1's own, where V1's was
+interpreted: brt.s is assembled with the program,
+in place of V1's brt1 and brt2.
+.sp
+Nothing checks that the stack has room.
+.sp
+.ti 0
+OWNER		ken

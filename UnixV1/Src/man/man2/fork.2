@@ -1,0 +1,52 @@
+.pa 1
+.he '12/6/26''SYS FORK (II)'
+.ti 0
+NAME		fork  --  spawn new process
+.sp
+.ti 0
+SYNOPSIS	sys	fork	" fork = 29
+.br
+(old process return, new process ID in AC)
+.br
+(new process return, old process ID in AC)
+.sp
+.ti 0
+DESCRIPTION	fork
+is the only way new processes are created.
+The new process's core image is a copy of
+that of the caller of fork, its bank of 4096 words;
+the only distinction is the return location and the fact
+that AC in the old process contains the process ID
+of the new process, and AC in the new process the
+process ID of the old.
+The old process returns to the word after the call,
+the new process to the word after that.
+This process ID is used by wait.
+.sp
+The new process has the old one's open files, current
+directory and user IDs, and its intr and quit settings;
+a program as1 makes, which counts words,
+gets intr and quit at 1 instead.
+An interrupt or quit typed on the control terminal
+and not yet taken is dropped.
+.sp
+With no core bank free, the new process is made on the
+drum's swap area and waits there to be brought in.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	wait, exec, exit
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) in the old process if a new process
+could not be created because of lack of process space:
+all 17 processes in use, or neither a core bank
+nor a swap field free.
+.sp
+.ti 0
+BUGS		See wait for a subtle bug in process destruction.
+.sp
+.ti 0
+OWNER		ken, dmr

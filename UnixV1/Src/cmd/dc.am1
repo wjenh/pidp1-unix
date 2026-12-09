@@ -1,0 +1,1672 @@
+dc
+// dc -- V1's desk calculator, dc (I), an arbitrary-precision integer stack
+// calculator reading its standard input.
+// A number is pushed, octal when it starts with 0, its digits not checked
+// (019 is 17).
+// + - * / % replace the top two by the result, / truncating toward zero and
+// % taking the dividend's sign.
+// sx pops the top into register x, x any character; lx pushes register x.
+// d pushes the top again.
+// p prints the top as "(n) value", n the depth.
+// f prints every value so, the top first, and pops them; r pops them.
+// q and an end of file end dc; h types the commands.
+// New line and space are ignored.
+// A failure types "? (x)", x the command's character (a register's name for
+// an l of an empty one), and loses what the command popped.
+// A value prints in lines of at most LINEW characters, the line after the
+// first indented by five blanks.
+// The stack holds at most STKMX values.
+// The next push types "Out of pushdown." and dc ends, as V1's.
+// A result that does not fit the pool types "Out of space." and is lost with
+// its operands.
+// An argument is ignored.
+// A value is a block in the pool.
+// The block holds its owner (the address of the one word that holds the
+// block's address, a stack slot, a register or nslot), the block's size in
+// words, the sign (1 negative), the count of limbs used, then the limbs, base
+// 10000, the low limb first, none of the used ones above the top zero.
+// Zero has no limbs and sign 0.
+// The blocks are allocated at the pool's top, and a block freed has owner 0.
+// When the top has no room the pool is compacted, each live block slid down
+// and its owner's word changed.
+// No compaction happens inside a command once its room is found, so a
+// command holds block addresses until it ends.
+// A byte-unit program, in /usr/bin.
+// DCCTL builds a control in which / drops a quotient's sign.
+//
+// 03-Dec-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define STKMX   061             // the stack's values, 49
+#define LINEW   0100            // a printed line's characters, 64
+#define POOLE   07570           // the pool's end, the argument block's start
+#define BSZ     1               // a block's words, the owner at 0, the size,
+#define BSG     2               //   the sign, the limbs used, then the limbs
+#define BN      3
+#define BL      4
+
+// GETF copies a block's field to a word, PUTF a word to the field.
+// ftmp is clobbered.
+#define GETF(b, o, d) lac b; add [o]; dac ftmp; lac i ftmp; dac d
+#define PUTF(b, o, s) lac b; add [o]; dac ftmp; lac s; dac i ftmp
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+go,     dzm sp
+        dzm pbf
+        dzm col
+        law pool
+        dac pbot
+        dac ptop
+        law reg
+        dac gop
+        law i 0400
+        dac gok
+go1,    dzm i gop
+        idx gop
+        isp gok
+        jmp go1
+
+// The commands, a character at a time.
+loop,   jda getch
+        jmp eof
+        dac ch
+        sad [040]
+        jmp loop
+        sad [012]
+        jmp loop
+        sad ['+']
+        jmp opadd
+        sad ['-']
+        jmp opsub
+        sad ['*']
+        jmp opmul
+        sad ['/']
+        jmp opdiv
+        sad ['%']
+        jmp opdiv
+        sad ['s']
+        jmp cms
+        sad ['l']
+        jmp cml
+        sad ['d']
+        jmp cmdup
+        sad ['p']
+        jmp cmp
+        sad ['f']
+        jmp cmf
+        sad ['r']
+        jmp cmr
+        sad ['q']
+        jmp eof
+        sad ['h']
+        jmp cmh
+        sub ['0']
+        spa                     // skip if not below '0'
+        jmp bad
+        sub [0d10]
+        spa                     // skip if past '9'
+        jmp num
+bad,    lac ch
+        jmp errc
+
+eof,    jda flush
+        cal SYSEXIT
+
+// "? (x)" for the character in AC; then the next command.
+errc,   dac ech
+        law mqo
+        jda puts
+        lac ech
+        jda putc
+        law mqc
+        jda puts
+        jda flush
+        dzm col
+        jmp loop
+
+// A binary operation whose room is not found loses its operands.
+nsp2,   jda free2
+nospace, law mnosp
+        jda puts
+        jda flush
+        dzm col
+        jmp loop
+
+// A number's digits are read into a block at the pool's top, owned by nslot.
+num,    dzm nueo
+        law 0d10
+        dac radix
+        lac ch
+        sas ['0']               // skip if octal
+        jmp nu1
+        law 010
+        dac radix
+nu1,    law BL
+        jda room
+        jmp nuer0
+        cla
+        jda alloc
+        dac nslot
+        law nslot
+        dac i nslot
+        lac ch
+nu2,    sub ['0']
+        dac nud
+        jda mulad
+        jmp nuer
+        jda getch
+        jmp nu5
+        dac ch
+        sub ['0']
+        spa                     // skip if not below '0'
+        jmp nu3
+        sub [0d10]
+        spa                     // skip if not a digit
+        jmp nu4
+nu3,    lac ch
+        jda ungetch
+        jmp nu6
+nu4,    lac ch
+        jmp nu2
+nu5,    law 1
+        dac nueo
+nu6,    lac nslot
+        jda push
+        lac nueo
+        sza                     // skip unless the input ended
+        jmp eof
+        jmp loop
+
+// A number past the pool is lost, and its other digits read.
+nuer,   lac nslot
+        jda free
+nuer0,  law mnosp
+        jda puts
+        jda flush
+        dzm col
+nu7,    jda getch
+        jmp eof
+        dac ch
+        sub ['0']
+        spa                     // skip if not below '0'
+        jmp nu8
+        sub [0d10]
+        spa                     // skip if not a digit
+        jmp nu7
+nu8,    lac ch
+        jda ungetch
+        jmp loop
+
+// sx pops the top into register x, its old value freed.
+cms,    jda getch
+        jmp eof
+        add [reg]
+        dac rslot
+        lac sp
+        sza i                   // skip if the stack holds a value
+        jmp cms9
+        lac i rslot
+        sza                     // skip if the register is empty
+        jda free
+        lac sp
+        sub [1]
+        dac sp
+        add [stk]
+        dac ftmp
+        lac i ftmp
+        dac i rslot
+        dac ftmp
+        lac rslot
+        dac i ftmp
+        jmp loop
+cms9,   law 's'
+        jmp errc
+
+// lx pushes a copy of register x.
+cml,    jda getch
+        jmp eof
+        dac rch
+        add [reg]
+        dac rslot
+        lac i rslot
+        sza                     // skip if the register is empty
+        jmp cml1
+        lac rch
+        jmp errc
+cml1,   jda needv
+        jmp nospace
+        lac i rslot
+        jda copyv
+        jda push
+        jmp loop
+
+// d pushes a copy of the top.
+cmdup,  lac sp
+        sza i                   // skip if the stack holds a value
+        jmp cmd9
+        jda topb
+        jda needv
+        jmp nospace
+        jda topb
+        jda copyv
+        jda push
+        jmp loop
+cmd9,   law 'd'
+        jmp errc
+
+// p prints the top.
+cmp,    lac sp
+        sza i                   // skip if the stack holds a value
+        jmp cmp9
+        dac pdep
+        jda topb
+        jda pent
+        jda flush
+        jmp loop
+cmp9,   law 'p'
+        jmp errc
+
+// f prints every value, the top first, then pops them.
+cmf,    lac sp
+        sza i                   // skip if the stack holds a value
+        jmp loop
+        dac pdep
+cmf1,   lac pdep
+        add [stk-1]
+        dac ftmp
+        lac i ftmp
+        jda pent
+        lac pdep
+        sub [1]
+        dac pdep
+        sza                     // skip after the bottom
+        jmp cmf1
+        jda clrst
+        jda flush
+        jmp loop
+
+// r pops every value.
+cmr,    jda clrst
+        jmp loop
+
+// h types the commands, a line each.
+cmh,    law htab
+        dac hp
+cmh1,   lac i hp
+        sza i                   // skip unless the table's end
+        jmp cmh2
+        jda puts
+        idx hp
+        jmp cmh1
+cmh2,   jda flush
+        dzm col
+        jmp loop
+
+// + and - go by the signs, the magnitudes added, or the smaller taken from
+// the larger, the result the larger's sign; - is + with b's sign turned.
+opadd,  dzm bflip
+        jmp ad0
+opsub,  law 1
+        dac bflip
+ad0,    jda need2
+        jda ldab
+        lac na
+        sub nb
+        sma                     // skip if b is the longer
+        jmp ad1
+        lac nb
+        jmp ad2
+ad1,    lac na
+ad2,    dac adm
+        add [BL+1]
+        jda room
+        jmp nsp2
+        jda ldab
+        lac sgb
+        xor bflip
+        dac sgb
+        lac sga
+        sad sgb                 // skip if the signs differ
+        jmp ad3
+        lac ba
+        dac mx
+        lac bb
+        dac my
+        jda mcmp
+        spa                     // skip if |a| >= |b|
+        jmp ad4
+        lac sga
+        dac rsg
+        jmp ad5
+ad4,    lac bb
+        dac mx
+        lac ba
+        dac my
+        lac sgb
+        dac rsg
+ad5,    GETF(mx, BN, adm)
+        lac adm
+        jda alloc
+        dac mr
+        jda msub
+        jmp ad6
+ad3,    lac sga
+        dac rsg
+        lac ba
+        dac mx
+        lac bb
+        dac my
+        lac adm
+        add [1]
+        jda alloc
+        dac mr
+        jda madd
+ad6,    PUTF(mr, BSG, rsg)
+        lac mr
+        jda norm
+        lac mr
+        jmp fin2
+
+// * makes the magnitudes' product, its sign the signs' exclusive or.
+opmul,  jda need2
+        jda ldab
+        lac na
+        add nb
+        add [BL]
+        jda room
+        jmp nsp2
+        jda ldab
+        lac na
+        add nb
+        jda alloc
+        dac mr
+        lac ba
+        dac mx
+        lac bb
+        dac my
+        jda mmul
+        lac sga
+        xor sgb
+        dac rsg
+        jmp ad6
+
+// / and % make the quotient, truncated toward zero, its sign the signs'
+// exclusive or, and the remainder, with the dividend's sign.
+// A divisor of one limb is a short division.
+// A longer one is Knuth's algorithm D (TAOCP 4.3.1), the dividend and the
+// divisor scaled by f so the divisor's top limb is at least 5000, each
+// quotient limb guessed from the top two limbs and the divisor's top, and
+// added back at most twice.
+// The room asked covers the largest case, 2na+nb+19 words.
+opdiv,  jda need2
+        jda ldab
+        lac nb
+        sza                     // skip if the divisor is 0
+        jmp dv1
+        jda free2
+        lac ch
+        jmp errc
+dv1,    lac na
+        add na
+        add nb
+        add [0d20]
+        jda room
+        jmp nsp2
+        jda ldab
+        lac ba
+        dac mx
+        lac bb
+        dac my
+        jda mcmp
+        sma                     // skip if |a| < |b|
+        jmp dv2
+        cla
+        jda alloc
+        dac dvq
+        lac ba
+        jda copyv
+        dac dvr
+        jmp dv8
+dv2,    lac nb
+        sas [1]                 // skip if the divisor is one limb
+        jmp dvl
+
+// The short division.
+        lac na
+        jda alloc
+        dac dvq
+        law 1
+        jda alloc
+        dac dvr
+        lac ba
+        add [BL]
+        dac sdx
+        lac na
+        dac sdn
+        lac dvq
+        add [BL]
+        dac sdq
+        GETF(bb, BL, sdd)
+        jda sdiv
+        dac dvrv
+        PUTF(dvr, BL, dvrv)
+        jmp dv8
+
+// The long division.
+// f = 10000 / (the divisor's top + 1); U = a*f, na+1 limbs; V = b*f, its top
+// limb vtop.
+dvl,    lac bb
+        add [BL-1]
+        add nb
+        dac ftmp
+        lac i ftmp
+        add [1]
+        dac dvt
+        lio [0d10000]
+        cla
+        scl 1s
+        div dvt
+        hlt                     // never reached, the quotient is under 5001
+        dac dvf
+        lac na
+        add [1]
+        jda alloc
+        dac dvu
+        lac ba
+        add [BL]
+        dac smx
+        lac dvu
+        add [BL]
+        dac smy
+        lac na
+        dac smn
+        lac dvf
+        dac smf
+        jda smul
+        lac nb
+        add [1]
+        jda alloc
+        dac dvv
+        lac bb
+        add [BL]
+        dac smx
+        lac dvv
+        add [BL]
+        dac smy
+        lac nb
+        dac smn
+        jda smul
+        lac na
+        sub nb
+        add [1]
+        dac dvqn
+        jda alloc
+        dac dvq
+        lac dvv
+        add [BL-1]
+        add nb
+        dac ftmp
+        lac i ftmp
+        dac dvtop
+
+// Each quotient limb j, from na-nb down to 0, with dvuj U[j] and dvqj Q[j].
+        lac dvqn
+        cma
+        dac dvjk
+        lac dvu
+        add [BL]
+        add na
+        sub nb
+        dac dvuj
+        lac dvq
+        add [BL]
+        add na
+        sub nb
+        dac dvqj
+
+// The guess is (U[j+nb]*10000 + U[j+nb-1]) / vtop, or 9999 when U[j+nb] is
+// vtop.
+// Two divisions keep each dividend in 34 bits, hi*10000 by vtop, then its
+// remainder plus lo.
+dl1,    lac dvuj
+        add nb
+        dac dvph
+        lac i dvph
+        dac dvhi
+        lac dvph
+        sub [1]
+        dac ftmp
+        lac i ftmp
+        dac dvlo
+        lac dvhi
+        sub dvtop
+        spa                     // skip if U[j+nb] is vtop
+        jmp dl2
+        lac [0d9999]
+        dac dvqh
+        jmp dl3
+dl2,    lac dvhi
+        mul [0d10000]
+        div dvtop
+        hlt                     // never reached, hi < vtop, so the quotient is under 10000
+        dac dvq1
+        dio dvt
+        lac dvt
+        add dvlo
+        dac dvt
+        lio dvt
+        cla
+        scl 1s
+        div dvtop
+        hlt                     // never reached, the dividend is under 20000
+        add dvq1
+        dac dvqh
+
+// U[j..j+nb] less the guess times V.
+dl3,    lac dvuj
+        dac mrp
+        lac dvv
+        add [BL]
+        dac myp
+        lac nb
+        cma
+        dac mjk
+        dzm mcy
+        dzm dvbr
+dl4,    lac dvqh
+        mul i myp
+        div [0d10000]
+        hlt                     // never reached, the quotient is under 10000
+        dac mq
+        dio mac
+        lac mac
+        add mcy
+        jda red
+        dac dvpl
+        lac mq
+        dac mcy
+        lac i mrp
+        sub dvpl
+        sub dvbr
+        dac dvt
+        dzm dvbr
+        sma                     // skip if a borrow is needed
+        jmp dl5
+        add [0d10000]
+        dac dvt
+        law 1
+        dac dvbr
+dl5,    lac dvt
+        dac i mrp
+        idx mrp
+        idx myp
+        isp mjk
+        jmp dl4
+        lac i mrp
+        sub mcy
+        sub dvbr
+        dac i mrp
+
+// U[j+nb] negative means the guess is too large, so V is added back and the
+// guess made 1 less.
+// The top's -1 plus the carry gives +0 (add makes no -0).
+dl6,    lac i mrp
+        sma                     // skip if negative
+        jmp dl8
+        lac dvqh
+        sub [1]
+        dac dvqh
+        lac dvuj
+        dac dvap
+        lac dvv
+        add [BL]
+        dac myp
+        lac nb
+        cma
+        dac mjk
+        dzm mcy
+dl7,    lac i dvap
+        add i myp
+        add mcy
+        dac dvt
+        dzm mcy
+        sub [0d10000]
+        spa                     // skip if it reached 10000
+        jmp dl7a
+        dac dvt
+        law 1
+        dac mcy
+dl7a,   lac dvt
+        dac i dvap
+        idx dvap
+        idx myp
+        isp mjk
+        jmp dl7
+        lac i dvap
+        add mcy
+        dac i dvap
+        jmp dl6
+dl8,    lac dvqh
+        dac i dvqj
+        lac dvuj
+        sub [1]
+        dac dvuj
+        lac dvqj
+        sub [1]
+        dac dvqj
+        isp dvjk
+        jmp dl1
+
+// The remainder is U's low nb limbs divided by f.
+        lac nb
+        jda alloc
+        dac dvr
+        lac dvu
+        add [BL]
+        dac sdx
+        lac nb
+        dac sdn
+        lac dvr
+        add [BL]
+        dac sdq
+        lac dvf
+        dac sdd
+        jda sdiv
+
+// The signs, and the one the command keeps pushed.
+dv8,    lac sga
+        xor sgb
+#ifdef DCCTL
+        cla
+#endif
+        dac dvt
+        PUTF(dvq, BSG, dvt)
+        PUTF(dvr, BSG, sga)
+        lac dvq
+        jda norm
+        lac dvr
+        jda norm
+        lac ch
+        sad ['%']               // skip unless %
+        jmp dv9
+        lac dvq
+        jmp fin2
+dv9,    lac dvr
+
+// The two operands popped and freed, the result in AC pushed.
+fin2,   dac fres
+        jda free2
+        lac fres
+        jda push
+        jmp loop
+
+// need2 -- make sure the stack holds two values, or fail the command, losing
+// any there is.
+// Returns only with two.
+// AC is clobbered, IO is preserved.  Called via jda.
+need2,  0
+        dap n2X
+        lac sp
+        sub [2]
+        sma                     // skip if fewer than two
+        jmp n2X
+        jda clrst
+        lac ch
+        jmp errc
+n2X,    jmp .
+
+// ldab -- load the second and the top blocks.
+// Exit: ba and bb the blocks; na, nb their limbs; sga, sgb their signs.
+// AC is clobbered, IO is preserved.  Called via jda.
+ldab,   0
+        dap lbX
+        lac sp
+        add [stk-2]
+        dac lbt
+        lac i lbt
+        dac ba
+        idx lbt
+        lac i lbt
+        dac bb
+        GETF(ba, BSG, sga)
+        GETF(ba, BN, na)
+        GETF(bb, BSG, sgb)
+        GETF(bb, BN, nb)
+lbX,    jmp .
+
+// topb -- find the top block.
+// Exit: AC = the block.
+// IO is preserved.  Called via jda.
+topb,   0
+        dap tbX
+        lac sp
+        add [stk-1]
+        dac tbt
+        lac i tbt
+tbX,    jmp .
+
+// needv -- find room for a copy of a block.
+// Entry: AC = the block.
+// Exit: a skip if the room is found.
+// AC is clobbered, IO is preserved.  Called via jda.
+needv,  0
+        dap nvX
+        GETF(needv, BN, nvt)
+        lac nvt
+        add [BL]
+        jda room
+        jmp nvX
+        idx nvX
+nvX,    jmp .
+
+// push -- push a block, owned by its slot.
+// At the STKMX+1st push it types "Out of pushdown." and dc ends.
+// Entry: AC = the block.
+// AC is clobbered, IO is preserved.  Called via jda.
+push,   0
+        dap puX
+        lac sp
+        sad [STKMX]             // skip if a slot is free
+        jmp pdown
+        add [stk]
+        dac put
+        lac push
+        dac i put
+        lac put
+        dac i push
+        idx sp
+puX,    jmp .
+pdown,  law mpdown
+        jda puts
+        jda flush
+        cal SYSEXIT
+
+// popf -- pop the top and free it.
+// AC is clobbered, IO is preserved.  Called via jda.
+popf,   0
+        dap pfX
+        lac sp
+        sub [1]
+        dac sp
+        add [stk]
+        dac pft
+        lac i pft
+        jda free
+pfX,    jmp .
+
+// free2 -- pop the top two and free them.
+// AC is clobbered, IO is preserved.  Called via jda.
+free2,  0
+        dap f2X
+        jda popf
+        jda popf
+f2X,    jmp .
+
+// clrst -- pop every value and free it.
+// AC is clobbered, IO is preserved.  Called via jda.
+clrst,  0
+        dap csX
+cs1,    lac sp
+        sza i                   // skip if a value is left
+        jmp csX
+        jda popf
+        jmp cs1
+csX,    jmp .
+
+// free -- free a block, its owner set to 0.
+// Entry: AC = the block.
+// AC is clobbered (jda's return address), IO is preserved.  Called via jda.
+free,   0
+        dap frX
+        dzm i free
+frX,    jmp .
+
+// room -- find room for words at the pool's top, compacting the pool if
+// needed.
+// Entry: AC = the words.
+// Exit: a skip if the room is found.
+// AC is clobbered, IO is preserved.  Called via jda.
+room,   0
+        dap rmX
+        lac [POOLE]
+        sub ptop
+        sub room
+        sma                     // skip if short
+        jmp rm1
+        jda cmpct
+        lac [POOLE]
+        sub ptop
+        sub room
+        spa                     // skip if found
+        jmp rmX
+rm1,    idx rmX
+rmX,    jmp .
+
+// cmpct -- compact the pool, each live block slid down and its owner's word
+// set to its new address.
+// Exit: ptop after the last block.
+// AC is clobbered, IO is preserved.  Called via jda.
+cmpct,  0
+        dap cpX
+        lac pbot
+        dac cps
+        dac cpd
+cp1,    lac cps
+        sad ptop                // skip unless the end
+        jmp cp9
+        add [BSZ]
+        dac cpt
+        lac i cpt
+        dac cpz
+        lac i cps
+        sza i                   // skip if live
+        jmp cp5
+        dac cpo
+        lac cpd
+        dac i cpo
+        lac cps
+        sad cpd                 // skip if it moves
+        jmp cp4
+        dac mvf
+        lac cpd
+        dac mvt
+        lac cpz
+        dac mvn
+        jda move
+cp4,    lac cpd
+        add cpz
+        dac cpd
+cp5,    lac cps
+        add cpz
+        dac cps
+        jmp cp1
+cp9,    lac cpd
+        dac ptop
+cpX,    jmp .
+
+// move -- move mvn words, at least 1, from mvf to mvt, upward.
+// mvt may be below mvf in the same area.
+// Exit: mvf and mvt past the words.
+// AC is clobbered, IO is preserved.  Called via jda.
+move,   0
+        dap mvX
+        lac mvn
+        cma
+        dac mvk
+mv1,    lac i mvf
+        dac i mvt
+        idx mvf
+        idx mvt
+        isp mvk
+        jmp mv1
+mvX,    jmp .
+
+// alloc -- allocate a block at the pool's top, its limbs 0, owner 0, sign 0
+// and no limbs used.
+// Its room is already found.
+// Entry: AC = the limbs.
+// Exit: AC = the block.
+// IO is preserved.  Called via jda.
+alloc,  0
+        dap alX
+        lac ptop
+        dac alb
+        dzm i alb
+        lac alloc
+        add [BL]
+        dac alz
+        lac alb
+        add [BSZ]
+        dac alp
+        lac alz
+        dac i alp
+        idx alp
+        dzm i alp
+        idx alp
+        dzm i alp
+        idx alp
+        lac alloc
+        sza i                   // skip if it has limbs
+        jmp al2
+        cma
+        dac alk
+al1,    dzm i alp
+        idx alp
+        isp alk
+        jmp al1
+al2,    lac alb
+        add alz
+        dac ptop
+        lac alb
+alX,    jmp .
+
+// copyv -- copy a block, its room already found.
+// Entry: AC = the block.
+// Exit: AC = the copy.
+// IO is preserved.  Called via jda.
+copyv,  0
+        dap cvX
+        GETF(copyv, BN, cvn)
+        lac cvn
+        jda alloc
+        dac cvb
+        GETF(copyv, BSG, cvt)
+        PUTF(cvb, BSG, cvt)
+        PUTF(cvb, BN, cvn)
+        lac cvn
+        sza i                   // skip unless zero
+        jmp cv2
+        lac copyv
+        add [BL]
+        dac mvf
+        lac cvb
+        add [BL]
+        dac mvt
+        lac cvn
+        dac mvn
+        jda move
+cv2,    lac cvb
+cvX,    jmp .
+
+// norm -- set a block's limbs used, its size's less the zero limbs at the
+// top, and with none its sign 0.
+// Entry: AC = the block.
+// AC is clobbered, IO is preserved.  Called via jda.
+norm,   0
+        dap nzX
+        GETF(norm, BSZ, nzn)
+        lac nzn
+        sub [BL]
+        dac nzn
+        lac norm
+        add [BL-1]
+        add nzn
+        dac nzp
+nz1,    lac nzn
+        sza i                   // skip if a limb is left
+        jmp nz2
+        lac i nzp
+        sza                     // skip if zero
+        jmp nz3
+        lac nzn
+        sub [1]
+        dac nzn
+        lac nzp
+        sub [1]
+        dac nzp
+        jmp nz1
+nz2,    PUTF(norm, BSG, nzn)
+nz3,    PUTF(norm, BN, nzn)
+nzX,    jmp .
+
+// mcmp -- compare |mx| with |my|.
+// Exit: AC = -1, 0 or 1 as |mx| is less, equal or greater.
+// IO is preserved.  Called via jda.
+mcmp,   0
+        dap mcX
+        GETF(mx, BN, mcn)
+        GETF(my, BN, mct)
+        lac mcn
+        sub mct
+        sza                     // skip if as long
+        jmp mc8
+        lac mcn
+        sza i                   // skip unless both are zero
+        jmp mcX
+        lac mx
+        add [BL-1]
+        add mcn
+        dac mcp
+        lac my
+        add [BL-1]
+        add mcn
+        dac mcq
+mc1,    lac i mcp
+        sub i mcq
+        sza                     // skip if the limbs are equal
+        jmp mc8
+        lac mcp
+        sub [1]
+        dac mcp
+        lac mcq
+        sub [1]
+        dac mcq
+        lac mcn
+        sub [1]
+        dac mcn
+        sza                     // skip after the low limb
+        jmp mc1
+        jmp mcX
+mc8,    sma                     // skip if less
+        jmp mc9
+        law i 1
+        jmp mcX
+mc9,    law 1
+mcX,    jmp .
+
+// mset -- set the limb loops' words for mx, my and mr.
+// Exit: mxp, myp the addresses of mx's and my's limbs, mxn, myn their counts;
+// mrp the address of mr's limbs, mrk the negative of their count.
+// AC is clobbered, IO is preserved.  Called via jda.
+mset,   0
+        dap msX
+        GETF(mx, BN, mxn)
+        GETF(my, BN, myn)
+        lac mx
+        add [BL]
+        dac mxp
+        lac my
+        add [BL]
+        dac myp
+        lac mr
+        add [BL]
+        dac mrp
+        GETF(mr, BSZ, mrk)
+        lac mrk
+        sub [BL]
+        cma
+        dac mrk
+msX,    jmp .
+
+// madd -- add |mx| and |my| into mr's limbs, at least one more than the
+// longer's.
+// AC is clobbered, IO is preserved.  Called via jda.
+madd,   0
+        dap maX
+        jda mset
+        dzm mcy
+ma1,    lac mcy
+        dac mac
+        lac mxn
+        sza i                   // skip if mx has a limb left
+        jmp ma2
+        lac i mxp
+        add mac
+        dac mac
+        idx mxp
+        lac mxn
+        sub [1]
+        dac mxn
+ma2,    lac myn
+        sza i                   // skip if my has a limb left
+        jmp ma3
+        lac i myp
+        add mac
+        dac mac
+        idx myp
+        lac myn
+        sub [1]
+        dac myn
+ma3,    dzm mcy
+        lac mac
+        sub [0d10000]
+        spa                     // skip if it reached 10000
+        jmp ma4
+        dac mac
+        law 1
+        dac mcy
+ma4,    lac mac
+        dac i mrp
+        idx mrp
+        isp mrk
+        jmp ma1
+maX,    jmp .
+
+// msub -- subtract |my| from |mx|, |mx| >= |my|, into mr's limbs, as many
+// as mx's.
+// The words are never -0, since a limb less an equal limb gives +0.
+// AC is clobbered, IO is preserved.  Called via jda.
+msub,   0
+        dap mbX
+        jda mset
+        lac mxn
+        sza i                   // skip unless mx is zero
+        jmp mbX
+        dzm mcy
+mb1,    lac i mxp
+        sub mcy
+        dac mac
+        idx mxp
+        lac myn
+        sza i                   // skip if my has a limb left
+        jmp mb2
+        lac mac
+        sub i myp
+        dac mac
+        idx myp
+        lac myn
+        sub [1]
+        dac myn
+mb2,    dzm mcy
+        lac mac
+        sma                     // skip if a borrow is needed
+        jmp mb3
+        add [0d10000]
+        dac mac
+        law 1
+        dac mcy
+mb3,    lac mac
+        dac i mrp
+        idx mrp
+        isp mrk
+        jmp mb1
+mbX,    jmp .
+
+// mmul -- multiply |mx| by |my| into mr's limbs, zeroed, as many as both's.
+// Each limb pair's product is made by mul and split at 10000 by div, the limb
+// below plus the carry added by red.
+// AC and IO are clobbered.  Called via jda.
+mmul,   0
+        dap muX
+        GETF(mx, BN, mxn)
+        GETF(my, BN, myn)
+        lac mxn
+        sza i                   // skip unless mx is zero
+        jmp muX
+        lac myn
+        sza i                   // skip unless my is zero
+        jmp muX
+        lac mx
+        add [BL]
+        dac mxp
+        lac mr
+        add [BL]
+        dac mrb
+        lac mxn
+        cma
+        dac mik
+mu1,    lac i mxp
+        dac mai
+        sza i                   // skip unless the limb is zero
+        jmp mu4
+        lac mrb
+        dac mrp
+        lac my
+        add [BL]
+        dac myp
+        lac myn
+        cma
+        dac mjk
+        dzm mcy
+mu2,    lac mai
+        mul i myp
+        div [0d10000]
+        hlt                     // never reached, the quotient is under 10000
+        dac mq
+        dio mac
+        lac mac
+        add i mrp
+        add mcy
+        jda red
+        dac i mrp
+        lac mq
+        dac mcy
+        idx mrp
+        idx myp
+        isp mjk
+        jmp mu2
+        lac mcy
+        dac i mrp
+mu4,    idx mxp
+        idx mrb
+        isp mik
+        jmp mu1
+muX,    jmp .
+
+// red -- reduce a value under 40000 below 10000, mq gaining 1 for each 10000.
+// Entry: AC = the value.
+// Exit: AC = the limb.
+// IO is preserved.  Called via jda.
+red,    0
+        dap rdX
+rd1,    lac red
+        sub [0d10000]
+        spa                     // skip if 10000 or more
+        jmp rd2
+        dac red
+        idx mq
+        jmp rd1
+rd2,    lac red
+rdX,    jmp .
+
+// smul -- multiply smn limbs, at least 1, from smx by smf, under 10000, into
+// smy, with the carry in one more limb.
+// AC and IO are clobbered.  Called via jda.
+smul,   0
+        dap smX
+        lac smn
+        cma
+        dac smk
+        dzm mcy
+sm1,    lac i smx
+        mul smf
+        div [0d10000]
+        hlt                     // never reached, the quotient is under 10000
+        dac mq
+        dio mac
+        lac mac
+        add mcy
+        jda red
+        dac i smy
+        lac mq
+        dac mcy
+        idx smx
+        idx smy
+        isp smk
+        jmp sm1
+        lac mcy
+        dac i smy
+smX,    jmp .
+
+// sdiv -- divide sdn limbs from sdx by sdd, one limb, into the limbs from sdq.
+// Each step's dividend, rem*10000 + limb, is split as for dl2, rem*10000 by
+// sdd, then its remainder plus the limb.
+// Exit: AC = the remainder.
+// IO is clobbered.  Called via jda.
+sdiv,   0
+        dap sdX
+        dzm sdr
+        lac sdn
+        sza i                   // skip if a limb is there
+        jmp sd9
+        lac sdx
+        add sdn
+        sub [1]
+        dac sdp
+        lac sdq
+        add sdn
+        sub [1]
+        dac sdo
+        lac sdn
+        cma
+        dac sdk
+sd1,    lac sdr
+        mul [0d10000]
+        div sdd
+        hlt                     // never reached, rem < sdd
+        dac sdq1
+        dio sdt
+        lac sdt
+        add i sdp
+        dac sdt
+        lio sdt
+        cla
+        scl 1s
+        div sdd
+        hlt                     // never reached, the dividend is under 20000
+        dio sdr
+        add sdq1
+        dac i sdo
+        lac sdp
+        sub [1]
+        dac sdp
+        lac sdo
+        sub [1]
+        dac sdo
+        isp sdk
+        jmp sd1
+sd9,    lac sdr
+sdX,    jmp .
+
+// mulad -- multiply nslot's number by radix and add nud, a limb more at the
+// top when a carry is left.
+// The block is the pool's last, so it grows in place.
+// The room may compact the pool, which keeps it last and sets nslot.
+// Exit: a skip unless there was no room.
+// AC and IO are clobbered.  Called via jda.
+mulad,  0
+        dap mdX
+        GETF(nslot, BN, mdn)
+        lac nud
+        dac mcy
+        lac mdn
+        sza i                   // skip if a limb is there
+        jmp md3
+        cma
+        dac mdk
+        lac nslot
+        add [BL]
+        dac mdp
+md1,    lac i mdp
+        mul radix
+        div [0d10000]
+        hlt                     // never reached, the quotient is under 10
+        dac mq
+        dio mac
+        lac mac
+        add mcy
+        jda red
+        dac i mdp
+        lac mq
+        dac mcy
+        idx mdp
+        isp mdk
+        jmp md1
+md3,    lac mcy
+        sza i                   // skip if a carry is left
+        jmp md9
+        law 1
+        jda room
+        jmp mdX
+        lac nslot
+        add [BSZ]
+        dac mdp
+        idx i mdp
+        lac nslot
+        add [BN]
+        dac mdp
+        idx i mdp
+        add nslot
+        add [BL-1]
+        dac mdp
+        lac mcy
+        dac i mdp
+        idx ptop
+md9,    idx mdX
+mdX,    jmp .
+
+// pent -- print a block as an entry, "(n) value", n in pdep, and a new line.
+// Entry: AC = the block.
+// AC and IO are clobbered.  Called via jda.
+pent,   0
+        dap peX
+        law '('
+        jda pchw
+        dzm pzf
+        lac pdep
+        jda plimb
+        law ')'
+        jda pchw
+        law 040
+        jda pchw
+        lac pent
+        jda pval
+        law 012
+        jda putc
+        dzm col
+peX,    jmp .
+
+// pval -- print a block's value in decimal, a - before a negative one.
+// Entry: AC = the block.
+// AC and IO are clobbered.  Called via jda.
+pval,   0
+        dap pvX
+        GETF(pval, BSG, pvt)
+        lac pvt
+        sza i                   // skip if negative
+        jmp pv1
+        law '-'
+        jda pchw
+pv1,    GETF(pval, BN, pvn)
+        lac pvn
+        sza                     // skip if zero
+        jmp pv2
+        law '0'
+        jda pchw
+        jmp pvX
+pv2,    lac pval
+        add [BL-1]
+        add pvn
+        dac pvp
+        dzm pzf
+pv3,    lac i pvp
+        jda plimb
+        law 1
+        dac pzf
+        lac pvp
+        sub [1]
+        dac pvp
+        lac pvn
+        sub [1]
+        dac pvn
+        sza                     // skip after the low limb
+        jmp pv3
+pvX,    jmp .
+
+// plimb -- print a limb, under 10000, as four digits when pzf is nonzero,
+// else without its leading zeros.
+// Entry: AC = the limb.
+// AC and IO are clobbered.  Called via jda.
+plimb,  0
+        dap plX
+        lac plimb
+        dac plv
+        law dvtab
+        dac plp
+        lac pzf
+        dac plz
+pl1,    lac plp
+        sad [dvtab+3]           // skip unless the units
+        dac plz                 // the units' digit is always printed
+        lio plv
+        cla
+        scl 1s
+        div i plp
+        hlt                     // never reached, the quotient is under 10
+        dio plv
+        dac pld
+        sza                     // skip if a 0
+        jmp pl2
+        lac plz
+        sza i                   // skip if 0s are printed
+        jmp pl3
+pl2,    law 1
+        dac plz
+        lac pld
+        add ['0']
+        jda pchw
+pl3,    idx plp
+        sas [dvtab+4]           // skip at the table's end
+        jmp pl1
+plX,    jmp .
+dvtab,  0d1000; 0d100; 0d10; 1  // plimb's divisors, a digit each
+
+// pchw -- put a character, a new line and five blanks first when the line
+// already holds LINEW.
+// Entry: AC = the character.
+// AC and IO are clobbered.  Called via jda.
+pchw,   0
+        dap pwX
+        lac col
+        sas [LINEW]             // skip if the line is full
+        jmp pw1
+        law 012
+        jda putc
+        law i 5
+        dac pwk
+pw2,    law 040
+        jda putc
+        isp pwk
+        jmp pw2
+        law 5
+        dac col
+pw1,    lac pchw
+        jda putc
+        idx col
+pwX,    jmp .
+
+// getch -- get the next character, the one held back first.
+// Exit: a skip with AC = the character; no skip at the end of the input.
+// IO is clobbered.  Called via jda.
+getch,  0
+        dap ghX
+        lac pbf
+        sza i                   // skip if a character is held back
+        jmp gh1
+        dzm pbf
+        idx ghX
+        lac pbc
+        jmp ghX
+gh1,    jda getc
+        jmp ghX
+        dac ght
+        idx ghX
+        lac ght
+ghX,    jmp .
+
+// ungetch -- hold a character back for getch.
+// Entry: AC = the character.
+// AC and IO are preserved.  Called via jda.
+ungetch, 0
+        dap ugX
+        lac ungetch
+        dac pbc
+        law 1
+        dac pbf
+        lac pbc
+ugX,    jmp .
+
+mpdown, ascii "Out of pushdown.\n"
+mnosp,  ascii "Out of space.\n"
+mqo,    ascii "? ("
+mqc,    ascii ")\n"
+htab,   h1; h2; h3; h4; h5; h6; h7; h8; h9; 0
+h1,     ascii "number  pushed; a leading 0 is octal\n"
+h2,     ascii "+ - * / %  the top two replaced by the result\n"
+h3,     ascii "sx  the top popped into register x\n"
+h4,     ascii "lx  register x pushed\n"
+h5,     ascii "d   the top pushed again\n"
+h6,     ascii "p   the top printed\n"
+h7,     ascii "f   all popped and printed\n"
+h8,     ascii "r   all popped\n"
+h9,     ascii "q   exit\n"
+
+// The words.
+sp,     0                       // the values on the stack
+pbf,    0                       // nonzero while getch has a character held back
+pbc,    0
+col,    0                       // the printed line's characters
+pbot,   0                       // the pool's bottom and top
+ptop,   0
+gop,    0
+gok,    0
+ch,     0                       // the command's character
+ech,    0
+nslot,  0                       // the number being read
+radix,  0
+nud,    0
+nueo,   0
+rslot,  0                       // the register's word
+rch,    0
+pdep,   0                       // the depth printed
+hp,     0
+ftmp,   0                       // GETF's and PUTF's
+fres,   0
+ba,     0                       // ldab's
+bb,     0
+na,     0
+nb,     0
+sga,    0
+sgb,     0
+bflip,  0
+rsg,    0                       // the result's sign
+adm,    0
+mr,     0                       // the result block and the operands
+mx,     0
+my,     0
+lbt,    0
+tbt,    0
+nvt,    0
+put,    0
+pft,    0
+cps,    0                       // cmpct's
+cpd,    0
+cpt,    0
+cpz,    0
+cpo,    0
+mvf,    0                       // move's
+mvt,    0
+mvn,    0
+mvk,    0
+alb,    0                       // alloc's
+alz,    0
+alp,    0
+alk,    0
+cvn,    0                       // copyv's
+cvb,    0
+cvt,    0
+nzn,    0                       // norm's
+nzp,    0
+mcn,    0                       // mcmp's
+mct,    0
+mcp,    0
+mcq,    0
+mxn,    0                       // the limb loops'
+myn,    0
+mxp,    0
+myp,    0
+mrp,    0
+mrk,    0
+mrb,    0
+mik,    0
+mjk,    0
+mai,    0
+mcy,    0
+mac,    0
+mq,     0
+smx,    0                       // smul's
+smy,    0
+smn,    0
+smf,    0
+smk,    0
+sdx,    0                       // sdiv's
+sdn,    0
+sdq,    0
+sdd,    0
+sdr,    0
+sdp,    0
+sdo,    0
+sdk,    0
+sdq1,   0
+sdt,    0
+mdn,    0                       // mulad's
+mdk,    0
+mdp,    0
+dvq,    0                       // opdiv's
+dvr,    0
+dvrv,   0
+dvt,    0
+dvf,    0
+dvu,    0
+dvv,    0
+dvqn,   0
+dvtop,  0
+dvjk,   0
+dvuj,   0
+dvqj,   0
+dvph,   0
+dvhi,   0
+dvlo,   0
+dvqh,   0
+dvq1,   0
+dvbr,   0
+dvpl,   0
+dvap,   0
+pvt,    0                       // pval's and plimb's
+pvn,    0
+pvp,    0
+pzf,    0
+plv,    0
+plp,    0
+plz,    0
+pld,    0
+pwk,    0
+ght,    0
+
+#include "bio.ac"
+        constants
+stk,                            // the stack's slots, the bottom first
+        .+STKMX/
+reg,                            // the registers' words, one per character
+        .+0400/
+pool,                           // the values' blocks, to POOLE
+dcE,
+assert dcE <= 05000, "room for the pool"
+start 020000

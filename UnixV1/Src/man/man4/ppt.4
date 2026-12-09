@@ -1,0 +1,57 @@
+.pa 1
+.he '11/3/71''/DEV/PPT (IV)'
+.ti 0
+NAME		ppt  --  punched paper tape
+.sp
+.ti 0
+SYNOPSIS	--
+.sp
+.ti 0
+DESCRIPTION	ppt
+refers to the paper tape reader or punch,
+depending on whether it is read or written.
+
+When ppt is opened for writing, a 100-character leader
+is punched.
+Thereafter each byte written is punched on
+the tape, its low 8 bits, except that null characters
+are not punched.
+When the file is closed, a 100-character trailer is punched.
+
+When ppt is read,
+requests to read cause the characters read
+to be passed back to the program,
+blank tape (null characters) skipped.
+End-of-file is generated when the tape runs out,
+that is, when no character comes for two seconds.
+
+Seek calls for this file are meaningless
+and are effectively ignored
+(however, the read/write pointers are maintained
+and an arbitrary sequence of reads or writes intermixed
+with seeks will give apparently correct results
+when checked with tell).
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	--
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		Previously,
+there were separate special files for ASCII tape
+(which caused null characters to be suppressed)
+and binary tape
+(which used a blocked format with checksums).
+These notions were conceptually quite attractive,
+but they were discarded to save space in the system.
+.sp
+The reader and the punch are run by polling, a character
+at a time: while one is in use, no other process runs.
+.sp
+.ti 0
+OWNER		ken, dmr

@@ -1,0 +1,46 @@
+.pa 1
+.he '12/6/26''SYS RMDIR (II)'
+.ti 0
+NAME		rmdir  --  remove a directory
+.sp
+.ti 0
+SYNOPSIS	sys	rmdir; name	" rmdir = 33
+.sp
+.ti 0
+DESCRIPTION	rmdir removes the directory name, a path name, short or
+long, as in open.
+The directory must be empty: its only entries its "."
+and a ".." naming the directory name was found in.
+Its blocks and i-node are freed, its parent loses the
+link its ".." gave, and its entry in the parent goes.
+.sp
+rmdir may be invoked by any user with write
+access to the directory that holds it.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	mkdir, unlink, rmdir (I)
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776)
+if name does not exist or is not a directory,
+if one of the necessary directories
+does not exist or is unreadable,
+if the user may not write the directory that holds it,
+if the directory is not empty,
+or if name ends in "." or "..", is the root,
+or is a mounted device's root or the directory
+it is mounted on.
+.sp
+.ti 0
+BUGS		V1 had no rmdir call;
+its rmdir command was the super-user's,
+as unlink of a directory still is.
+.sp
+A directory that is some process's
+current directory is removed all the same.
+.sp
+.ti 0
+OWNER		--

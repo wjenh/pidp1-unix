@@ -1,0 +1,58 @@
+.pa 1
+.he '12/6/26''SYS CAPT (II)'
+.ti 0
+NAME		capt  --  capture the display
+.sp
+.ti 0
+SYNOPSIS	(list address in AC)
+.br
+sys	capt	" capt = 23
+.sp
+.ti 0
+DESCRIPTION	capt starts the Type 340 display
+on the display list at the address in AC,
+in the caller's own bank, and keeps it running:
+each time the list stops, at its halt
+or at an edge violation, it is started again
+from its first word at the next clock tick,
+every 32 milliseconds,
+so at most 31 frames a second.
+A capt takes the display from any process that held it;
+rele, or the process's exit, stops it.
+AC returns as the caller left it.
+.sp
+While the process holds the display,
+words 4 to 7 of its bank are its display words:
+.sp
+.in +3
+4: the console's sense switches 1 to 6
+in the right six bits (switch 1 is 040, switch 6 is 01),
+renewed at each tick;
+and bit 0 (0400000), set at a light pen hit.
+The program clears bit 0 when it has taken the hit.
+.sp
+5: the address in the bank of the list word the pen hit.
+.sp
+6 and 7: the hit's x and y, in screen coordinates.
+.in -3
+.sp
+A later hit before the program clears bit 0
+overwrites words 5 to 7.
+After a hit the list goes on with the pen off,
+until its next parameter word turns it on.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	rele, sysloc, exit, display (IV)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		The list may not use the 340's jump, save or deposit:
+their 13-bit addresses reach banks 0 and 1 only.
+.sp
+.ti 0
+OWNER		ken, dmr

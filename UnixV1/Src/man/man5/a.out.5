@@ -1,0 +1,99 @@
+.pa 1
+.he '12/6/26''A.OUT (V)'
+.ti 0
+NAME		a.out  --  assembler output
+.sp
+.ti 0
+SYNOPSIS	--
+.sp
+.ti 0
+DESCRIPTION	a.out
+is the output file of the assembler as,
+and of as1, which makes a PDP-1 program of as's output.
+as writes two other files beside it:
+n.out, the symbol table,
+and a.rel, which as1 reads.
+.sp
+as's a.out has no header.
+Word n of the file is the word assembled at location n,
+relocatable values having ".." added:
+4096 (010000), where 1970's PDP-7 ran a program,
+unless the program sets "..".
+With ".." 4096 these are PDP-7 words, which the PDP-1 cannot run:
+as1 makes the program from them.
+A B program is assembled behind /etc/bop.s,
+whose first line sets ".." to 0
+and whose names are the PDP-1's instructions,
+so its a.out runs as as writes it.
+.sp
+as1, with no argument, reads a.out, a.rel and n.out
+in the current directory,
+writes the PDP-1 program over a.out
+and its addresses over n.out,
+and removes a.rel.
+.sp
+The program as1 makes is the image of a bank, from word 0
+to its last word stored:
+.sp
+.nf
+.in +3
+0         a jmp to the program's start
+1-3       zero
+4-7       the display's words (display (IV))
+010-017   the program's 010-017
+020-023   words as1's code keeps
+0100-0107 the system call frame
+0110-     returns, constants, the program
+.in -3
+.fi
+.sp
+exec reads it into the process's bank from word 0
+and starts it at word 0;
+the file must be executable (chmod (I)) and not empty.
+Word 0107 says how the program counts in
+read, write, seek and tell:
+0 in words, as as1's programs and B's do;
+1 in bytes, as the system's commands do.
+.sp
+n.out is a list of 6-word entries, one for each symbol:
+four words of name, two characters a word;
+a type, 0 absolute, 1 relocatable, 3 undefined;
+and the value, without "..".
+In the n.out as1 writes, a relocatable value is its
+PDP-1 address.
+.sp
+a.rel begins with six words:
+pass 2's error count, the number of files assembled,
+the value of ".." at the end,
+4, a count of differences of places the assembler
+could not keep, and 0.
+The files' names follow from word 6, four words each.
+From word 64 it holds four words for each word of a.out,
+at 64 + 4 x its location:
+its flags (relocatable, and how its value was made)
+and its line, its file and the entry of its first name in n.out,
+and the values the word was made from.
+as1 makes a program only from an a.rel whose pass 2 found
+no error and whose ".." was 4096.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	as (I), as1 (I), b (I), db (I), nm (I), un (I),
+exec (II), core (V)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		This is 1970's a.out, not V1's:
+it has no header and no symbols,
+which are in n.out,
+and a program takes two steps, as and then as1.
+.sp
+A program as1 makes counts words in read, write, seek and tell,
+where the system's commands count bytes.
+.sp
+.ti 0
+OWNER		dmr

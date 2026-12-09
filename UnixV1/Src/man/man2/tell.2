@@ -1,0 +1,55 @@
+.pa 1
+.he '12/6/26''SYS TELL (II)'
+.ti 0
+NAME		tell -- get file pointer
+.sp
+.ti 0
+SYNOPSIS	(file descriptor in AC)
+.br
+sys	tell; offset; ptrname	" tell = 8
+.br
+(value returned in AC)
+.sp
+.ti 0
+DESCRIPTION	The file descriptor
+refers to an open file.
+The value returned in AC is one of:
+.sp
+.in +3
+if ptrname is 0,
+the value returned is offset;
+.sp
+if ptrname is 1,
+the value is offset less the current pointer;
+.sp
+if ptrname is 2,
+the value returned is
+offset less the number of bytes in the file.
+.in -3
+.sp
+ptrname 3, 4 and 5 are 0, 1 and 2 with offset in blocks
+of 128 bytes, and any other ptrname is taken as 2,
+as in seek.
+The values are bytes;
+a program as1 makes counts them in words.
+On a device's special file
+every ptrname counts in blocks, as in seek.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	seek
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776)
+if the file descriptor is unknown, or is a pipe's end.
+.sp
+.ti 0
+BUGS		The value is offset less the place ptrname names,
+as 1970's tell gave it,
+where V1's was the place plus offset.
+An error's -1 cannot be told from a value of -1.
+.sp
+.ti 0
+OWNER		ken, dmr

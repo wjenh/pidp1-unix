@@ -1,0 +1,308 @@
+who
+// who [file] -- type each user logged in, from /tmp/utmp, as V1's who (I).
+// login writes /tmp/utmp and init clears it.
+// A line a slot, in the file's order, the terminals', holds the name, eight
+// characters as the slot keeps it, space-padded, then "ttyN", a blank, and
+// the login time as ls -l types a time, "Mmm dd hh:mm:ss" (ls.am1's
+// ptime), Gregorian from 2000.
+// A slot whose name is empty is passed over.
+// The manual is silent on an argument.
+// V1's binary reads the file it names in place of /tmp/utmp, a line a slot,
+// an empty name as eight blanks, the terminal's character without "tty",
+// and so does this, with the first argument only.
+// "?", V1's binary's message, is typed for a file it cannot open.
+// A byte-unit program (FRUNIT, unixsys.ah), in /bin.
+//
+// 30-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times theirs.
+// With one, its slot is the file's.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sad [1]                 // skip unless no argument
+        jmp w0
+        lac ap
+        add [5]
+        dac fslot
+        law 1
+        dac alt
+w0,     cal SYSOPEN
+fslot,  unm
+        0
+        spa                     // skip unless refused
+        jmp err
+        dac fd
+
+// A slot of 16 bytes at a time, the name's four words, the terminal's
+// character in the fifth's high half, the time in the sixth and seventh,
+// the high word first.
+w1,     lac fd
+        cal SYSREAD
+        rec
+        020
+        sma sza i               // skip while slots come
+        jmp done
+        lac rec
+        sza                     // skip if the name is empty
+        jmp w2
+        lac alt
+        sza i                   // skip unless /tmp/utmp
+        jmp w1
+        law mblank
+        jda puts
+        jmp w3
+w2,     law rec
+        dac p
+        law i 4
+        dac k
+w2a,    lac i p
+        rar 9s
+        and [0777]
+        jda putc
+        lac i p
+        and [0777]
+        jda putc
+        idx p
+        isp k
+        jmp w2a
+w3,     lac alt
+        sza                     // skip if /tmp/utmp
+        jmp w4
+        law mtty
+        jda puts
+w4,     lac rec+4
+        rar 9s
+        and [0777]
+        jda putc
+        law 040
+        jda putc
+        jda ptime
+        law 012
+        jda putc
+        jmp w1
+
+done,   jda flush
+        cal SYSEXIT
+err,    law mq
+        jda puts
+        jda flush
+        cal SYSEXIT
+
+// ptime -- type the slot's time as V1's ctime prints it, "Mmm dd hh:mm:ss".
+// The seconds since 2000 are divided into days and the second of the day,
+// and the days walked through the years and months, Gregorian, as
+// ls.am1's ptime.
+// AC and IO are clobbered.  Called via jda.
+ptime,  0
+        dap ptX
+// The 36 bits as div takes them, as the kernel's time.ac does.
+// The high word is doubled with the low word's top bit, and the low 17
+// bits shifted left one.
+        lac rec+6
+        ral 1s
+        and [1]
+        dac t
+        lac rec+5
+        ral 1s
+        ior t
+        dac t
+        lac rec+6
+        and [0377777]
+        ral 1s
+        lia
+        lac t
+        div [0d86400]
+        jmp pt0                 // past 17 bits of days, never set, so as 0
+        dac tdays
+        dio tsod
+        jmp pt1
+pt0,    dzm tdays
+        dzm tsod
+// The year, its length taken off while the days pass it.
+pt1,    dzm ty
+py1,    jda ylen
+        dac t
+        lac tdays
+        sub t
+        spa                     // skip if past this year
+        jmp pmo
+        dac tdays
+        idx ty
+        jmp py1
+// The month likewise, February 29 days in a leap year.
+pmo,    dzm tm
+        jda ylen
+        sub [0d365]
+        dac tleap
+pm9,    lac tm
+        add [mlen]
+        dac p
+        lac i p
+        dac t
+        lac tm
+        sas [1]                 // skip if February
+        jmp pm10
+        lac t
+        add tleap
+        dac t
+pm10,   lac tdays
+        sub t
+        spa                     // skip if past this month
+        jmp pm11
+        dac tdays
+        idx tm
+        jmp pm9
+// "Mmm dd hh:mm:ss"
+pm11,   lac tm
+        add tm
+        add tm
+        add [mnam]
+        dac p
+        law i 3
+        dac k
+pm12,   lac i p
+        jda putc
+        idx p
+        isp k
+        jmp pm12
+        law 040
+        jda putc
+        lac tdays
+        add [1]
+        jda p2b
+        law 040
+        jda putc
+        lio tsod
+        cla
+        scl 1s
+        div [0d3600]
+        hlt                     // never, as the quotient fits
+        dio tsod
+        jda p2z
+        law ':'
+        jda putc
+        lio tsod
+        cla
+        scl 1s
+        div [0d60]
+        hlt
+        dio tsod
+        jda p2z
+        law ':'
+        jda putc
+        lac tsod
+        jda p2z
+ptX,    jmp .
+
+// ylen -- the days of the year ty after 2000, 366 in a leap year,
+// Gregorian.
+// 2000 is a multiple of 400, so ty's remainders are the year's.
+// Exit: AC = the days.
+// IO is clobbered.  Called via jda.
+ylen,   0
+        dap ylX
+        lac ty
+        and [3]
+        sza                     // skip if a multiple of 4
+        jmp yl5
+        lio ty
+        cla
+        scl 1s
+        div [0d100]
+        hlt                     // never, as the quotient fits
+        dio t
+        lac t
+        sza                     // skip if a multiple of 100
+        jmp yl6
+        lio ty
+        cla
+        scl 1s
+        div [0d400]
+        hlt
+        dio t
+        lac t
+        sza                     // skip if a multiple of 400
+        jmp yl5
+yl6,    law 0d366
+        jmp ylX
+yl5,    law 0d365
+ylX,    jmp .
+
+// p2b -- type a number from 0 to 99 in AC in two places, a leading 0 as a
+// blank.
+// p2z -- the same, a leading 0 as "0".
+// AC and IO are clobbered.  Called via jda.
+p2b,    0
+        dap p2bX
+        lio p2b
+        cla
+        scl 1s
+        div [012]
+        hlt                     // never, as the quotient fits
+        dio t2
+        sza i                   // skip unless the tens are 0
+        jmp p2b1
+        add ['0']
+        jmp p2b2
+p2b1,   law 040
+p2b2,   jda putc
+        lac t2
+        add ['0']
+        jda putc
+p2bX,   jmp .
+p2z,    0
+        dap p2zX
+        lio p2z
+        cla
+        scl 1s
+        div [012]
+        hlt                     // never, as the quotient fits
+        dio t2
+        add ['0']
+        jda putc
+        lac t2
+        add ['0']
+        jda putc
+p2zX,   jmp .
+
+ap,     0
+alt,    0                       // 1 when a file is named in place of /tmp/utmp
+fd,     0
+p,      0
+k,      0
+t,      0
+t2,     0
+tdays,  0
+tsod,   0
+ty,     0                       // the year less 2000
+tm,     0                       // the month less 1
+tleap,  0                       // 1 in a leap year, else 0
+rec,    0; 0; 0; 0; 0; 0; 0; 0  // a slot
+mlen,   0d31; 0d28; 0d31; 0d30; 0d31; 0d30; 0d31; 0d31; 0d30; 0d31; 0d30; 0d31
+mnam,   'J'; 'a'; 'n'; 'F'; 'e'; 'b'; 'M'; 'a'; 'r'; 'A'; 'p'; 'r'
+        'M'; 'a'; 'y'; 'J'; 'u'; 'n'; 'J'; 'u'; 'l'; 'A'; 'u'; 'g'
+        'S'; 'e'; 'p'; 'O'; 'c'; 't'; 'N'; 'o'; 'v'; 'D'; 'e'; 'c'
+unm,    0400000+utxt
+utxt,   ascii "/tmp/utmp"
+mblank, ascii "        "
+mtty,   ascii "tty"
+mq,     ascii "?\n"
+
+#include "bio.ac"
+        constants
+whoE,
+assert whoE <= 07570, "below the argument block"
+start 020000

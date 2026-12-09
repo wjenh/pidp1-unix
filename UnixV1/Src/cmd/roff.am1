@@ -1,0 +1,3218 @@
+roff
+// V1's roff (I), the text formatter (V1's manual, p. 83), a port of the s2
+// binary (1972), routine by routine, from its disassembly.
+// It does what the binary does, its quirks with it, but where the manual
+// decides.
+// roff [+n] [-n] [=] name ... reads the files in turn as one document,
+// formatted by its request lines (a line starting with the control
+// character, "." at first), and prints it on the standard output.
+// +n starts the printing at page n, -n ends the run after page n, and =
+// waits for a character typed after each page.
+// A file not found is passed over, as the manual says, where the binary
+// ended the run.
+// While roff runs, others may not write on the user's terminal (its
+// special file loses others' write, put back at the end).
+// Titles and macro bodies are kept in /tmp/rtma, or the next of rtmb to
+// rtmz not there, read back through a one-block buffer.
+// Hyphenation takes suffixes from /etc/suftab and scores letter pairs from
+// the binary's digram tables.
+// The tables are kept at the end of /etc/suftab, past V1's bytes, the bank
+// having no room for them, laid by letter pair, and the pairs read are
+// kept in a cache.
+// The interrupt key ends the run, the terminal put back and the temporary
+// file removed, but at an = pause, where it goes on.
+// Values are the binary's 16-bit ones in 18-bit ones' complement words.
+// No -0 arises (a sub or add never gives it here), and a number typed past
+// 32,767 is not cut to 16 bits.
+// The EAE's MQ, where the binary kept a product or a quotient in it, is a
+// word, mq or the result.
+// Buffers hold a character a word; the files are read and written two to
+// a word, the high half first.
+// Routines keep the binary's names, shortened.
+// A byte-unit program, in /usr/bin.
+//
+// 04-Dec-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define LBUFN   0454            // the line buffer's characters, 300
+#define WBUFN   0144            // the word buffer's, 100
+#define NTAB    024             // the tab stops kept, 20; more are ignored
+#define NMAC    5               // macro calls nested at most
+#define NMACS   012             // macros defined at most, 10
+#define BLKB    0100            // the block buffer's bytes, 64
+#define RQEND   0777776         // the request table's end, its value word
+#define DTHR    0240            // the digram score that marks a hyphen
+// The digram tables in /etc/suftab, after V1's 2,082 bytes, laid by letter
+// pair.
+// Pair x, y (0 for "a") is at DPAIR + 2 * (26x + y), its first byte hxx in
+// the high 4 bits and xhx in the low, its second xxh and bxxh; 676 pairs,
+// to 3,434.
+// bxh, one row, is in the program (bxht).
+// The tables' names for dtab are, each but bxh and bxxh, the place of its 4
+// bits in a pair's cache entry.
+#define DPAIR   04042
+#define XXH     0
+#define XHX     4
+#define HXX     010
+#define BXXH    1
+#define BXH     2
+#define NPC     0100            // the pair cache's entries, 64, all the room
+                                // left (dz5's ral 6s is 12 less its log 2)
+
+// DEC -- a word lessened by one, AC the result.
+#define DEC(x)  law i 1; add x; dac x
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+
+// main -- the main loop, a line at a time, a request when it starts with
+// the control character, else text.
+main,   dzm eol
+        jda getch
+        sad cc
+        jmp main1
+        dac pushb
+        jda textln
+        jmp main
+main1,  jda reqst
+        jda skipln
+        jmp main
+
+// finish -- the end of the input, the last line printed, the page ended,
+// the output written.
+finish, jda brk
+        jda eject
+        jda flush
+
+// done -- the end of the run, and the interrupt key's handler.
+// Interrupts are turned off, the terminal's mode put back and the
+// temporary file removed.
+// What is kept to print is lost, as the binary's.
+done,   cal SYSINTR
+        0
+        lac tmode
+        sza i                   // skip if the terminal's mode was taken
+        jmp done1
+        cal SYSCHMOD
+        tnm
+done1,  cal SYSUNLINK
+        tslot
+        cal SYSEXIT
+
+// getch -- a character of the input, one pushed back, the line's end again
+// once it is read, else the next with its escapes, \x by bsltb and ESC x
+// by esctb.
+// The column counts each character's width, from 0 at a line's start.
+// AC is the character, IO is clobbered.  Called via jda.
+getch,  0
+        dap ghX
+        lac pushb
+        sza i                   // skip if a character is pushed back
+        jmp gh1
+        dzm pushb
+        jmp ghX
+gh1,    lac eol
+        sza i                   // skip if the line's end was read
+        jmp gh2
+        law 012
+        jmp ghX
+gh2,    jda rawch
+        sas [0134]              // skip if a backslash
+        jmp gh3
+        jda rawch
+        jda lkup
+        bsltb
+        jmp gh4
+gh3,    sas [033]               // skip if an ESC
+        jmp gh4
+        jda rawch
+        jda lkup
+        esctb
+gh4,    sas [012]               // skip if the line's end
+        jmp gh5
+        idx eol
+        dzm col
+        law 012
+gh5,    dac ghc
+        jda width
+        add col
+        dac col
+        lac ghc
+ghX,    jmp .
+ghc,    0
+
+// lkup -- the second of the pair, in the table named by the word after the
+// call, whose first is the character in AC.
+// Not found, it is the character itself, or 037 in esctb, an ESC sequence
+// dropped.
+// A table is pairs, a character a word, ended by 0 and 0; its end pair
+// matches a NUL, as the binary's did.
+// AC is the result, IO is preserved.  Called via jda, one inline word.
+lkup,   0
+        dap lka
+lka,    lac .
+        dac lkt
+        dac lkp
+        idx lka
+        dap lkX
+lk1,    lac i lkp
+        sad lkup                // skip unless the character
+        jmp lk3
+        idx lkp
+        lac i lkp
+        sza i                   // skip unless the table's end
+        jmp lk2
+        idx lkp
+        jmp lk1
+lk2,    lac lkt
+        sas [esctb]             // skip if esctb
+        jmp lk4
+        law 037
+        jmp lkX
+lk3,    idx lkp
+        lac i lkp
+        jmp lkX
+lk4,    lac lkup
+lkX,    jmp .
+lkt,    0
+lkp,    0
+
+// rawch -- a character of the argument being read, the macro being read,
+// or the input files.
+// A tab becomes the tab character up to the next stop, one past the last.
+// A NUL is passed over, but in an argument, where it ends a number (the
+// binary passed NULs only while it read its arguments).
+// AC is the character, IO is clobbered.  Called via jda.
+rawch,  0
+        dap rcX
+rc0,    lac tabp
+        sma sza                 // skip unless a tab's character is owed
+        jmp rct
+        lac strp
+        sza i                   // skip if an argument is being read
+        jmp rc2
+        lac i strp
+        dac rcc
+        idx strp
+        lac rcc
+        jmp rcX
+rct,    DEC(tabp)
+        lac tc
+        jmp rcX
+rc2,    lac macp
+        sza i                   // skip if a macro is being read
+        jmp rc3
+        jda macch
+        jmp rc8
+// The input buffer, read again when it is empty or after .nx; at a file's
+// end the next file is opened.
+rc3,    lac nxflg
+        sza                     // skip unless a .nx file is to be read
+        jmp rc4
+        lac inp
+        sas inend               // skip if the buffer is empty
+        jmp rc6
+rc4,    lac infd
+        sza                     // skip if no file is open
+        jmp rc5
+rc4a,   jda nextf
+rc5,    dzm nxflg
+        lac infd
+        cal SYSREAD
+        ibuf
+        0200
+        spa                     // skip unless an error
+        jmp finish
+        sza i                   // skip unless the file's end
+        jmp rc4a
+        dac inend
+        dzm inp
+// The byte at inp.
+rc6,    lac inp
+        sar 1s
+        add [ibuf]
+        dac rcp
+        lac i rcp
+        dac rcc
+        lac inp
+        and [1]
+        sza                     // skip for a word's high half
+        jmp rc7
+        lac rcc
+        rar 9s
+        dac rcc
+rc7,    idx inp
+        lac rcc
+        and [0777]
+        sas [011]               // skip if a tab
+        jmp rc8
+// A tab, the characters to the first stop past the column, or one.
+        law 1
+        dac tabp
+        law tabs
+        dac rcp
+rc9,    lac i rcp
+        sza i                   // skip unless the stops' end
+        jmp rc0
+        sub col
+        sma sza                 // skip unless the stop is past the column
+        jmp rc10
+        idx rcp
+        jmp rc9
+rc10,   dac tabp
+        jmp rc0
+rc8,    sza i                   // skip unless a NUL
+        jmp rc0
+rcX,    jmp .
+rcc,    0
+rcp,    0
+
+// nextf -- the input file closed, and the next opened, the .nx name, else
+// the next argument; none left ends the run.
+// A file not opened is passed over.
+// AC is the descriptor, IO is clobbered.  Called via jda.
+nextf,  0
+        dap nfX
+        lac infd
+        sza i                   // skip if a file is open
+        jmp nf1
+        cal SYSCLOSE
+        dzm infd
+nf1,    lac nxflg
+        sza i                   // skip if a .nx name
+        jmp nf2
+        jda pknm
+        law nxsl
+        jmp nf3
+nf2,    DEC(argc)
+        spa                     // skip unless no argument is left
+        jmp finish
+        lac argv
+        add [4]
+        dac argv
+        sub [4]
+nf3,    dac nfn
+        cal SYSOPEN
+nfn,    0
+        0
+        spa                     // skip if it opened
+        jmp nf4
+        dac infd
+nfX,    jmp .
+nf4,    dzm nxflg
+        jmp nf1
+
+// pknm -- the .nx name, a character a word in nmbuf, packed in nxpk for
+// nxsl.
+// AC is clobbered, IO is preserved.  Called via jda.
+pknm,   0
+        dap pkX
+        law nmbuf
+        dac pkp
+        law nxpk
+        dac pkq
+pk1,    lac i pkp
+        ral 9s
+        dac i pkq
+        sza i                   // skip unless the NUL
+        jmp pkX
+        idx pkp
+        lac i pkp
+        ior i pkq
+        dac i pkq
+        lac i pkp
+        sza i
+        jmp pkX
+        idx pkp
+        idx pkq
+        jmp pk1
+pkX,    jmp .
+pkp,    0
+pkq,    0
+
+// getul -- getch, with underlining.
+// While ul lines are owed, a run of letters and digits is followed, before
+// the next other character, by as many backspaces and as many underscores.
+// AC is the character, IO is clobbered.  Called via jda.
+getul,  0
+        dap guX
+gu0,    lac ul
+        sma sza                 // skip if no lines are to be underlined
+        jmp gu1
+        jda getch
+        jmp guX
+gu1,    lac ulpend
+        sza i                   // skip if a run is being closed
+        jmp gu4
+        lac bsp
+        sma sza                 // skip unless a backspace is owed
+        jmp gu2
+        lac usc
+        sma sza                 // skip unless an underscore is owed
+        jmp gu3
+        dzm ulpend
+        jmp gu4
+gu2,    DEC(bsp)
+        law 010
+        jmp guX
+gu3,    DEC(usc)
+        law 0137
+        jmp guX
+gu4,    jda getch
+        dac guc
+        jda isaln
+        jmp gu5
+        idx bsp
+        idx usc
+        lac guc
+        jmp guX
+gu5,    lac usc
+        sma sza                 // skip unless the run has underscores owed
+        jmp gu6
+        lac guc
+        jmp guX
+gu6,    law 1
+        dac ulpend
+        lac guc
+        dac pushb
+        jmp gu0
+guX,    jmp .
+guc,    0
+
+// isaln -- a skip if the character in AC is a letter or a digit.
+// AC is clobbered, IO is preserved.  Called via jda.
+isaln,  0
+        dap iaX
+        lac isaln
+        sub ['0']
+        spa                     // skip unless below "0"
+        jmp iaX
+        sub [012]
+        spa                     // skip unless a digit
+        jmp ia1
+        lac isaln
+        jda islet
+        jmp iaX
+ia1,    idx iaX
+iaX,    jmp .
+
+// islet -- a skip if the character in AC is a letter; a character marked
+// 0200 is none.
+// AC is clobbered, IO is preserved.  Called via jda.
+islet,  0
+        dap ilX
+        lac islet
+        sub ['A']
+        spa                     // skip unless below "A"
+        jmp ilX
+        sub [032]
+        spa                     // skip unless "A" to "Z"
+        jmp il1
+        lac islet
+        sub ['a']
+        spa                     // skip unless below "a"
+        jmp ilX
+        sub [032]
+        sma                     // skip if "a" to "z"
+        jmp ilX
+il1,    idx ilX
+ilX,    jmp .
+
+// skipln -- the rest of the line read.
+// AC and IO are clobbered.  Called via jda.
+skipln, 0
+        dap slX
+sl1,    dzm pushb
+        lac eol
+        sza                     // skip until the line's end is read
+        jmp slX
+        jda getch
+        jmp sl1
+slX,    jmp .
+
+// reqst -- a request, its two letters looked up.
+// A request's routine is run, or a macro's body pushed to be read next,
+// the rest of the line read first, unless NMAC are nested already.
+// An unknown name is ignored.
+// Each request's routine is entered by a jump and returns through rqX.
+// AC and IO are clobbered.  Called via jda.
+reqst,  0
+        dap rqX
+        jda getch
+        ral 9s
+        dac rqn
+        jda getch
+        ior rqn
+        dac rqn
+        law rqtab
+        dac rqp
+rq1,    lac i rqp
+        and [0377777]
+        sad rqn                 // skip unless the name
+        jmp rq3
+        idx rqp
+        lac i rqp
+        sad [RQEND]             // skip unless the table's end
+        jmp rqX
+        idx rqp
+        jmp rq1
+rq3,    lac i rqp
+        dac rqf
+        idx rqp
+        lac i rqp
+        dac rqv
+        lac rqf
+        spa                     // skip unless a macro
+        jmp rq4
+        lac rqv
+        dap rq5
+rq5,    jmp .
+rq4,    jda skipln
+        lac mstp
+        sub [mstk+NMAC]
+        sma                     // skip if the stack has room
+        jmp rqX
+        lac macp
+        dac i mstp
+        idx mstp
+        lac rqv
+        dac macp
+rqX,    jmp .
+rqn,    0
+rqp,    0
+rqf,    0
+rqv,    0
+
+// skipnm -- the request name's other letters read, then the blanks after
+// them; the next character is pushed back.
+// AC and IO are clobbered.  Called via jda.
+skipnm, 0
+        dap snX
+sn1,    jda getch
+        dac snc
+        jda islet
+        jmp sn2
+        jmp sn1
+sn2,    lac snc
+        sas [040]               // skip if a blank
+        jmp sn3
+        jda getch
+        dac snc
+        jmp sn2
+sn3,    dac pushb
+snX,    jmp .
+snc,    0
+
+// number -- a request's number, after skipnm, as num1 reads it.
+// AC is the number, IO is clobbered.  Called via jda.
+number, 0
+        dap nuX
+        jda skipnm
+        lac number
+        jda num1
+nuX,    jmp .
+
+// num1 -- a number, digits, none 1, with a "+" or "-" anywhere among them
+// (the last one counting) giving it relative to the word whose address is
+// in AC, or to 0 when AC is 0.
+// The character after it is pushed back.
+// AC is the number, IO is clobbered.  Called via jda.
+num1,   0
+        dap n1X
+        dzm n1v
+        dzm n1d
+        dzm n1s
+n11,    jda getch
+        dac n1c
+        sad ['+']
+        jmp n12
+        sad ['-']
+        jmp n12
+        sub ['0']
+        spa                     // skip unless below "0"
+        jmp n13
+        sub [012]
+        sma                     // skip if a digit
+        jmp n13
+        idx n1d
+        lac n1v
+        mul [0d10]
+        scr 1s
+        dio n1v
+        lac n1c
+        sub ['0']
+        add n1v
+        dac n1v
+        jmp n11
+n12,    dac n1s
+        jmp n11
+n13,    lac n1c
+        dac pushb
+        lac n1d
+        sza i                   // skip if a digit was read
+        idx n1v
+        lac num1
+        sza i                   // skip if relative to a word
+        jmp n14
+        lac i num1
+n14,    dac n1b
+        lac n1s
+        sas ['-']               // skip if "-"
+        jmp n15
+        lac n1b
+        sub n1v
+        jmp n1X
+n15,    sas ['+']               // skip if "+"
+        jmp n16
+        lac n1b
+        add n1v
+        jmp n1X
+n16,    lac n1v
+n1X,    jmp .
+n1v,    0                       // the digits' value
+n1d,    0                       // the digits read
+n1s,    0                       // the sign
+n1c,    0
+n1b,    0
+
+// setv, setz -- the word AC names set from the request's number, relative
+// to it (setv) or to 0 (setz), and at least 0.
+// AC and IO are clobbered.  Called via jda.
+setz,   0
+        dap svX
+        lac setz
+        dac setv
+        cla
+        jmp sv1
+setv,   0
+        dap svX
+        lac setv
+sv1,    jda number
+        spa                     // skip unless below 0
+        cla
+        dac i setv
+svX,    jmp .
+
+// The requests, each entered from reqst by a jump, returning through rqX.
+// "b" in a request's comment means it breaks the line first.
+// .ad, b -- adjust.
+rqad,   jda brk
+        idx ad
+        jmp rqX
+// .br, b.
+rqbr,   jda brk
+        jmp rqX
+// .cc c -- the control character; none leaves it.
+rqcc,   jda skipnm
+        jda getch
+        sas [012]               // skip if none
+        dac cc
+        dac pushb
+        jmp rqX
+// .ce n, b -- the next n input lines centered.
+rqce,   jda brk
+        law ce
+        jda setz
+        lac ce
+        jda needls
+        jmp rqX
+// .ds, b -- double spacing.
+rqds,   jda brk
+        law 2
+        dac ls
+        jmp rqX
+// .fi, b -- fill.
+rqfi,   jda brk
+        idx fi
+        jmp rqX
+// .in n, b -- the indent, and the next line's.
+rqin,   jda brk
+        law in
+        jda setv
+        lac in
+        dac ti
+        jmp rqX
+// .ix n -- the indent, no break.
+rqix,   law in
+        jda setv
+        jmp rqX
+// .li n -- the next n lines taken as text.
+rqli,   cla
+        jda number
+        dac lic
+li1,    DEC(lic)
+        spa                     // skip while lines are left
+        jmp rqX
+        jda skipln
+        dzm eol
+        jda textln
+        jmp li1
+// .ll n -- the line length.
+rqll,   law ll
+        jda setv
+        jmp rqX
+// .ls n, b -- the line spacing; with none, the last one given.
+rqls,   jda brk
+        jda skipnm
+        jda getch
+        sas [012]               // skip if none
+        jmp ls1
+        lac lsold
+        dac ls
+        jmp rqX
+ls1,    dac pushb
+        law ls
+        jda num1
+        sub [1]
+        spa                     // skip unless below 1
+        cla
+        add [1]
+        dac ls
+        dac lsold
+        jmp rqX
+// .na, b -- no adjusting.
+rqna,   jda brk
+        dzm ad
+        jmp rqX
+// .ne n -- a new page unless n lines fit.
+rqne,   law lic
+        jda setz
+        lac lic
+        jda needls
+        jmp rqX
+// .nf, b -- no fill.
+rqnf,   jda brk
+        dzm fi
+        jmp rqX
+// .bp n and .pa n, b -- a new page, numbered n if given.
+rqbp,   jda brk
+        jda eject
+        jda skipnm
+        lac eol
+        sza                     // skip unless the line has ended
+        jmp rqX
+        law pageno
+        jda setv
+        jmp rqX
+// .bl n, b -- n blank lines, a new page first if they do not fit.
+rqbl,   jda brk
+        law lic
+        jda setz
+        lac lic
+        jda need
+bl1,    DEC(lic)
+        spa                     // skip while lines are left
+        jmp rqX
+        law 040
+        jda storch
+        jda brk
+        jmp bl1
+// .pl n -- the page length, any value.
+rqpl,   law pl
+        jda number
+        dac pl
+        jda layout
+        jmp rqX
+// .sk n -- n pages of titles only after the next page.
+rqsk,   law skip
+        jda setz
+        jmp rqX
+// .sp n, b -- n blank lines, none past the page's text.
+rqsp,   jda brk
+        cla
+        jda number
+        jda nspace
+        jmp rqX
+// .ss, b -- single spacing.
+rqss,   jda brk
+        law 1
+        dac ls
+        jmp rqX
+// .tr abcd -- a printed as b, c as d; an odd last one as a blank.
+// A character is kept to 7 bits as its table's index.
+rqtr,   jda skipnm
+tr1,    jda getch
+        sad [012]               // skip unless the line's end
+        jmp rqX
+        and [0177]
+        add [trtab]
+        dac trp
+        jda getch
+        sad [012]               // skip unless the line's end
+        law 040
+        dac i trp
+        jmp tr1
+// .ta n n ... -- the tab stops, a column each, kept less 1; one at or below
+// 1 ends the list; NTAB at most, more ignored.
+rqta,   law tabs
+        dac trp
+ta1,    cla
+        jda number
+        spa                     // skip unless below 0
+        cla
+        sub [1]
+        sma sza                 // skip if 1 or below
+        jmp ta2
+        dzm i trp
+        jmp rqX
+ta2,    dac tav
+        lac trp
+        sad [tabs+NTAB]         // skip unless the list is full
+        jmp ta1
+        lac tav
+        dac i trp
+        idx trp
+        jmp ta1
+// .ti n, b -- the next line's indent, relative to the indent.
+rqti,   jda brk
+        law in
+        jda number
+        spa                     // skip unless below 0
+        cla
+        dac ti
+        jmp rqX
+// .ul n -- the next n input lines underlined.
+rqul,   law ul
+        jda setz
+        jmp rqX
+// .un n -- the next line's indent the indent less n, no break.
+rqun,   cla
+        jda number
+        cma
+        add in
+        spa                     // skip unless below 0
+        cla
+        dac ti
+        jmp rqX
+// .hx -- title lines off, or on again.
+rqhx,   lac hx
+        cma
+        and [1]
+        dac hx
+        jda layout
+        jmp rqX
+// .he t and .fo t -- both pages' head or foot title.
+rqhe,   law eh
+        jda deftl
+        lac eh
+        dac oh
+        jmp rqX
+rqfo,   law ef
+        jda deftl
+        lac ef
+        dac of
+        jmp rqX
+// .eh .oh .ef .of t -- the even or odd pages' title.
+rqeh,   law eh
+        jmp tl0
+rqoh,   law oh
+        jmp tl0
+rqef,   law ef
+        jmp tl0
+rqof,   law of
+tl0,    jda deftl
+        jmp rqX
+// .m1 to .m4 n -- the margins above the head title, below it, above the
+// foot title, below it.
+rqm1,   law m1
+        jmp mm0
+rqm2,   law m2
+        jmp mm0
+rqm3,   law m3
+        jmp mm0
+rqm4,   law m4
+mm0,    jda setv
+        jda layout
+        jmp rqX
+// .hc c -- the hyphenation character; none, "%".
+rqhc,   jda skipnm
+        jda getch
+        sad [012]               // skip unless none
+        law 045
+        dac hc
+        jmp rqX
+// .tc c -- the tab character; none, a blank.
+rqtc,   jda skipnm
+        jda getch
+        sad [012]               // skip unless none
+        law 040
+        dac tc
+        jmp rqX
+// .hy n -- hyphenation on, or off with 0.
+rqhy,   cla
+        jda number
+        dac hy
+        jmp rqX
+// .n1 n and .n2 n, b -- lines numbered, from 1 on each page or on; n
+// starts the count; 0 or below turns numbering off.
+rqn1,   jda brk
+        law 1
+        jmp n10
+rqn2,   jda brk
+        law 2
+n10,    dac nmode
+        dzm nnum
+        cla
+        jda number
+        sma sza                 // skip if 0 or below
+        jmp n1a
+        dzm nmode
+        jmp rqX
+n1a,    dac lnum
+        jmp rqX
+// .nn n -- the next n lines not numbered.
+rqnn,   law nnum
+        jda setz
+        jmp rqX
+// .ni n -- the number's indent.
+rqni,   law ni
+        jda setv
+        jmp rqX
+// .jo n -- a filled, adjusted line shifted right by its room, half with 1.
+rqjo,   cla
+        jda number
+        dac jo
+        jmp rqX
+// .ar and .ro -- the page number arabic, roman.
+rqar,   dzm roman
+        jmp rqX
+rqro,   idx roman
+        jmp rqX
+// .nx name -- the input continues from the file named, and the macros end.
+rqnx,   jda skipnm
+        law nmbuf
+        jda getnm
+        idx nxflg
+        jda nextf
+        idx eol
+        dzm macp
+        law mstk
+        dac mstp
+        jmp rqX
+// .po n, b -- the page offset.
+rqpo,   jda brk
+        law po
+        jda setv
+        jmp rqX
+// .de xx -- a macro, its body the lines to one starting "..", kept in the
+// temporary file.
+// The name's slot is a request's, a macro's, or an empty one; with none
+// left the body is skipped.
+// Not taken inside a macro.
+rqde,   lac macp
+        sza                     // skip unless a macro is being read
+        jmp rqX
+        jda skipnm
+        law nmbuf
+        jda getnm
+        dzm skipdf
+        lac nmbuf
+        ral 9s
+        ior nmbuf+1
+        dac nmw
+        law rqtab
+        dac dsp
+de1,    lac i dsp
+        sza i                   // skip unless an empty slot
+        jmp de2
+        and [0377777]
+        sad nmw                 // skip unless the name
+        jmp de2
+        idx dsp
+        lac i dsp
+        sad [RQEND]             // skip unless the table's end
+        jmp de3
+        idx dsp
+        jmp de1
+de2,    lac nmw
+        ior [0400000]
+        dac i dsp
+        idx dsp
+        lac tmpend
+        dac i dsp
+        dac deo
+        jmp de4
+de3,    idx skipdf
+de4,    jda defbdy
+        jmp rqX
+// .ig -- the lines to ".." skipped.
+rqig,   idx skipdf
+        jda defbdy
+        jmp rqX
+// .mk, b -- an STX written (undocumented).
+rqmk,   jda brk
+        law 2
+        jda putch
+        jmp rqX
+lic,    0                       // a request's count
+trp,    0
+tav,    0
+nmw,    0                       // the name in nmbuf, as a table's
+dsp,    0
+
+// defbdy -- the lines to ".." stored at deo in the temporary file, the
+// first "." of ".." as the body's NUL; or skipped, with skipdf.
+// The line's rest is read first.
+// tmpend is left after the NUL.
+// AC and IO are clobbered.  Called via jda.
+defbdy, 0
+        dap dbX
+        jda skipln
+        dzm eol
+        law 1
+        dac dbs                 // 1 at a line's start, 2 after a ".", 3 at ".."
+db1,    jda getch
+        dac dbc
+        sas [012]               // skip if the line's end
+        jmp db2
+        law 1
+        dac dbs
+        dzm eol
+        jmp db5
+db2,    sas ['.']               // skip if a "."
+        jmp db4
+        lac dbs
+        sad [1]                 // skip unless at a line's start
+        jmp db3
+        sza i                   // skip if after a line's first "."
+        jmp db5
+        DEC(deo)
+        dzm dbc
+db3,    idx dbs
+        jmp db5
+db4,    dzm dbs
+db5,    lac skipdf
+        sza                     // skip unless skipping
+        jmp db6
+        lac deo
+        dac tpo
+        lac dbc
+        jda tmpput
+        idx deo
+db6,    lac dbs
+        sas [3]                 // skip at ".."
+        jmp db1
+        lac skipdf
+        sza                     // skip unless skipping
+        jmp dbX
+        lac deo
+        dac tmpend
+dbX,    jmp .
+dbs,    0
+dbc,    0
+deo,    0                       // the next byte's offset
+
+// deftl -- a title, its three parts split by its first character, into the
+// temporary file at tmpend, each ended by a NUL; its offset goes into the
+// word whose address is in AC.
+// The title length becomes the line length.
+// AC and IO are clobbered.  Called via jda.
+deftl,  0
+        dap dtX
+        jda skipnm
+        lac tmpend
+        dac tpo
+        dac i deftl
+        jda getul
+        sad [012]               // skip unless the line's end
+        jmp dt3
+        dac dtd
+dt1,    jda getul
+        sad [012]               // skip unless the line's end
+        jmp dt3
+        sad dtd                 // skip unless the delimiter
+        cla
+        jda tmpput
+        idx tpo
+        jmp dt1
+dt3,    cla
+        jda tmpput
+        idx tpo
+        dac tmpend
+        lac ll
+        dac tl
+dtX,    jmp .
+dtd,    0
+
+// getnm -- up to 18 characters from 041 to 0176 into the buffer whose
+// address is in AC, then a NUL; the character after them is pushed back.
+// AC and IO are clobbered.  Called via jda.
+getnm,  0
+        dap gnX
+        lac getnm
+        dac gnp
+        law i 022
+        dac gnk
+gn1,    jda getch
+        dac gnc
+        sub [041]
+        spa                     // skip unless below 041
+        jmp gn2
+        sub [0136]
+        sma                     // skip if at most 0176
+        jmp gn2
+        lac gnc
+        dac i gnp
+        idx gnp
+        isp gnk
+        jmp gn1
+        jmp gn3
+gn2,    lac gnc
+        dac pushb
+gn3,    dzm i gnp
+gnX,    jmp .
+gnp,    0
+gnk,    0
+gnc,    0
+
+// macch -- a character of the macro being read; at its NUL the stack is
+// popped and the NUL returned.
+// AC is the character, IO is clobbered.  Called via jda.
+macch,  0
+        dap mcX
+        lac macp
+        dac tgo
+        lac tmpr
+        jda tmpget
+        sza                     // skip at the body's end
+        jmp mc1
+        jda popmac
+        cla
+        jmp mcX
+mc1,    dac mcc
+        idx macp
+        lac mcc
+mcX,    jmp .
+mcc,    0
+
+// popmac -- the macro stack popped into macp, unless it is empty.
+// AC is clobbered, IO is preserved.  Called via jda.
+popmac, 0
+        dap pmX
+        lac mstp
+        sad [mstk]              // skip unless empty
+        jmp pmX
+        DEC(mstp)
+        lac i mstp
+        dac macp
+pmX,    jmp .
+
+// The block buffer holds the BLKB bytes of one file at a multiple of BLKB,
+// the temporary file's and /etc/suftab's in turn.
+// Bytes written to the temporary file stay in it, dirty, until another
+// block is wanted, where the binary wrote each byte with a separate seek
+// and write; the file holds the same bytes whenever it is read.
+// tblk -- the block of the file in AC holding byte tbo made the buffer's.
+// tbw is left the word holding the byte, tbh 0 for its high half, 1 its
+// low.
+// AC and IO are clobbered.  Called via jda.
+tblk,   0
+        dap tbX
+        lac tbo
+        and [BLKB-1]
+        dac tbh
+        sar 1s
+        add [blk]
+        dac tbw
+        lac tbh
+        and [1]
+        dac tbh
+        lac tbo
+        and [0777777-(BLKB-1)]
+        dac tbb
+        lac tblk
+        sas cfd                 // skip if this file's block is held
+        jmp tb1
+        lac tbb
+        sad cblk                // skip unless this block
+        jmp tbX
+tb1,    lac dirty
+        sza i                   // skip if the block holds writes
+        jmp tb2
+        lac cblk
+        dac tb1a
+        lac tmpw
+        cal SYSSEEK
+tb1a,   0
+        0
+        lac tmpw
+        cal SYSWRITE
+        blk
+        BLKB
+        dzm dirty
+tb2,    lac tblk
+        dac cfd
+        lac tbb
+        dac cblk
+        dac tb2a
+        lac cfd
+        cal SYSSEEK
+tb2a,   0
+        0
+        lac cfd
+        cal SYSREAD
+        blk
+        BLKB
+// Past a short read's end, NULs, the bytes not read made 0, with the low
+// half of the word holding an odd count's last byte; the binary emptied the
+// whole buffer first.
+        sad [BLKB]              // skip unless the whole block
+        jmp tbX
+        spa                     // skip unless refused
+        cla
+        dac tbb                 // the count, tbb done with
+        sar 1s
+        add [blk]
+        dac tbz
+        lac tbb
+        and [1]
+        sza i                   // skip if a byte is left in a half word
+        jmp tb3
+        lac i tbz
+        and [0777000]
+        dac i tbz
+        idx tbz
+tb3,    lac tbz
+        sad [blk+(BLKB/2)]      // skip unless the buffer's end
+        jmp tbX
+        dzm i tbz
+        idx tbz
+        jmp tb3
+tbX,    jmp .
+tbo,    0                       // the byte's offset
+tbb,    0
+tbw,    0
+tbh,    0
+tbz,    0
+
+// tmpget -- the byte at offset tgo of the file whose descriptor is in AC.
+// A byte of the block held is taken here, without tblk.
+// AC is the byte, IO is clobbered.  Called via jda.
+tmpget, 0
+        dap tgX
+        lac tgo
+        and [0777777-(BLKB-1)]
+        sas cblk                // skip if the block held
+        jmp tg0
+        lac tmpget
+        sas cfd                 // skip if its file's
+        jmp tg0
+        lac tgo
+        and [BLKB-1]
+        sar 1s
+        add [blk]
+        dac tbw
+        lac tgo
+        and [1]
+        jmp tg3
+tg0,    lac tgo
+        dac tbo
+        lac tmpget
+        jda tblk
+        lac tbh
+tg3,    sza                     // skip for a word's high half
+        jmp tg1
+        lac i tbw
+        rar 9s
+        jmp tg2
+tg1,    lac i tbw
+tg2,    and [0777]
+tgX,    jmp .
+tgo,    0
+
+// tmpput -- the byte in AC put at offset tpo of the temporary file.
+// AC and IO are clobbered.  Called via jda.
+tmpput, 0
+        dap tpX
+        lac tpo
+        dac tbo
+        lac tmpr
+        jda tblk
+        law 1
+        dac dirty
+        lac tbh
+        sza                     // skip for a word's high half
+        jmp tp1
+        lac i tbw
+        and [0777]
+        dac tpt
+        lac tmpput
+        ral 9s
+        ior tpt
+        jmp tp2
+tp1,    lac i tbw
+        and [0777000]
+        ior tmpput
+tp2,    dac i tbw
+tpX,    jmp .
+tpo,    0
+tpt,    0
+
+// putch -- a character to the output, nothing before page +n.
+// It is kept to 7 bits, a NUL dropped, and translated; blanks are held,
+// and dropped at the line's end.
+// AC and IO are clobbered.  Called via jda.
+putch,  0
+        dap puX
+        lac pageno
+        sub fpage
+        spa                     // skip unless before page +n
+        jmp puX
+        dzm fpage
+        lac putch
+        and [0177]
+        sza i                   // skip unless a NUL
+        jmp puX
+        add [trtab]
+        dac puc
+        lac i puc
+        sad [040]               // skip unless a blank
+        jmp pu1
+        dac puc
+        sas [012]               // skip if the line's end
+        jmp pu2
+        dzm brun
+        jmp pu3
+pu1,    idx brun
+        jmp puX
+pu2,    lac brun
+        sza i                   // skip if blanks are held
+        jmp pu3
+        law 040
+        jda putraw
+        DEC(brun)
+        jmp pu2
+pu3,    lac puc
+        jda putraw
+puX,    jmp .
+puc,    0
+
+// putraw -- a character into the output buffer.
+// The codes for the 37's half lines and reverse line, 026 to 036, go as
+// ESC and its character (esctb2); 037 is dropped.
+// AC and IO are clobbered.  Called via jda.
+putraw, 0
+        dap prX
+        lac putraw
+        sub [026]
+        spa                     // skip unless below 026
+        jmp pr2
+        sub [011]
+        sma                     // skip if below 037
+        jmp pr1
+        lac putraw
+        jda lkup
+        esctb2
+        sad putraw              // skip unless not in the table
+        jmp pr2
+        dac prv
+        law 033
+        jda putc
+        lac prv
+        jmp pr3
+pr1,    sza i                   // skip unless 037
+        jmp prX
+pr2,    lac putraw
+pr3,    jda putc
+prX,    jmp .
+prv,    0
+
+// brk -- the line gathered printed, after ls - 1 blank lines.
+// A new page comes first at the text's bottom.
+// At a page's top come m1 lines, the head title, m2 lines, and the title
+// pages of .sk.
+// Then come the offset, the line's number, the indent, a .jo shift, and
+// the line with its gaps padded.
+// With pl 0 nothing is printed.
+// The line is emptied either way.
+// AC and IO are clobbered.  Called via jda.
+brk,    0
+        dap bkX
+        lac nchars
+        sma sza i               // skip if the line has characters
+        jmp bk9
+        dzm i linep
+        idx parity
+        lac ls
+        sub [1]
+        jda nspace
+        lac pl
+        sza i                   // skip unless no pages
+        jmp bk9
+        lac line
+        sas bottom              // skip at the text's bottom
+        jmp bk3
+bk2,    jda eject
+bk3,    lac line
+        sza                     // skip at a page's top
+        jmp bk6
+        lac m1
+        jda nnewl
+        lac pageno
+        and [1]
+        add [eh]                // oh for an odd page
+        jda title
+        lac m2
+        jda nnewl
+        DEC(skip)
+        sma                     // skip unless a title page is owed
+        jmp bk2
+bk6,    lac po
+        jda blanks
+        jda lineno
+        lac ti
+        jda blanks
+        jda joshf
+        law lbuf
+        dac bkp
+bk7,    lac i bkp
+        sas [040]               // skip if a blank
+        jmp bk8
+        idx bkp
+        jda pad
+        lac nchars
+        sza                     // skip if the line is done
+        jmp bk7
+        jmp bk10
+bk8,    jda putch
+        idx bkp
+        DEC(nchars)
+        sma sza                 // skip if the line is done
+        jmp bk7
+bk10,   jda newl
+        dzm nwords
+        dzm lwidth
+        lac in
+        dac ti
+bk9,    jda rstln
+bkX,    jmp .
+bkp,    0                       // the line's next character
+
+// pad -- the blanks of one gap, bkp past its first.
+// They are the run's and pquo more, and one from prem, the extra blanks
+// counted off from the left on a line of even parity, from the right on an
+// odd one.
+// bkp is left at the run's next character.
+// AC and IO are clobbered.  Called via jda.
+pad,    0
+        dap paX
+        lac pquo
+        dac pan
+pa1,    idx pan
+        DEC(nchars)
+        lac i bkp
+        sas [040]               // skip if a blank
+        jmp pa2
+        idx bkp
+        jmp pa1
+pa2,    lac parity
+        and [1]
+        sza i                   // skip if odd
+        jmp pa3
+        idx prem
+        sub nwords
+        spa                     // skip unless the extra blanks are not reached
+        jmp pa4
+        idx pan
+        jmp pa4
+pa3,    DEC(prem)
+        spa                     // skip while extra blanks are left
+        jmp pa4
+        idx pan
+pa4,    lac pan
+        jda blanks
+paX,    jmp .
+pan,    0
+
+// joshf -- .jo's shift of an adjusted line, its room in blanks, or half of
+// it with .jo 1.
+// AC and IO are clobbered.  Called via jda.
+joshf,  0
+        dap jsX
+        lac jo
+        sza i                   // skip if .jo is set
+        jmp jsX
+        lac prem
+        add pquo
+        sza i                   // skip if the line was adjusted
+        jmp jsX
+        dzm prem
+        dzm pquo
+        lac jo
+        sas [1]                 // skip if .jo 1
+        jmp js0
+        lac room
+        sar 1s
+        jmp js1
+js0,    lac room
+js1,    jda blanks
+jsX,    jmp .
+
+// lineno -- the line's number, three columns right-aligned and two blanks
+// after the number indent, or five blanks while .nn's lines last.
+// AC and IO are clobbered.  Called via jda.
+lineno, 0
+        dap lnX
+        lac nmode
+        sza i                   // skip if lines are numbered
+        jmp lnX
+        DEC(nnum)
+        spa                     // skip while .nn's lines last
+        jmp ln1
+        law 5
+        add ni
+        jda blanks
+        jmp lnX
+ln1,    dzm lnn
+        lac lnum
+        sub [0144]
+        sma                     // skip if below 100
+        jmp ln2
+        idx lnn
+        lac lnum
+        sub [012]
+        sma                     // skip if below 10
+        jmp ln2
+        idx lnn
+ln2,    lac lnn
+        add ni
+        jda blanks
+        dzm emode
+        lac lnum
+        jda decim
+        law 2
+        jda blanks
+        idx lnum
+lnX,    jmp .
+lnn,    0
+
+// newl -- a new line, the page's line count up.
+// AC and IO are clobbered.  Called via jda.
+newl,   0
+        dap nlX
+        law 012
+        jda putch
+        idx line
+nlX,    jmp .
+
+// spcln -- a new line unless at the page's top or the text's bottom.
+// AC and IO are clobbered.  Called via jda.
+spcln,  0
+        dap scX
+        lac line
+        sza i                   // skip unless at the top
+        jmp scX
+        sad bottom              // skip unless at the bottom
+        jmp scX
+        jda newl
+scX,    jmp .
+
+// nnewl, nspace, blanks -- AC times, none below 1, newl (nnewl), spcln
+// (nspace) or a blank (blanks).
+// The routine is called through rpj, its address put there.
+// AC and IO are clobbered.  Called via jda.
+nnewl,  0
+        dap rpX
+        lac nnewl
+        dac rpn
+        law newl
+        jmp rp0
+nspace, 0
+        dap rpX
+        lac nspace
+        dac rpn
+        law spcln
+        jmp rp0
+blanks, 0
+        dap rpX
+        lac blanks
+        dac rpn
+        law putch
+rp0,    dap rpj
+rp1,    DEC(rpn)
+        spa                     // skip while times are left
+        jmp rpX
+        law 040
+rpj,    jda .
+        jmp rp1
+rpX,    jmp .
+rpn,    0
+
+// eject -- the page ended, unless at its top.
+// It goes down to the foot title, then the title and m4 lines; the page
+// count goes up, and .n1's count back to 1.
+// Past page -n the run ends.
+// With "=" the output is written and a character read, the interrupt key
+// going on.
+// AC and IO are clobbered.  Called via jda.
+eject,  0
+        dap ejX
+        lac pl
+        sza i                   // skip unless no pages
+        jmp ej3
+        lac line
+        sza i                   // skip unless at the top
+        jmp ej3
+        lac pl
+        sub line
+        sub m4
+        sub hx
+        jda nnewl
+        lac pageno
+        and [1]
+        add [ef]                // of for an odd page
+        jda title
+        lac nmode
+        sas [1]                 // skip if .n1
+        jmp ej2
+        law 1
+        dac lnum
+ej2,    lac m4
+        jda nnewl
+        dzm line
+        idx pageno
+ej3,    lac lpage
+        sub pageno
+        sma                     // skip if past page -n
+        jmp ej4
+        jda flush
+        jmp done
+ej4,    lac eqflag
+        sza i                   // skip if "="
+        jmp ejX
+        lac pageno
+        sub fpage
+        spa                     // skip unless before page +n
+        jmp ejX
+        jda flush
+        cal SYSINTR             // DEL goes on, unless ignored
+        0
+        dac ej6                 // put back after, done or 0
+        sza i                   // skip unless it was ignored
+        jmp ej4a
+        cal SYSINTR
+        ej5
+ej4a,   cla
+        cal SYSREAD
+        eqch
+        1
+ej5,    cal SYSINTR
+ej6,    done
+ejX,    jmp .
+eqch,   0
+
+// storch -- a character into the line, its width counted; past the
+// buffer's end it is dropped.
+// AC is clobbered, IO is preserved.  Called via jda.
+storch, 0
+        dap stX
+        lac linep
+        sub [lbuf+LBUFN]
+        sma                     // skip unless past the end
+        jmp stX
+        lac storch
+        dac i linep
+        idx linep
+        lac storch
+        jda width
+        dac stw
+        add lwidth
+        dac lwidth
+        lac room
+        sub stw
+        dac room
+        idx nchars
+stX,    jmp .
+stw,    0
+
+// width -- a character's width, the hyphenation character, NUL and DEL 0,
+// a backspace -1, other control characters 0, any other 1.
+// AC is the width, IO is preserved.  Called via jda.
+width,  0
+        dap wdX
+        lac width
+        sad hc                  // skip unless the hyphenation character
+        jmp wd0
+        sza i                   // skip unless a NUL
+        jmp wd0
+        sad [0177]              // skip unless a DEL
+        jmp wd0
+        sad [010]               // skip unless a backspace
+        jmp wd1
+        sub [040]
+        spa                     // skip unless a control character
+        jmp wd0
+        law 1
+        jmp wdX
+wd1,    law i 1
+        jmp wdX
+wd0,    cla
+wdX,    jmp .
+
+// getwd -- a word into the word buffer, its leading blanks, one blank
+// before it, two after a sentence's end, then its characters to a blank or
+// the line's end.
+// The hyphenation character is not kept but marks the character after it
+// with 0200 and the word with hcword.
+// An input line ending in "." ends a sentence.
+// Exit: a skip when a word was read; none when the line ended first.
+// wordp is left at the buffer's start.
+// AC and IO are clobbered.  Called via jda.
+getwd,  0
+        dap gwX
+        law wbuf
+        dac wq
+        dac wordp
+        dzm wwidth
+        dzm wcount
+        dzm nhyph
+        dzm hcword
+        dzm gwf
+gw1,    jda getul
+        sad [012]               // skip unless the line's end
+        jmp gw9
+        sad hc                  // skip unless the hyphenation character
+        jmp gw2
+        sas [040]               // skip if a blank
+        jmp gw3
+        jda wordch
+        jmp gw1
+gw2,    idx hcword
+        jmp gw1
+gw3,    dac gwc
+        law 040
+        jda wordch
+        lac sentnc
+        sza i                   // skip after a sentence's end
+        jmp gw4
+        law 040
+        jda wordch
+        dzm sentnc
+gw4,    lac gwc
+gw5,    jda wordch
+        lac gwf
+        sza i                   // skip if the character is marked
+        jmp gw5a
+        law i 1
+        add wq
+        dac gwt
+        lac i gwt
+        ior gwf
+        dac i gwt
+        dzm gwf
+gw5a,   jda getul
+        sas hc                  // skip if the hyphenation character
+        jmp gw6
+        idx hcword
+        jda getul
+        dac gwc
+        law 0200
+        dac gwf
+        lac gwc
+gw6,    sad [040]               // skip unless a blank
+        jmp gw8
+        sas [012]               // skip if the line's end
+        jmp gw5
+        law i 1
+        add wq
+        dac gwt
+        lac i gwt
+        sas ['.']               // skip if the word ends in "."
+        jmp gw8
+        idx sentnc
+gw8,    idx gwX
+        dzm i wq
+gw9,    law wbuf
+        dac wordp
+        lac nchars
+        sza                     // skip if the line is empty
+        jmp gwX
+        jda rstln
+gwX,    jmp .
+gwc,    0
+gwf,    0                       // 0200 to mark the next character
+gwt,    0
+
+// wordch -- a character into the word buffer, its width counted.
+// A word that fills it runs on into the line buffer, as the binary's did;
+// past that buffer's end the character is dropped.
+// AC is clobbered, IO is preserved.  Called via jda.
+wordch, 0
+        dap wcX
+        lac wq
+        sub [lbuf+LBUFN]
+        sma                     // skip unless past the end
+        jmp wcX
+        lac wordch
+        dac i wq
+        idx wq
+        lac wordch
+        jda width
+        add wwidth
+        dac wwidth
+        idx wcount
+wcX,    jmp .
+
+// rstln -- the line emptied, its room the line length less the next line's
+// indent.
+// AC is clobbered, IO is preserved.  Called via jda.
+rstln,  0
+        dap rlX
+        law lbuf
+        dac linep
+        lac ll
+        sub ti
+        dac room
+        dzm lwidth
+        dzm prem
+        dzm pquo
+rlX,    jmp .
+
+// needls, need -- a new page unless AC times ls lines (needls) or AC lines
+// (need) fit below the line.
+// AC and IO are clobbered.  Called via jda.
+needls, 0
+        dap ndX
+        lac needls
+        mul ls
+        scr 1s
+        dio needls
+        lac needls
+        jmp nd1
+need,   0
+        dap ndX
+        lac need
+nd1,    add line
+        sub bottom
+        sma sza                 // skip if they fit
+        jda eject
+ndX,    jmp .
+
+// textln -- a text line.
+// Filling, its words go into the line, which is printed, adjusted, when
+// the next word does not fit.
+// A blank at its start breaks the line, each blank there adding one to the
+// next line's indent, and an empty line breaks it and spaces one line.
+// Not filling, or while .ce's lines last, the line is printed as it is,
+// centered with .ce.
+// .ul's count goes down.
+// AC and IO are clobbered.  Called via jda.
+textln, 0
+        dap txX
+        dzm ulpend
+        dzm wcount
+        dzm wwidth
+        lac ce
+        sza                     // skip unless centering
+        jmp tx8
+        lac fi
+        sza i                   // skip if filling
+        jmp tx8
+        jda getch
+tx1,    dac pushb
+        sas [040]               // skip if a blank
+        jmp tx3
+        jda brk
+tx2,    jda getch
+        sas [040]               // skip if a blank
+        jmp tx1
+        idx ti
+        jmp tx2
+tx3,    sas [012]               // skip if the line's end
+        jmp tx4
+        jda brk
+        dzm pushb
+        jda spcln
+        jmp tx7
+tx4,    lac wcount
+        sza                     // skip unless part of a word is left
+        jmp tx5
+        jda getwd
+        jmp tx7
+tx5,    jda putwd
+        jmp tx6
+        jmp tx4
+tx6,    jda adjust
+        jmp tx4
+// Not filling, the line's characters, their widths counted twice, as the
+// binary counted them.
+tx8,    jda brk
+tx9,    jda getul
+        sad [012]               // skip unless the line's end
+        jmp tx10
+        dac txc
+        jda width
+        add lwidth
+        dac lwidth
+        lac txc
+        jda storch
+        jmp tx9
+tx10,   lac ce
+        sma sza i               // skip if centering
+        jmp tx11
+        DEC(ce)
+        lac room
+        sar 1s
+        spa                     // skip unless below 0
+        cla
+        add ti
+        dac ti
+        lac nmode
+        sza i                   // skip if lines are numbered
+        jmp tx11
+        law 2
+        add ti
+        dac ti
+tx11,   dzm prem
+        dzm pquo
+        law 01000
+        dac nwords
+        law 040
+        jda storch
+        jda brk
+tx7,    DEC(ul)
+        spa                     // skip unless below 0
+        dzm ul
+txX,    jmp .
+txc,    0
+
+// adjust -- the line printed, adjusted with .ad, its room over its gaps,
+// pquo blanks to each and prem one more.
+// AC and IO are clobbered.  Called via jda.
+adjust, 0
+        dap adX
+        dzm pquo
+        dzm prem
+        lac ad
+        sza i                   // skip if adjusting
+        jmp ad1
+        lac nwords
+        sub [1]
+        sma sza i               // skip if the line has gaps
+        jmp ad1
+        dac adn
+        lac room
+        sma sza i               // skip if it has room
+        jmp ad1
+        dac adt
+        lio adt
+        cla
+        scl 1s
+        div adn
+        hlt                     // never reached, the divisor being above 0
+        dac pquo
+        dio prem
+ad1,    jda brk
+adX,    jmp .
+adn,    0
+adt,    0
+
+// putwd -- the word at wordp into the line, its leading blanks dropped on
+// an empty line.
+// When it does not fit, with more than 4 columns of room, it is
+// hyphenated, unless the line fits on the page and the next does not.
+// A hyphen point (a character marked 0200, or a letter after "-") puts a
+// NUL in the line, unless it is near the line's end.
+// Then, the line too long, characters go back to the word from the line's
+// end to a NUL that fits, made "-" (none doubled), or to the word's start;
+// a word alone on the line stays, though too long.
+// Exit: a skip when the word went in whole.
+// AC and IO are clobbered.  Called via jda.
+putwd,  0
+        dap pwX
+        lac wordp
+        dac pwp
+        lac nwords
+        sza                     // skip if the line has no words
+        jmp pw2
+pw1,    lac i pwp
+        sas [040]               // skip if a blank
+        jmp pw2
+        idx pwp
+        DEC(wcount)
+        law 040
+        jda width
+        dac pwt
+        lac wwidth
+        sub pwt
+        dac wwidth
+        jmp pw1
+pw2,    lac wwidth
+        sub room
+        sma sza i               // skip if it does not fit
+        jmp pw4
+        lac room
+        sub [4]
+        sma sza i               // skip if more than 4 columns are left
+        jmp pw4
+        lac ls
+        add line
+        sub bottom
+        sma sza                 // skip if the line fits on the page
+        jmp pw3
+        lac ls
+        add ls
+        add line
+        sub bottom
+        sma sza i               // skip if the next line does not fit
+        jmp pw3
+        jmp pw4
+pw3,    jda hyphen
+pw4,    dzm nhyph
+        lac wcount
+        dac pws
+pw5,    lac i pwp
+        dac pwc
+        idx pwp
+        lac pwc
+        sas ['-']               // skip if a hyphen
+        jmp pw6
+        lac i pwp
+        jda islet
+        jmp pw6
+        lac i pwp
+        ior [0200]
+        dac i pwp
+pw6,    lac pwc
+        and [0200]
+        sza i                   // skip if a hyphen point
+        jmp pw8
+        lac pwc
+        and [0177]
+        dac pwc
+        lac pwp
+        sub [4]
+        dac pwt
+        sub [wbuf]
+        spa                     // skip unless before the buffer
+        jmp pw8
+        lac i pwt
+        and [0177]
+        jda islet
+        jmp pw6a
+        jmp pw7
+pw6a,   lac room
+        sub [2]
+        sma sza i               // skip if more than 2 columns are left
+        jmp pw8
+pw7,    cla
+        jda storch
+        idx nhyph
+pw8,    lac pwc
+        jda width
+        dac pwt
+        lac wwidth
+        sub pwt
+        dac wwidth
+        lac pwc
+        jda storch
+        DEC(wcount)
+        sza                     // skip at the word's end
+        jmp pw5
+        lac room
+        spa                     // skip unless too long
+        jmp pw10
+        idx nwords
+        idx pwX
+        jmp pwX
+// Too long, so characters go back from the line's end.
+pw10,   lac linep
+        dac pwq
+pw11,   lac nhyph
+        sza                     // skip unless hyphen points are left
+        jmp pw12
+        lac nwords
+        sza i                   // skip unless the word is alone
+        jmp pw16
+        lac wcount
+        sad pws                 // skip unless the whole word is back
+        jmp pw17
+pw12,   DEC(pwq)
+        lac i pwq
+        sza                     // skip at a hyphen point
+        jmp pw14
+        DEC(nhyph)
+        sza                     // skip at the last hyphen point
+        jmp pw13
+        lac nwords
+        sza i                   // skip unless the word is alone
+        jmp pw13a
+pw13,   lac room
+        sma sza i               // skip if it fits
+        jmp pw14
+pw13a,  law i 1
+        add pwq
+        dac pwt
+        lac i pwt
+        sad ['-']               // skip unless after a hyphen
+        jmp pw16
+        law '-'
+        dac i pwq
+        DEC(room)
+        idx lwidth
+        jmp pw16
+pw14,   DEC(nchars)
+        lac i pwq
+        sza i                   // skip unless a hyphen point
+        jmp pw11
+        jda width
+        dac pwt
+        lac lwidth
+        sub pwt
+        dac lwidth
+        lac room
+        add pwt
+        dac room
+        idx wcount
+        DEC(pwp)
+        lac wwidth
+        add pwt
+        dac wwidth
+        jmp pw11
+pw16,   idx nwords
+pw17,   lac pwp
+        dac wordp
+        lac i pwp
+        and [0177]
+        dac i pwp
+pwX,    jmp .
+pwp,    0                       // the word's next character
+pwq,    0                       // the line's, going back
+pwc,    0
+pwt,    0
+pws,    0                       // the word's count at the start
+
+// hyphen -- the word at wordp given hyphen points, once a word, with .hy,
+// unless it has the hyphenation character.
+// The word must be, past leading punctuation, a run of letters, the last
+// at hyp, and only punctuation after it.
+// The suffixes are tried first, then the digrams.
+// AC and IO are clobbered.  Called via jda.
+hyphen, 0
+        dap hyX
+        lac hcword
+        sza                     // skip unless tried or marked
+        jmp hyX
+        lac hy
+        sza i                   // skip if hyphenating
+        jmp hyX
+        idx hcword
+        lac wordp
+        dac hyq
+        dzm nhyph
+hy1,    lac i hyq
+        jda inset
+        ipt
+        jmp hy2
+        idx hyq
+        jmp hy1
+hy2,    lac i hyq
+        jda islet
+        jmp hyX
+hy3,    idx hyq
+        lac i hyq
+        jda islet
+        jmp hy4
+        jmp hy3
+hy4,    law i 1
+        add hyq
+        dac hyp
+        dac hyq                 // back to the last letter, so hy5 tests the next
+hy5,    idx hyq
+        lac i hyq
+        sza i                   // skip unless the word's end
+        jmp hy6
+        jda inset
+        ipt
+        jmp hyX
+        jmp hy5
+hy6,    jda suffix
+        jda digram
+hyX,    jmp .
+hyq,    0
+
+// inset -- a skip if the character in AC is in the table named by the
+// word after the call, a character a word, ended by 0.
+// AC is clobbered, IO is preserved.  Called via jda, one inline word.
+inset,  0
+        dap isa
+isa,    lac .
+        dac ist
+        idx isa
+        dap isX
+is1,    lac i ist
+        sza i                   // skip unless the table's end
+        jmp isX
+        sad inset               // skip unless the character
+        jmp is2
+        idx ist
+        jmp is1
+is2,    idx isX
+isX,    jmp .
+ist,    0
+
+// lower -- the character in AC made lower case, 040 added below "a".
+// AC is the result, IO is preserved.  Called via jda.
+lower,  0
+        dap lwX
+        lac lower
+        sub ['a']
+        sma                     // skip if below "a"
+        jmp lw1
+        lac lower
+        add [040]
+        jmp lwX
+lw1,    lac lower
+lwX,    jmp .
+
+// vowbef -- a skip if a vowel comes before the character AC names, among
+// the letters before it.
+// AC is clobbered, IO is preserved.  Called via jda.
+vowbef, 0
+        dap vbX
+        lac vowbef
+        dac vbp
+vb1,    DEC(vbp)
+        lac i vbp
+        jda inset
+        ivt
+        jmp vb2
+        idx vbX
+        jmp vbX
+vb2,    lac i vbp
+        jda islet
+        jmp vbX
+        jmp vb1
+vbX,    jmp .
+vbp,    0
+
+// suffix -- the suffix hyphenation, the list in /etc/suftab for the word's
+// last letter, its entries matched against the letters before it.
+// An entry's first byte holds its length in the low 4 bits, 0200 for a
+// hyphen point before the last letter, 0100 for points not to be marked,
+// and 040 to stop; its other bytes are the letters, 0200 on a point before
+// one.
+// A point is marked only with a vowel before it.
+// At the entry's start, the search goes on from the letter before the last
+// point found, without 040.
+// AC and IO are clobbered.  Called via jda.
+suffix, 0
+        dap sfX
+sf0,    lac i hyp
+        jda islet
+        jmp sfX
+        lac i hyp
+        jda lower
+        sub ['a']
+        add [sufidx]
+        dac sft
+        lac i sft
+        sza i                   // skip if the letter has a list
+        jmp sfX
+        dac sfo
+sf1,    lac hyp
+        dac sfq
+        lac sfo
+        jda sufent
+        lac sbuf
+        sza i                   // skip unless the list's end
+        jmp sfX
+        and [017]
+        dac sft
+        add sfo
+        dac sfo
+        lac sft
+        add [sbuf]
+        dac sfr
+sf2,    DEC(sfr)
+        sub [sbuf]
+        sma sza i               // skip unless the entry is matched
+        jmp sf3
+        lac i sfr
+        and [0177]
+        dac sfc
+        DEC(sfq)
+        lac i sfq
+        jda lower
+        sas sfc                 // skip if the same letter
+        jmp sf1
+        jmp sf2
+// Matched, so its points are marked.
+sf3,    lac hyp
+        dac sfq
+        lac sbuf
+        and [017]
+        add [sbuf]
+        dac sfr
+        lac sbuf
+        and [0200]
+        sza                     // skip unless a point before the last letter
+        jmp sf5
+sf4,    DEC(sfq)
+        lac sfr
+        sub [sbuf+1]
+        sma sza i               // skip unless the entry's start
+        jmp sf6
+        DEC(sfr)
+        lac i sfr
+        and [0200]
+        sza i                   // skip if a point
+        jmp sf4
+sf5,    law i 1
+        add sfq
+        dac hyp
+        lac sbuf
+        and [0100]
+        sza                     // skip unless points are not marked
+        jmp sf4
+        lac sfq
+        jda vowbef
+        jmp sfX
+        lac i sfq
+        ior [0200]
+        dac i sfq
+        jmp sf4
+sf6,    lac sbuf
+        and [040]
+        sza i                   // skip if the search stops
+        jmp sf0
+sfX,    jmp .
+sfo,    0                       // the next entry's offset
+sfq,    0                       // the word's letter
+sfr,    0                       // the entry's byte
+sfc,    0
+sft,    0
+
+// sufent -- the suffix entry at the offset in AC read from /etc/suftab
+// into sbuf, its first byte and as many more as its low 4 bits.
+// AC and IO are clobbered.  Called via jda.
+sufent, 0
+        dap seX
+        lac sufent
+        dac tgo
+        law sbuf
+        dac sep
+        lac sufd
+        jda tmpget
+        dac i sep
+        and [017]
+        dac sek
+se1,    DEC(sek)
+        spa                     // skip while bytes are left
+        jmp seX
+        idx sep
+        idx tgo
+        lac sufd
+        jda tmpget
+        dac i sep
+        jmp se1
+seX,    jmp .
+sep,    0
+sek,    0
+
+#ifdef NODIGRAM
+digram, 0
+        dap dgX
+dgX,    jmp .
+#endif
+#ifndef NODIGRAM
+// digram -- the digram hyphenation, from the vowel at or before hyp back
+// to the one before it.
+// Each place is scored by the digram tables, the product of three values
+// for the letters around it; the best, at DTHR or more, is marked a hyphen
+// point; then on back, from the vowel before.
+// The tables are V1's, the binary's, kept at the end of /etc/suftab;
+// without the file, none.
+// AC and IO are clobbered.  Called via jda.
+digram, 0
+        dap dgX
+        lac sufd
+        sza i                   // skip if /etc/suftab is open
+        jmp dgX
+dg0,    lac hyp
+        dac dgq
+dg1,    lac i dgq
+        jda islet
+        jmp dgX
+        lac i dgq
+        jda inset
+        ivt
+        jmp dg2
+        jmp dg3
+dg2,    DEC(dgq)
+        jmp dg1
+dg3,    lac dgq
+        dac hyp
+dg4,    DEC(dgq)
+        lac i dgq
+        jda islet
+        jmp dgX
+        lac i dgq
+        jda inset
+        ivt
+        jmp dg4
+        dzm dbest
+        lac dgq
+        dac dstart
+// The place before dgq's next letter, bxh after a word's first letter,
+// else hxx, or bxxh after its second; then xhx and xxh.
+dg5,    law 1
+        dac dprod
+        law i 1
+        add dgq
+        dac dgt
+        lac i dgt
+        jda islet
+        jmp dg6
+        jmp dg7
+dg6,    law 'a'
+        dac drow
+        lac i dgq
+        dac dcol
+        law BXH
+        jda dtab
+        jmp dg9
+dg7,    law i 2
+        add dgq
+        dac dgt
+        lac i dgt
+        jda islet
+        jmp dg7a
+        law HXX
+        jmp dg8
+dg7a,   law BXXH
+dg8,    dac dgb
+        law i 1
+        add dgq
+        dac dgt
+        lac i dgt
+        dac drow
+        lac i dgq
+        dac dcol
+        lac dgb
+        jda dtab
+dg9,    lac i dgq
+        dac drow
+        idx dgq
+        lac i dgq
+        dac dcol
+        law XHX
+        jda dtab
+        lac i dgq
+        dac drow
+        lac dgq
+        add [1]
+        dac dgt
+        lac i dgt
+        dac dcol
+        law XXH
+        jda dtab
+        lac dprod
+        sub dbest
+        sma sza i               // skip if the best so far
+        jmp dg10
+        lac dprod
+        dac dbest
+        lac dgq
+        dac dbstp
+dg10,   lac dgq
+        sub hyp
+        spa                     // skip at hyp
+        jmp dg5
+        lac dstart
+        dac hyp
+        lac dbest
+        sub [DTHR]
+        spa                     // skip unless below the threshold
+        jmp dg0
+        lac i dbstp
+        ior [0200]
+        dac i dbstp
+        idx nhyph
+        jmp dg0
+dgX,    jmp .
+dgq,    0
+dgt,    0
+dgb,    0
+
+// dtab -- dprod times the 4-bit value in the digram table named in AC (XXH
+// to BXH) for the letters drow and dcol, after lower; a character not a
+// letter makes it 0.
+// bxh's comes from bxht, bxxh's from the pair in /etc/suftab, and the
+// others from the pair's entry in the pair cache, the pair read from
+// /etc/suftab first if the entry holds another.
+// bxht is the binary's row, 13 bytes, two values a byte, the even column's
+// in the high 4 bits.
+// AC and IO are clobbered.  Called via jda.
+dtab,   0
+        dap dzX
+        lac dcol
+        and [0177]
+        jda lower
+        sub ['a']
+        spa                     // skip unless below "a"
+        jmp dz0
+        dac dzc
+        sub [032]
+        sma                     // skip if a letter
+        jmp dz0
+        lac drow
+        and [0177]
+        jda lower
+        sub ['a']
+        spa                     // skip unless below "a"
+        jmp dz0
+        dac dzr
+        sub [032]
+        sma                     // skip if a letter
+        jmp dz0
+        lac dtab
+        sad [BXH]               // skip unless bxh
+        jmp dz4
+        lac dzr
+        mul [0d26]
+        scr 1s
+        dio dzp
+        lac dzp
+        add dzc
+        dac dzp                 // the pair, 26x + y
+        ral 1s
+        add [DPAIR]
+        dac tgo                 // its first byte's offset
+        lac dtab
+        sas [BXXH]              // skip if bxxh
+        jmp dz5
+        idx tgo
+        lac sufd
+        jda tmpget              // the second byte, bxxh its low 4 bits
+        jmp dz3
+// The pair's entry holds in bits 12 to 15 its tag, 1 + the pair / NPC,
+// then hxx, xhx and xxh, 4 bits each; 0 is empty.
+dz5,    lac dzp
+        and [NPC-1]
+        add [pcache]
+        dac dzt
+        lac dzp
+        and [0777777-(NPC-1)]
+        ral 6s
+        add [010000]
+        dac dzg                 // the pair's tag
+        lac i dzt
+        and [0170000]
+        sad dzg                 // skip unless the entry is this pair's
+        jmp dz6
+        lac sufd
+        jda tmpget
+        ral 4s
+        dac dzv
+        idx tgo
+        lac sufd
+        jda tmpget
+        rar 4s
+        and [017]
+        ior dzv
+        ior dzg
+        dac i dzt
+dz6,    lac i dzt
+        dac dzv
+        lac dtab
+        sad [XHX]               // skip unless xhx
+        jmp dz7
+        sad [HXX]               // skip unless hxx
+        jmp dz8
+        jmp dz2
+dz7,    lac dzv
+        rar 4s
+        jmp dz3
+dz8,    lac dzv
+        rar 8s
+        jmp dz3
+dz4,    lac dzc
+        sar 1s
+        add [bxht]
+        dac dzt
+        lac i dzt
+        dac dzv
+        lac dzc
+        and [1]
+        sza                     // skip for the high 4 bits
+        jmp dz2
+        lac dzv
+        rar 4s
+dz3,    dac dzv
+dz2,    lac dzv
+        and [017]
+        mul dprod
+        scr 1s
+        dio dprod
+        jmp dzX
+dz0,    dzm dprod
+dzX,    jmp .
+dzc,    0
+dzr,    0
+dzv,    0
+dzp,    0                       // the pair
+dzt,    0                       // its cache entry's address
+dzg,    0                       // its tag
+// bxh, the binary's row, the values after a word's first letter.
+bxht,   060; 0; 040; 0; 040; 0; 0; 040; 0; 0; 040; 0; 040
+#endif
+
+// title -- a title printed, its offset in the temporary file in the word AC
+// names, unless titles are off.
+// It prints its left part, its center part centered on the title length,
+// and its right part ending there; with lines numbered, the number's
+// columns are added to the length.
+// AC and IO are clobbered.  Called via jda.
+title,  0
+        dap ttX
+        lac hx
+        sza i                   // skip if titles are printed
+        jmp ttX
+        law 1
+        dac emode
+        lac i title
+        dac ttp
+        jda tpart
+        dac ttw1
+        jda tpart
+        dac ttw2
+        jda tpart
+        dac ttw3
+        lac po
+        jda blanks
+        dzm tte
+        lac nmode
+        sza i                   // skip if lines are numbered
+        jmp tt1
+        law 5
+        add ni
+        dac tte
+tt1,    dzm emode
+        lac i title
+        dac ttp
+        jda tpart
+        lac tl
+        add tte
+        sub ttw2
+        sar 1s
+        sub ttw1
+        spa                     // skip unless below 0
+        cla
+        dac ttg
+        jda blanks
+        jda tpart
+        lac tl
+        sub ttg
+        sub ttw3
+        sub ttw2
+        sub ttw1
+        add tte
+        jda blanks
+        jda tpart
+        jda newl
+ttX,    jmp .
+ttw1,   0                       // the parts' widths
+ttw2,   0
+ttw3,   0
+tte,    0                       // the number's columns
+ttg,    0                       // the blanks before the center part
+
+// tpart -- one part of a title, from the offset ttp to its NUL, through
+// emit, ttp left past it.
+// "%" is the page number, roman with .ro.
+// AC is its width when emode is 1, IO is clobbered.  Called via jda.
+tpart,  0
+        dap tqX
+        dzm tps
+tq1,    lac ttp
+        dac tgo
+        idx ttp
+        lac tmpr
+        jda tmpget
+        sza i                   // skip unless the part's end
+        jmp tq3
+        sas ['%']               // skip if "%"
+        jmp tq2
+        lac roman
+        sza i                   // skip if roman
+        jmp tq4
+        lac pageno
+        jda rmn
+        jmp tq1
+tq4,    lac pageno
+        jda decim
+        jmp tq1
+tq2,    jda emit
+        jmp tq1
+tq3,    lac tps
+tqX,    jmp .
+ttp,    0
+
+// emit -- a character printed, with emode 0, or its width counted in tps.
+// AC and IO are clobbered.  Called via jda.
+emit,   0
+        dap emX
+        lac emode
+        sza i                   // skip if measuring
+        jmp em1
+        lac emit
+        jda width
+        add tps
+        dac tps
+        jmp emX
+em1,    lac emit
+        jda putch
+emX,    jmp .
+
+// decim -- the number in AC, not below 0, in decimal, through emit.
+// AC and IO are clobbered.  Called via jda.
+decim,  0
+        dap dmX
+        law dbuf
+        dac dmp
+        lac decim
+dm1,    dac dmt
+        lio dmt
+        cla
+        scl 1s
+        div [0d10]
+        hlt                     // never reached, the divisor being above 0
+        dio i dmp
+        dac dmt
+        idx dmp
+        lac dmt
+        sza                     // skip at the last digit
+        jmp dm1
+dm2,    DEC(dmp)
+        lac i dmp
+        add ['0']
+        jda emit
+        lac dmp
+        sas [dbuf]              // skip at the first digit
+        jmp dm2
+dmX,    jmp .
+dmp,    0
+dmt,    0
+
+// rmn -- the number in AC, not below 0, in roman numerals, through emit;
+// none for 0.
+// Decimal digit k, 0 the units, takes one from romans+k, five from
+// romans+4+k, ten from romans+k+1.
+// Past thousands these run on past "d", as the binary's ran into its next
+// string.
+// AC and IO are clobbered.  Called via jda.
+rmn,    0
+        dap rmX
+        law dbuf
+        dac dmp
+        lac rmn
+rm1,    sza i                   // skip unless no digits are left
+        jmp rm2
+        dac dmt
+        lio dmt
+        cla
+        scl 1s
+        div [0d10]
+        hlt                     // never reached, the divisor being above 0
+        dio i dmp
+        dac dmt
+        idx dmp
+        lac dmt
+        jmp rm1
+rm2,    lac dmp
+        sad [dbuf]              // skip unless the last digit is done
+        jmp rmX
+        DEC(dmp)
+        sub [dbuf]
+        add [romans]
+        dac rr1
+        add [4]
+        dac rr5
+        dzm rmq
+        lac i dmp
+        sub [5]
+        spa                     // skip unless below 5
+        jmp rm3
+        dac rmr
+        idx rmq
+        lac rmr
+        jmp rm4
+rm3,    add [5]
+rm4,    dac rmr
+        sas [4]                 // skip if 4 or 9
+        jmp rm6
+        lac i rr1
+        jda emit
+        lac rmq
+        sza i                   // skip if 9
+        jmp rm5
+        lac rr1
+        add [1]
+        dac rmt
+        lac i rmt
+        jda emit
+        jmp rm2
+rm5,    lac i rr5
+        jda emit
+        jmp rm2
+rm6,    lac rmq
+        sza i                   // skip if 5 or more
+        jmp rm7
+        lac i rr5
+        jda emit
+rm7,    DEC(rmr)
+        spa                     // skip while ones are left
+        jmp rm2
+        lac i rr1
+        jda emit
+        jmp rm7
+rmX,    jmp .
+rr1,    0
+rr5,    0
+rmq,    0                       // the digit's fives
+rmr,    0                       // and ones
+rmt,    0
+
+// layout -- the text's last line, from the page length and the margins
+// below it.
+// Margins that leave no room are all set to 2 and the page to 66 lines.
+// The line is kept no lower.
+// With no pages, it is 0.
+// AC is clobbered, IO is preserved.  Called via jda.
+layout, 0
+        dap lyX
+ly0,    lac pl
+        sza                     // skip if no pages
+        jmp ly1
+        dzm bottom
+        jmp lyX
+ly1,    sub m3
+        sub m4
+        sub hx
+        dac bottom
+        lac m1
+        add m2
+        add hx
+        sub bottom
+        spa                     // skip unless they leave room
+        jmp ly2
+        law 2
+        dac m1
+        dac m2
+        dac m3
+        dac m4
+        law 0102
+        dac pl
+        jmp ly0
+ly2,    lac line
+        sub bottom
+        sma sza                 // skip if at or above the bottom
+        jmp ly3
+        jmp lyX
+ly3,    lac bottom
+        dac line
+lyX,    jmp .
+
+// The settings, with the binary's first values.
+lpage,  0d9999                  // -n
+fpage,  0                       // +n
+eqflag, 0                       // =
+po,     0
+ls,     1
+lsold,  1                       // .ls's value with no number
+pageno, 1
+m1,     2
+m2,     2
+m3,     2
+m4,     2
+ll,     0101
+tl,     0101                    // the title length, ll at the last title
+hx,     1                       // titles printed
+pl,     0102
+ad,     1
+fi,     1
+cc,     056                     // "."
+hc,     045                     // "%"
+hy,     1
+tc,     040
+ce,     0
+in,     0
+ti,     0
+ul,     0
+skip,   0
+nmode,  0                       // .n1 1, .n2 2
+nnum,   0                       // .nn's lines
+lnum,   0                       // the line number
+ni,     0
+jo,     0
+roman,  0
+// The titles' offsets, in this order; a page's is eh's or ef's word, or
+// the next for an odd page.
+eh,     0
+oh,     0
+ef,     0
+of,     0
+// The tab stops, columns less 1, ended by 0; NTAB and the end.
+tabs,   010; 020; 030; 040; 050; 060; 070; 0100; 0110; 0
+        0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0
+
+// The input.
+pushb,  0                       // a character pushed back
+eol,    0                       // the line's end read
+col,    0                       // the input's column
+tabp,   0                       // a tab's characters owed
+strp,   0                       // an argument's next character, while read
+macp,   0                       // the macro's next byte; 0 none
+mstp,   mstk                    // the macro stack's top
+nxflg,  0                       // a .nx name to open
+infd,   0
+inp,    0                       // the input buffer's next byte
+inend,  0                       // and its end
+argc,   0                       // the arguments left
+argv,   0                       // the next one's slot
+ulpend, 0                       // underlining, a run being closed
+bsp,    0                       // its backspaces owed
+usc,    0                       // its underscores owed
+sentnc, 0                       // the last word ended a sentence
+// The temporary file and /etc/suftab.
+tmpw,   0
+tmpr,   0
+sufd,   0
+tmpend, 4                       // the temporary file's next free byte
+skipdf, 0                       // a body skipped
+cfd,    0777                    // the block buffer's file; 0777 none
+cblk,   0                       // its block's offset
+dirty,  0                       // its bytes written
+tmode,  0                       // the terminal's mode; 0 untouched
+// The line and the word.
+linep,  0
+nchars, 0
+lwidth, 0
+room,   0
+nwords, 0                       // 01000 for a line not filled
+parity, 0                       // the lines printed
+pquo,   0                       // the padding, blanks to each gap
+prem,   0                       // and the extra ones
+wq,     0                       // the word buffer's next character
+wordp,  0                       // the word's start
+wwidth, 0
+wcount, 0
+nhyph,  0                       // the word's hyphen points
+hcword, 0                       // hyphenation tried, or hc in the word
+hyp,    0                       // the word's last letter; hyphenation's place
+dstart, 0                       // digram's vowel before
+dbest,  0                       // the best score
+dbstp,  0                       // and its place
+dprod,  0                       // the score
+drow,   0                       // dtab's letters
+dcol,   0
+// The page.
+line,   0                       // the page's line, 0 at the top
+bottom, 0                       // the text's last line
+brun,   0                       // blanks held
+emode,  0                       // 1 when emit measures
+tps,    0                       // emit's width
+
+// Paths.
+dot,    0056040; 0040040; 0040040; 0040040  // ".", status's directory
+tnm,    0400000+tpath           // the terminal's long slot
+tpath,  ascii "/dev/ttyx"
+tslot,  0400000+tname           // the temporary file's
+tname,  ascii "/tmp/rtma"
+sufsl,  0400000+sufnm           // /etc/suftab's
+sufnm,  ascii "/etc/suftab"
+nxsl,   0400000+nxpk            // the .nx file's
+
+// \x and ESC x, a character and what it stands for (lkup), and back, for
+// the output.
+bsltb,  0144; 032; 0165; 035; 0162; 036; 0170; 016; 0171; 017; 0154; 0177
+        0164; 011; 0141; 0100; 0156; 043; 0134; 0134; 0; 0
+esctb,  067; 036; 070; 035; 071; 032; 064; 030; 063; 031; 061; 026
+        062; 027; 0; 0
+esctb2, 032; 071; 035; 070; 036; 067; 031; 063; 030; 064; 026; 061
+        027; 062; 0; 0
+// Hyphenation's punctuation, blank . , ( ) " ' `, and vowels.
+ipt,    040; 056; 054; 050; 051; 042; 047; 0140; 0
+ivt,    0141; 0145; 0151; 0157; 0165; 0171; 0
+// The roman digits, ones, then fives, then the binary's next string's.
+romans, 0151; 0170; 0143; 0155; 0166; 0154; 0144; 057; 0144; 0145
+
+// The requests, each the name, c1*01000+c2, 0400000 on a macro's, and the
+// routine, or the macro's offset in the temporary file; then NMACS empty
+// slots for macros, and the end.
+rqtab,  0141144; rqad           // ad
+        0142160; rqbp           // bp
+        0142162; rqbr           // br
+        0143143; rqcc           // cc
+        0143145; rqce           // ce
+        0144163; rqds           // ds
+        0146151; rqfi           // fi
+        0151156; rqin           // in
+        0151170; rqix           // ix
+        0154151; rqli           // li
+        0154154; rqll           // ll
+        0154163; rqls           // ls
+        0156141; rqna           // na
+        0156145; rqne           // ne
+        0156146; rqnf           // nf
+        0160141; rqbp           // pa
+        0142154; rqbl           // bl
+        0160154; rqpl           // pl
+        0163153; rqsk           // sk
+        0163160; rqsp           // sp
+        0163163; rqss           // ss
+        0164141; rqta           // ta
+        0164151; rqti           // ti
+        0164162; rqtr           // tr
+        0165154; rqul           // ul
+        0165156; rqun           // un
+        0150145; rqhe           // he
+        0150170; rqhx           // hx
+        0146157; rqfo           // fo
+        0145150; rqeh           // eh
+        0157150; rqoh           // oh
+        0145146; rqef           // ef
+        0157146; rqof           // of
+        0155061; rqm1           // m1
+        0155062; rqm2           // m2
+        0155063; rqm3           // m3
+        0155064; rqm4           // m4
+        0150143; rqhc           // hc
+        0150171; rqhy           // hy
+        0156061; rqn1           // n1
+        0156062; rqn2           // n2
+        0156156; rqnn           // nn
+        0156151; rqni           // ni
+        0152157; rqjo           // jo
+        0141162; rqar           // ar
+        0162157; rqro           // ro
+        0156170; rqnx           // nx
+        0160157; rqpo           // po
+        0144145; rqde           // de
+        0151147; rqig           // ig
+        0164143; rqtc           // tc
+        0155153; rqmk           // mk
+        0; 0; 0; 0; 0; 0; 0; 0; 0; 0
+        0; 0; 0; 0; 0; 0; 0; 0; 0; 0
+        0777776; RQEND
+
+#include "ttyn.ac"
+#include "bio.ac"
+        constants
+
+// The buffers, a character a word.
+// trtab, wbuf and lbuf are in this order, since a word longer than wbuf
+// runs on into lbuf, and past lbuf's end characters are dropped, the word
+// after it a guard.
+// At the start, wbuf is status's buffer and an argument's, and lbuf holds
+// the start-up code.
+trtab,                          // the output's translation
+        .+0200/
+wbuf,
+        .+WBUFN/
+lbuf,
+
+// The start, its code in the line buffer, done with before the first
+// line.
+// It sets up the arguments' slots, the terminal, the interrupt key, the
+// temporary file, /etc/suftab's index, the options +n, -n and =, the
+// layout and the translation.
+go,     lac 07777
+        dac argv
+        lac i argv
+        sar 2s
+        sub [1]
+        dac argc                // the arguments, not counting the command's name
+        law 5
+        add argv
+        dac argv                // the first one's slot
+// Others' write on the terminal taken away, its mode kept for done.
+        cla
+        jda ttyn
+        sad ['x']               // skip unless not a terminal's
+        jmp go1
+        ral 9s
+        dac tpath+4             // "/dev/ttyN"
+        law wbuf
+        cal SYSSTATUS
+        dot
+        tnm
+        spa                     // skip unless refused
+        jmp go1
+        lac wbuf                // the i-node's flags, 01 others' write
+        and [1]
+        ior [014]
+        dac tmode
+        law 014
+        cal SYSCHMOD
+        tnm
+go1,    cal SYSINTR             // the key caught only when not ignored, as
+        0                       // by &, V6's idiom
+        sza i                   // skip unless it was ignored
+        jmp go2
+        cal SYSINTR
+        done
+// The temporary file, /tmp/rtma, or the next not there, 128 NULs first,
+// the empty title at 0.
+go2,    law wbuf
+        cal SYSSTATUS
+        dot
+        tslot
+        sma                     // skip unless there already
+        jmp go3
+        law 010
+        cal SYSCREAT
+        tslot
+        sma                     // skip unless made
+        jmp go4
+go3,    lac tname+4
+        add [01000]
+        dac tname+4
+        sas [0173000]           // skip past "z"
+        jmp go2
+        jmp done
+go4,    dac tmpw
+        law ibuf+0100
+        dac zfe
+        law ibuf
+        jda zf
+        lac tmpw
+        cal SYSWRITE
+        ibuf
+        0200
+        cal SYSOPEN
+        tslot
+        0
+        dac tmpr
+// The pair cache emptied.
+        law pcache+NPC
+        dac zfe
+        law pcache
+        jda zf
+// /etc/suftab's index, 26 PDP-11 words from byte 12, the offset of each
+// last letter's list, the low byte first, the top two bits not counted.
+// All 0 without the file, so no suffixes.
+        law sufidx+032
+        dac zfe
+        law sufidx
+        jda zf
+        cal SYSOPEN
+        sufsl
+        0
+        spa                     // skip if opened
+        jmp go6
+        dac sufd
+        cal SYSSEEK
+        014
+        0
+        lac sufd
+        cal SYSREAD
+        sufidx
+        064
+        law sufidx
+        dac gop
+go5,    lac i gop
+        and [077]
+        ral 8s
+        dac got
+        lac i gop
+        rar 9s
+        and [0377]
+        ior got
+        dac i gop
+        idx gop
+        sas [sufidx+032]        // skip at the index's end
+        jmp go5
+// The options "=", "+n" and "-n", their numbers read as the binary read
+// them, through getch from the argument's text; the first other argument
+// is the first file.
+go6,    lac argc
+        sma sza i               // skip if arguments are left
+        jmp go9
+        law wbuf
+        dac argo
+        lac argv
+        jda argp
+        law wbuf+1
+        dac strp
+        lac wbuf
+        sad ['=']               // skip unless "="
+        jmp go8
+        sad ['+']               // skip unless "+"
+        jmp go7
+        sas ['-']               // skip if "-"
+        jmp go9
+        law lpage
+        jmp go7a
+go7,    law fpage
+go7a,   dac gop
+        cla
+        jda num1
+        dac i gop
+        dzm pushb
+        jmp go8a
+go8,    idx eqflag
+go8a,   dzm strp
+        DEC(argc)
+        law 4
+        add argv
+        dac argv
+        jmp go6
+go9,    dzm strp
+        jda layout
+        dzm got
+go10,   lac got
+        add [trtab]
+        dac gop
+        lac got
+        dac i gop
+        idx got
+        sas [0200]              // skip at the table's end
+        jmp go10
+        jda brk
+        jmp main
+gop,    0
+got,    0
+
+// zf -- the words from the address in AC to zfe's made 0.
+// AC is clobbered, IO is preserved.  Called via jda.
+zf,     0
+        dap zfX
+zf1,    dzm i zf
+        idx zf
+        sas zfe                 // skip at the end
+        jmp zf1
+zfX,    jmp .
+zfe,    0
+        constants
+goE,
+assert goE <= lbuf+LBUFN+1, "the start-up code within the line buffer"
+        lbuf+LBUFN+1/
+ibuf,                           // the input, two bytes a word
+        .+0100/
+blk,                            // the block buffer, two bytes a word
+        .+(BLKB/2)/
+mstk,                           // the macro stack
+        .+NMAC/
+nmbuf,                          // a .nx or .de name
+        .+024/
+nxpk,                           // the .nx name packed
+        .+012/
+sbuf,                           // a suffix entry
+        .+020/
+sufidx,                         // /etc/suftab's index
+        .+032/
+dbuf,                           // a number's digits
+        .+7/
+pcache,                         // the digram pairs' cache, emptied at the start
+        .+NPC/
+roffE,
+assert roffE <= 07570, "below the argument block"
+start 020000

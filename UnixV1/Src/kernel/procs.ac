@@ -1,0 +1,291 @@
+// The kernel's code in bank 016 for the processes as a user sees them, after
+// users.ac, whose conventions hold here (k4.ac).
+// It holds kill and pstat, neither of them V1's, and each slot's command
+// name, which pstat reports.
+// Needs unix.ah, and K0 from k1.ac.
+
+// Each slot's command name, NAMEW words.
+// It is the last component of the path exec ran, eight characters space
+// padded, as pathi leaves it in name (s5.ac).
+// exec sets it (users.ac, exfin) and fork's child takes its parent's (tty.ac,
+// fkint).
+// init is not exec'd, the cold start reads it into slot 0 (k3.ac), so slot
+// 0's is assembled as init.
+cmTab,  0151156             // "in"
+        0151164             // "it"
+        0040040
+        0040040
+table (NPROC-1)*NAMEW
+cmTabE,
+assert cmTabE-cmTab == NPROC*NAMEW, "a name a slot"
+
+// cment -- a slot's entry in cmTab.
+// Entry: AC = the slot.
+// Exit: AC = the entry's 16-bit address.
+// IO is preserved.  Called via jda.
+cment,  0
+        dap cmeX
+        lac cment
+        ral 2s              // NAMEW words a slot
+        add [cmTab:.]
+cmeX,   jmp .
+assert NAMEW == 4, "cment's shift is NAMEW words"
+
+// cmset -- set the running process's command name, NAMEW words from AC's
+// address, from exfin (users.ac) with name, or from fkint (tty.ac) with the
+// parent's entry.
+// Entry: AC = the source's 16-bit address; uSlot the slot whose name it is.
+// AC is clobbered, IO is preserved.  Called via jda.
+cmset,  0
+        dap cmsX
+        lac cmset
+        dac pqS
+        lac i [uSlot:0]
+        jda cment
+        dac pqD
+        law i NAMEW
+        dac pqN
+cms1,   lac i pqS
+        dac i pqD
+        idx pqS
+        idx pqD
+        isp pqN
+        jmp cms1
+cmsX,   jmp .
+
+// sysKill -- sys kill, which ends the process whose pid is in AC, in V6's
+// order of argument, a departure from V1.
+// The process ends at its next look at the keys as an interrupt's default
+// ends it, with no core image, whatever its intr.
+// Only the caller's processes, by real uid, or any for the super-user
+// (effective uid 0).
+// Never init, pid 1, with which no login would be offered again.
+// A pid not in the table, init, or another user's process is error.
+// The mark is KILLED, bit 0 of its uKgen, which no key count has (s7.ac,
+// tpoll keeps kGen below 2^17).
+// So kGen never equals it, every look goes on to kchk (tty.ac), and kchk
+// answers the default for it.
+// kclr keeps the bit, so intr, quit and fork do not drop it, and a child
+// forked meanwhile is killed too.
+// A process asleep reading a terminal, on a pipe or in wait is woken by
+// kwake, and one in rmes is made ready, so that each looks and ends.
+// Any other ends at its call's exit or its next break, a swapped one once
+// it runs.
+sysKill,
+        lac i [uAc:0]
+        sad [1]             // skip unless init
+        jmp i [error:0]
+        jda pqfind
+        jmp i [error:0]     // no such process
+        lac i [uUid:0]
+        sza i               // skip unless the super-user
+        jmp pqk1
+        lac pqU
+        add [uRuid:0-userdata:0]
+        dac pqP
+        lac i pqP
+        sas i [uRuid:0]     // skip if the caller's
+        jmp i [error:0]
+pqk1,   lac pqU
+        add [uKgen:0-userdata:0]
+        dac pqP
+        lsm                 // kwake's words are the break routine's too
+        lac i pqP
+        ior [KILLED]
+        dac i pqP
+        jsp i [kwake:.]     // asleep on a pipe, a terminal or in wait (tty.ac)
+        lac pqE
+        add [PMSG]
+        dac pqP
+        lac i pqP
+        sas [RMWAIT]        // skip if it waits in rmes
+        jmp pqk2
+        lac i pqE
+        and [PSTAT]
+        sas [PNREADY]       // skip if not ready
+        jmp pqk2
+        lac i pqE
+        sub [PNREADY-PREADY]
+        dac i pqE
+pqk2,   esm
+        jmp i [okexit:0]
+
+// sysPstat -- sys pstat; buf, which copies a record of PSREC words for each
+// process in use, in the table's order, to buf; a departure from V1.
+// buf is in the caller's bank and holds NPROC records, ending at or below
+// 07777, else the call is error.
+// Exit: AC = the records.
+// A record (unixsys.ah, PSPID to PSNAME) holds the pid; the parent's pid, 0
+// for init; the state, PSRUN for the caller, PSREADY, PSSLEEP or PSWAIT,
+// with PSOUT while its image is on the swap area; the real uid; the control
+// terminal, 0 to NTERM-1, or -1 for none; and the command's name, NAMEW
+// words (cmTab).
+// It is a snapshot, and the table may change as it is read.
+sysPstat,
+        K0(arg)
+        and [07777]
+        dac pqA
+        sub [BANKW-(PSREC*NPROC)+1]
+        sma                 // skip if the records end at or below 07777
+        jmp i [error:0]
+        lac pqA
+        K0(uptr)
+        dac pqD
+        dzm pqC
+        lac [ulist:0]
+        dac pqE
+        dzm pqK
+pqs1,   lac i pqE
+        and [PSTAT]
+        sza i               // skip if in use
+        jmp pqs8
+        lac pqK
+        jda pqud
+        dac pqU
+        lac pqE             // PSPID
+        add [1]
+        dac pqP
+        lac i pqP
+        jda pqput
+        lac pqE             // PSPPID
+        add [PPAR]
+        dac pqP
+        lac i pqP
+        jda pqput
+        lac pqK             // PSSTATE
+        sad i [uSlot:0]     // skip unless the caller
+        jmp pqs4
+        lac i pqE
+        and [PSTAT]
+        sad [PNREADY]       // skip unless not ready
+        jmp pqs2
+        law PSREADY
+        jmp pqs3
+pqs2,   lac pqE
+        add [PMSG]
+        dac pqP
+        lac i pqP
+        sas [WTWAIT]        // skip if in wait
+        jmp pqs2a
+        law PSWAIT
+        jmp pqs3
+pqs2a,  law PSSLEEP
+pqs3,   dac pqT
+        lac i pqE
+        and [POUT]
+        ior pqT
+        jmp pqs5
+pqs4,   law PSRUN
+pqs5,   jda pqput
+        lac pqU             // PSUID
+        add [uRuid:0-userdata:0]
+        dac pqP
+        lac i pqP
+        jda pqput
+        lac pqU             // PSTTY
+        add [uTty:0-userdata:0]
+        dac pqP
+        lac i pqP
+        sza i               // skip if it has a control terminal
+        jmp pqs6
+        sub [tInt:0]
+        jmp pqs7
+pqs6,   law i 1
+pqs7,   jda pqput
+        lac pqK             // PSNAME
+        jda cment
+        dac pqP
+        law i NAMEW
+        dac pqN
+pqs7a,  lac i pqP
+        jda pqput
+        idx pqP
+        isp pqN
+        jmp pqs7a
+        idx pqC
+pqs8,   lac pqE
+        add [PENT]
+        dac pqE
+        idx pqK
+        sas [NPROC]
+        jmp pqs1
+        lac pqC
+        dac i [uAc:0]
+        jmp i [sysexit:0]
+assert PSOUT == POUT, "pstat passes the table's POUT through"
+assert PSNAME+NAMEW == PSREC, "the name ends the record"
+assert PSNPROC == NPROC, "unixsys.ah's PSNPROC is the table's slots"
+
+// pqfind -- find the process in use whose pid is in AC.
+// Entry: AC = the pid.
+// Exit: a skip with AC = its slot, pqE its table entry and pqU its userdata,
+//       the running process's words in bank 0 when it is the caller, else
+//       its slot's copy in bank 1; no skip when there is none.
+// IO is preserved.  Called via jda.
+pqfind, 0
+        dap pqfX
+        lac [ulist:0]
+        dac pqE
+        dzm pqK
+pqf1,   lac i pqE
+        and [PSTAT]
+        sza i               // skip if in use
+        jmp pqf2
+        lac pqE
+        add [1]
+        dac pqP
+        lac i pqP
+        sad pqfind          // skip unless the pid sought
+        jmp pqf3
+pqf2,   lac pqE
+        add [PENT]
+        dac pqE
+        idx pqK
+        sas [NPROC]
+        jmp pqf1
+        jmp pqfX            // none
+pqf3,   lac pqK
+        jda pqud
+        dac pqU
+        idx pqfX
+        lac pqK
+pqfX,   jmp .
+
+// pqud -- a slot's userdata, bank 0's for the running process, whose copy in
+// bank 1 is stale, else its copy at UDSAVE.
+// Entry: AC = the slot.
+// Exit: AC = the userdata's 16-bit address.
+// IO is preserved.  Called via jda.
+pqud,   0
+        dap pquX
+        lac pqud
+        sad i [uSlot:0]     // skip unless the running process
+        jmp pqu1
+        ral 6s              // UDLEN words a slot
+        add [UDSAVE]
+        jmp pquX
+pqu1,   lac [userdata:0]
+pquX,   jmp .
+assert UDLEN == 0100, "pqud's shift is UDLEN words"
+
+// pqput -- a word to the caller's buffer at pqD, which moves on.
+// Entry: AC = the word.
+// AC is clobbered, IO is preserved.  Called via jda.
+pqput,  0
+        dap pqpX
+        lac pqput
+        dac i pqD
+        idx pqD
+pqpX,   jmp .
+
+// The calls' words, each set before use.
+pqA,    0                   // pstat's buffer, 12 bits
+pqC,    0                   // and its records
+pqD,    0                   // the destination's next word, 16 bits
+pqE,    0                   // a process table entry
+pqK,    0                   // and its slot
+pqU,    0                   // and its userdata
+pqP,    0
+pqT,    0
+pqN,    0
+pqS,    0                   // cmset's source

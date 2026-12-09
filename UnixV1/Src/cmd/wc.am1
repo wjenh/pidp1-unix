@@ -1,0 +1,249 @@
+wc
+// wc name ... -- type each file's text lines, its roff control lines and
+// its words, as V1's wc (I), counted and typed as V1's binary did.
+//
+//     (an empty line)
+//     File: name
+//        text 4 lines
+//     control 2 lines
+//       words 7
+//
+// A control line begins with ".", and is passed over to its new line, which
+// is not counted.
+// A text line is a new line read outside one.
+// A word is counted at the blank, tab or new line that ends it, once for a
+// run of them, and so once for such a run at the file's start.
+// A word the file ends without one is not counted.
+// A "." inside a line neither makes nor ends a word.
+// A file that cannot be opened is passed over without a message and the
+// next counted, as the manual says (V1's binary stopped at it).
+// The end of the file inside a control line ends the count, where V1's
+// binary read on for ever.
+// A byte-unit program (FRUNIT, unixsys.ah), in /usr/bin.
+//
+// 28-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+#define IBYTES  01000           // a read, 512 bytes
+#define NAMEC   0101            // an argument's characters, a word each, and the NUL
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times theirs.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [1]
+        sza i                   // skip if any name
+        jmp done
+        cma
+        dac cnt
+        lac ap
+        add [1]
+        dac ap                  // the command's slot
+a1,     lac ap
+        add [4]
+        dac ap
+        dac o1
+        cal SYSOPEN
+o1,     0
+        0
+        spa                     // skip if it opened
+        jmp a2                  // passed over
+        dac fd
+        dzm nwd
+        dzm ntx
+        dzm nct
+        dzm sep                 // 0 until a word's end is counted
+        law 1
+        dac bol                 // 1 at a line's start
+        dzm gleft
+
+w1,     jda rdc
+        jmp w9
+        dac ch
+        sas [012]               // skip if a new line
+        jmp w3
+        idx ntx
+        law 1
+        dac bol
+        jmp w5
+w3,     lac ch
+        sad [040]               // skip unless a blank
+        jmp w4
+        sad [011]               // skip unless a tab
+        jmp w4
+        jmp w6
+w4,     dzm bol
+w5,     lac sep
+        sza                     // skip unless this run's word is counted
+        jmp w1
+        law 1
+        dac sep
+        idx nwd
+        jmp w1
+w6,     lac ch
+        sas [056]               // skip if a "."
+        jmp w8
+        lac bol
+        sza i                   // skip at a line's start
+        jmp w1
+        idx nct                 // a control line, passed over to its new line
+w7,     jda rdc
+        jmp w9
+        sas [012]               // skip if the new line
+        jmp w7
+        jmp w1
+w8,     dzm bol                 // any other character
+        dzm sep
+        jmp w1
+
+w9,     law mfile
+        jda puts
+        law nbuf
+        dac argo
+        lac ap
+        jda argp
+        law nbuf
+        dac np
+w10,    lac i np
+        sza i                   // skip unless the name's NUL
+        jmp w11
+        jda putc
+        idx np
+        jmp w10
+w11,    law mtext
+        jda puts
+        lac ntx
+        jda pnum
+        law mctl
+        jda puts
+        lac nct
+        jda pnum
+        law mwords
+        jda puts
+        lac nwd
+        jda pnum
+        law 012
+        jda putc
+        lac fd
+        cal SYSCLOSE
+a2,     isp cnt
+        jmp a1
+done,   jda flush
+        cal SYSEXIT
+
+// rdc -- the next character of fd, read IBYTES at a time.
+// Exit: a skip with AC = the character, no skip at the end of the file or
+// an error.
+// IO is clobbered.  Called via jda.
+rdc,    0
+        dap rcX
+        lac gleft
+        sza                     // skip if none is left
+        jmp rc1
+        lac fd
+        cal SYSREAD
+        ibuf
+        IBYTES
+        sma sza i               // skip if any byte came
+        jmp rcX
+        dac gleft
+        law ibuf
+        dac gp
+        dzm glow
+rc1,    lac gleft
+        sub [1]
+        dac gleft
+        lac glow
+        sza                     // skip for a word's high half
+        jmp rc2
+        law 1
+        dac glow
+        lac i gp
+        rar 9s
+        and [0777]
+        dac gch
+        jmp rc3
+rc2,    dzm glow
+        lac i gp
+        and [0777]
+        dac gch
+        idx gp
+rc3,    idx rcX
+        lac gch
+rcX,    jmp .
+gleft,  0                       // the bytes of the read left
+gp,     0
+glow,   0                       // 1 when the next is a word's low half
+gch,    0
+
+// pnum -- type a number in decimal, its digits found from the lowest, kept,
+// and typed from the highest, as du.am1's.
+// Entry: AC = the number, positive.
+// AC and IO are clobbered.  Called via jda.
+pnum,   0
+        dap pnX
+        law dstk
+        dac dp
+        lac pnum
+pn1,    dac pq
+        lio pq
+        cla
+        scl 1s                  // div wants the dividend doubled
+        div [012]
+        hlt                     // never, as the quotient fits
+        dac pq                  // the quotient in AC, the remainder in IO
+        dio i dp                // a digit
+        idx dp
+        lac pq
+        sza                     // skip at the highest digit
+        jmp pn1
+pn2,    lac dp
+        sub [1]
+        dac dp
+        lac i dp
+        add [060]
+        jda putc
+        lac dp
+        sad [dstk]              // skip unless every digit is typed
+        jmp pnX
+        jmp pn2
+pnX,    jmp .
+dp,     0
+pq,     0
+dstk,   0; 0; 0; 0; 0; 0; 0     // the digits, the lowest first
+
+ap,     0                       // the argument's slot
+cnt,    0                       // the names left, negative
+fd,     0
+ch,     0
+nwd,    0                       // the words
+ntx,    0                       // the text lines
+nct,    0                       // the control lines
+sep,    0
+bol,    0
+np,     0
+mfile,  ascii "\nFile: "
+mtext,  ascii "\n   text "
+mctl,   ascii " lines\ncontrol "
+mwords, ascii " lines\n  words "
+
+#include "bio.ac"
+        constants
+nbuf,                           // the name, a character a word
+        .+NAMEC/
+ibuf,                           // a read, IBYTES/2 words
+        .+(IBYTES/2)/
+wcE,
+assert wcE <= 07570, "below the argument block"
+start 020000

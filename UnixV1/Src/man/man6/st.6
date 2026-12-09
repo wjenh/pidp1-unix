@@ -1,0 +1,72 @@
+.pa 1
+.he '12/6/26''ST (VI)'
+.ti 0
+NAME		st  --  space travel
+.sp
+.ti 0
+SYNOPSIS	st
+.sp
+.ti 0
+DESCRIPTION	st
+is 1970's Space Travel, on the Type 340 display.
+The player flies a ship among the sun, the planets
+and their moons, 32 bodies, each moving in its orbit;
+the ship moves under their gravity and its own thrust.
+The ship starts landed on the earth.
+.sp
+The view follows the body whose pull on the ship is the
+strongest, and shows its name, the view's scale,
+and L while the ship is landed on a body
+or CL when it has crashed onto one,
+having come down too fast.
+After a crash nothing moves until RESET.
+.sp
+Below the view are eight buttons, words to touch with
+the light pen:
+.sp
+.nf
+.in +3
+EXIT    end st
+RESET   go on after a crash
+FWD     thrust forward
+BACK    thrust backward
+LEFT    turn the ship left
+RIGHT   turn the ship right
+UP      scale up
+DOWN    scale down
+.in -3
+.fi
+.sp
+FWD, BACK, LEFT and RIGHT act while the pen stays on them;
+the other four act once each time they are touched.
+The console's sense switches work beside the pen,
+a switch that is on acting as the pen held on its button:
+switch 1 is FWD, 2 BACK, 3 LEFT, 4 RIGHT,
+5 UP and 6 DOWN,
+and 5 and 6 on together are RESET,
+after which they do nothing until both are off.
+The interrupt key, DEL or ctrl-C, also ends st.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	display (IV)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		st shows about 1.5 frames a second.
+Each frame is three of 1970's one-second steps,
+so the game runs about 4.65 seconds a second,
+near 1970's 4.9;
+landing is tested once a frame.
+.sp
+The 340 has no blink: L and CL are steady.
+The bodies are drawn as diamonds, where 1970's were squares,
+and a circle in arcs of about 40 display units,
+where 1970's were 20.
+.sp
+.ti 0
+OWNER		ken, dmr

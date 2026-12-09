@@ -1,0 +1,113 @@
+mesg
+// mesg [n] [y] -- turn others' permission to write on the user's terminal,
+// the one that is standard input (ttyn.ac), off by "n", on by any other
+// argument, and reverse it with none, as V1's mesg (I).
+// Only the argument's first character is looked at, as in V1's binary.
+// The permission is the mode of the terminal's special file, /dev/ttyN,
+// 014 (rw--) without and 015 (rw-w) with, as V1's binary set them.
+// write opens the file to write on it, so the mode is what refuses it.
+// The state before is typed, "was y" or "was n", as V1's binary typed it
+// (the manual names no words).
+// "?", V1's binary's, is typed when standard input is not a terminal's
+// special file (the manual's diagnostic names no words), or when the call
+// refuses.
+// A byte-unit program (FRUNIT, unixsys.ah), in /bin.
+//
+// 30-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times theirs.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        dac argc                // the arguments, the command's included
+
+// The terminal, its special file's path, and its present mode.
+        cla
+        jda ttyn
+        sad ['x']               // skip unless not a terminal's
+        jmp err
+        ral 9s
+        dac tpath+4             // "/dev/ttyN"
+        law stb
+        cal SYSSTATUS
+        dot
+        tnm
+        spa                     // skip unless refused
+        jmp err
+        lac stb                 // the i-node's flags, 01 others write
+        and [1]
+        dac was
+
+// The new mode.
+// "n" first in the argument takes the permission away, any other gives it.
+// With none, the state is reversed.
+        lac argc
+        sad [1]                 // skip unless no argument
+        jmp tog
+        law abuf
+        dac argo
+        lac ap
+        add [5]
+        jda argp
+        lac abuf
+        sad ['n']               // skip unless "n"
+        jmp deny
+        jmp allow
+tog,    lac was
+        sza                     // skip if others could not write
+        jmp deny
+allow,  law 015
+        jmp chm
+deny,   law 014
+chm,    cal SYSCHMOD
+        tnm
+        spa                     // skip unless refused
+        jmp err
+
+// The state before.
+        lac was
+        sza i                   // skip if others could write
+        jmp wn
+        law mwy
+        jmp wout
+wn,     law mwn
+wout,   jda puts
+        jda flush
+        cal SYSEXIT
+
+err,    law mq
+        jda puts
+        jda flush
+        cal SYSEXIT
+
+ap,     0
+argc,   0
+was,    0                       // 1 when others could write
+stb,    0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0   // status's 13 words
+tnm,    0400000+tpath
+dot,    0056040; 0040040; 0040040; 0040040  // "."
+tpath,  ascii "/dev/ttyx"
+mwy,    ascii "was y\n"
+mwn,    ascii "was n\n"
+mq,     ascii "?\n"
+
+#include "ttyn.ac"
+#include "bio.ac"
+        constants
+abuf,                           // an argument, a character a word, and its NUL
+        .+(2*ARGPW+1)/
+mesgE,
+assert mesgE <= 07570, "below the argument block"
+start 020000

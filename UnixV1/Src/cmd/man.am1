@@ -1,0 +1,87 @@
+man
+// man title [section] -- V2's man (I), a stub that runs /bin/sh over itself
+// on the command file /usr/man/man0/man, the user's arguments after the
+// file's name, as "sh /usr/man/man0/man title section" would.
+// The pages are typed at once, with no stop.
+// "man title | more" shows them a screenful at a time.
+// The exec block is built in blk from the one exec left at 07777.
+// It holds the slot "sh", the command file's long slot, then the slots
+// after the first ("man") copied as they are, a long slot's pointer still
+// naming its path in this bank, which exec reads before it replaces the
+// bank.
+// When /bin/sh cannot be run, or the block grows past what exec takes
+// (ARGMAX), types "?" as the shell does.
+// A byte-unit program (FRUNIT, unixsys.ah).
+//
+// 06-Dec-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The old block holds its count, four words a slot, then its slots.
+// The new count is four more.
+// Each word after the first slot is copied to blk+011 on.
+go,     lac 07777
+        dac t
+        lac i t
+        dac cnt
+        add [4]
+        dac blk
+        lac t
+        add [5]
+        dac t                   // the old block's second slot
+        law blk+011
+        dac t2
+        lac cnt
+        sub [4]
+        sma sza i               // skip if a word to copy
+        jmp m2
+        cma
+        dac k
+m1,     lac i t
+        dac i t2
+        idx t
+        idx t2
+        isp k
+        jmp m1
+m2,     cal SYSEXEC
+        shsl
+        blk
+        law 1
+        cal SYSWRITE
+        mq
+        2
+        cal SYSEXIT
+
+t,      0
+t2,     0
+k,      0
+cnt,    0                       // the old block's count
+shsl,   0400000+shtxt           // /bin/sh's long slot
+shtxt,  ascii "/bin/sh"
+mantxt, ascii "/usr/man/man0/man"
+mq,     0077012                 // "?" and a new line
+        constants
+// The new block holds its count, "sh" space-padded, the command file's
+// long slot, then the user's arguments.
+// The kernel takes at most 0200 words, paths included, so 0200 here is
+// room enough.
+blk,    0
+        0163150                 // "sh"
+        0040040
+        0040040
+        0040040
+        0400000+mantxt
+        0
+        0
+        0
+        .+0170/
+manE,
+assert manE <= 07570, "below the argument block"
+start 020000

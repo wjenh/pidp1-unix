@@ -1,0 +1,193 @@
+// bio.ac -- character input and output for the byte-unit programs written in
+// am1 for V1's shell and login.
+// Such a program has a frame of SYSFRAMEB(), so read and write count bytes,
+// two a word, the high half first.
+// Provides:
+//     putc    a character to the output, kept in bobuf until it fills or flush
+//     puts    a packed string (am1's ascii) to its NUL
+//     flush   the output kept written to bofd
+//     getc    the next character of bifd, one read of one byte a call, so that
+//             the kernel's offset is always the next character unread, as V1's
+//             shell read its input
+//     argp    an argument's slot to its characters, a character a word
+// bofd is 1 and bifd 0 unless the program sets them.
+// BOMAX, the output's bytes kept before a write, is 128 unless the program
+// defines it first, an even number.
+// Needs unixsys.ah, and the program's "constants" after the include for the
+// literals.
+//
+// 27-Nov-2026, Claude: written.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+
+#ifndef BIO_AC
+#define BIO_AC
+
+#ifndef BOMAX
+#define BOMAX   0200            // the output's bytes kept before a write, 128
+#endif
+
+// putc -- put a character to the output, written when BOMAX bytes are kept.
+// Entry: AC = the character.
+// AC and IO are clobbered.  Called via jda.
+putc,   0
+        dap pcX
+        lac bohf
+        sza                     // skip for a word's high half
+        jmp pc2
+        lac putc
+        and [0777]
+        ral 9s
+        dac i bowp
+        law 1
+        dac bohf
+        idx bocnt
+        jmp pcX
+pc2,    lac putc
+        and [0777]
+        ior i bowp
+        dac i bowp
+        dzm bohf
+        idx bowp
+        idx bocnt
+        sas [BOMAX]             // skip when full
+        jmp pcX
+        jda flush
+pcX,    jmp .
+
+// puts -- put a packed string to the output, to its first NUL.
+// Entry: AC = the string's address.
+// AC and IO are clobbered.  Called via jda.
+puts,   0
+        dap psX
+        lac puts
+        dac psp
+ps1,    lac i psp
+        rar 9s
+        and [0777]
+        sza i                   // skip unless the NUL
+        jmp psX
+        jda putc
+        lac i psp
+        and [0777]
+        sza i
+        jmp psX
+        jda putc
+        idx psp
+        jmp ps1
+psX,    jmp .
+psp,    0
+
+// flush -- write the output kept to bofd, if any is kept.
+// AC and IO are clobbered.  Called via jda.
+flush,  0
+        dap flX
+        lac bocnt
+        sza i                   // skip if any is kept
+        jmp flX
+        dac flN
+        lac bofd
+        cal SYSWRITE
+        bobuf
+flN,    0
+        law bobuf
+        dac bowp
+        dzm bohf
+        dzm bocnt
+flX,    jmp .
+
+// getc -- read the next character of bifd.
+// Exit: a skip with AC = the character; no skip at the end of the file or
+// an error.
+// IO is clobbered.  Called via jda.
+getc,   0
+        dap gcX
+        lac bifd
+        cal SYSREAD
+        gcw
+        1
+        sma sza i               // skip if a character came
+        jmp gcX
+        idx gcX
+        lac gcw
+        rar 9s
+        and [0777]
+gcX,    jmp .
+gcw,    0
+
+// argp -- copy an argument's characters, a character a word, then a NUL.
+// A long slot's path is copied to its NUL, a short slot's up to eight
+// characters, ended by a NUL or a space, the shell's padding.
+// Entry: AC = the slot's address; argo = where the characters go.
+// Exit: AC = the characters' count; argo is left after the NUL.
+// IO is preserved.  Called via jda.
+argp,   0
+        dap apX
+        dzm apn
+        dzm aplng
+        lac argp
+        dac app
+        lac i app
+        sma                     // skip if a long slot
+        jmp ap1
+        and [07777]
+        dac app
+        law 1
+        dac aplng
+        law i ARGPW
+        dac apk
+        jmp ap2
+ap1,    law i 4
+        dac apk
+ap2,    lac i app
+        rar 9s
+        and [0777]
+        jda apc
+        jmp ap9
+        lac i app
+        and [0777]
+        jda apc
+        jmp ap9
+        idx app
+        isp apk
+        jmp ap2
+ap9,    dzm i argo
+        idx argo
+        lac apn
+apX,    jmp .
+
+// apc -- keep a character of argp's, unless it ends the argument.
+// A NUL ends it, and so does a space in a short slot.
+// Entry: AC = the character.
+// Exit: a skip when it is kept.
+// AC is clobbered, IO is preserved.  Called via jda.
+apc,    0
+        dap acX
+        lac apc
+        sza i                   // skip unless a NUL
+        jmp acX
+        sas [040]               // skip if a space
+        jmp ac1
+        lac aplng
+        sza i                   // skip if a long slot's, whose spaces are kept
+        jmp acX
+        law 040
+ac1,    dac i argo
+        idx argo
+        idx apn
+        idx acX
+acX,    jmp .
+argo,   0
+app,    0
+apk,    0
+apn,    0
+aplng,  0
+
+bofd,   1
+bifd,   0
+bowp,   bobuf
+bohf,   0
+bocnt,  0
+bobuf,                                  // BOMAX/2 words
+        .+(BOMAX/2)/
+
+#endif

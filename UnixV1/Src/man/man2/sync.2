@@ -1,0 +1,41 @@
+.pa 1
+.he '12/6/26''SYS SYNC (II)'
+.ti 0
+NAME		sync  --  make the held writes
+.sp
+.ti 0
+SYNOPSIS	sys	46		" sync = 46
+.sp
+.ti 0
+DESCRIPTION	Writes to an IBM 1301 module or a Microtape are held
+in the system's cache across calls and made later:
+when a held block must leave the cache, at mount and umount,
+when a read of a terminal is about to wait,
+at the end of a call that would hold more than four,
+and at the end of a call once the oldest held write
+is 30 seconds old.
+.sp
+sync makes every held write at once,
+writes back each tape's changed blocks,
+and writes each mounted device's system block if it changed.
+Any user may call it.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	mount, umount, sync (I)
+.sp
+.ti 0
+DIAGNOSTICS	AC is -1 (0777776) if a write fails,
+once the rest are made.
+.sp
+.ti 0
+BUGS		V1 had no sync call: its every write went to the disk.
+A halt, or the emulator stopped, while a program runs
+loses that program's writes since the last flush,
+up to 30 seconds of them; whenever every user waits at a prompt
+the disks and tapes are current.
+.sp
+.ti 0
+OWNER		--

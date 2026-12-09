@@ -1,0 +1,64 @@
+.pa 1
+.he '12/6/26''SYS INTR (II)'
+.ti 0
+NAME		intr  --  set interrupt handling
+.sp
+.ti 0
+SYNOPSIS	sys	41; arg		" intr = 41
+.sp
+.ti 0
+DESCRIPTION	When arg is 0,
+interrupts (ASCII DELETE, or ctrl-C) are ignored.
+When arg is 1,
+interrupts cause their normal result, that is, force an exit.
+When arg is a location within the program, control is
+transferred to that location when an interrupt occurs,
+with AC holding the address the program was at:
+in a system call, the word after the call's arguments.
+The call is abandoned and does not return;
+a read's buffer is left as it was.
+.sp
+An interrupt typed on a terminal reaches every process
+whose control terminal it is, the first terminal each opened,
+which fork passes on:
+each that does not ignore it acts on it as its own arg says,
+at the end of a call or at a clock tick,
+or at once if it is asleep reading a terminal or a pipe
+or in wait.
+One that ignores it runs on.
+intr drops an interrupt or quit typed on the caller's
+control terminal and not yet taken.
+intr returns in AC the arg it replaces.
+exec sets an address back to 1; 0 stays 0.
+.sp
+A program that catches the interrupt should call intr
+with 0 first and set its handler only when AC is not 0,
+so that it is still ignored in a command
+the shell runs with "&" (sh (I)).
+A write to a pipe with no reader enters the handler too,
+as pipe describes.
+.sp
+1970's call intrp, 16, sets intr and quit together.
+.sp
+.ti 0
+FILES		--
+.sp
+.ti 0
+SEE ALSO	quit, intrp, exec, pipe, sh (I), tty0 (IV)
+.sp
+.ti 0
+DIAGNOSTICS	--
+.sp
+.ti 0
+BUGS		A caught interrupt cannot be resumed,
+as V1's could by an rti instruction:
+the handler is given only the address.
+It should be easier to resume after an interrupt,
+but I don't know how to make it work.
+.sp
+V1 gave an interrupt to one process, the first
+that did not ignore it; its intr returned 0,
+and its exec set arg to 1 whatever it was.
+.sp
+.ti 0
+OWNER		ken, dmr

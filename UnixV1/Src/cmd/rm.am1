@@ -1,0 +1,96 @@
+rm
+// rm name ... -- remove each name's entry by sys unlink, the file with its
+// last link, as V1's rm (I).
+// A name not found, a directory (rmdir's, even for the super-user), or one
+// the call refuses is typed as given, then " ?", and the rest are still
+// removed.
+// No name, no message.
+// A byte-unit program (FRUNIT, unixsys.ah), in /bin.
+//
+// 28-Nov-2026, Claude: written, replacing 1970's translated rm.
+// 08-Dec-2026, Claude: comments cleaned for the release.
+#include "unixsys.ah"
+        octal
+        bank 2
+
+0/
+        jmp go
+0100/
+        SYSFRAMEB()
+0110/
+// The arguments are four-word slots after the count word 07777 names, the
+// command's first.
+// The count is four times theirs.
+go,     lac 07777
+        dac ap
+        lac i ap
+        sar 2s
+        sub [1]
+        sza i                   // skip if any argument
+        cal SYSEXIT
+        cma
+        dac cnt
+        lac ap
+        add [1]
+        dac ap                  // the command's slot
+a1,     lac ap
+        add [4]
+        dac ap
+        dac s1
+        dac u1
+        law sbuf
+        cal SYSSTATUS
+        dot
+s1,     0
+        spa                     // skip if found
+        jmp bad
+        lac sbuf
+        and [IFDIR]
+        sza                     // skip unless a directory
+        jmp bad
+        cal SYSUNLINK
+u1,     0
+        sma                     // skip if refused
+        jmp a2
+bad,    lac ap                  // the name as given, then " ?"
+        jda name
+        law mq
+        jda puts
+        jda flush
+a2,     isp cnt
+        jmp a1
+        cal SYSEXIT
+
+// name -- put an argument's characters to the output.
+// Entry: AC = its slot.
+// AC and IO are clobbered.  Called via jda.
+name,   0
+        dap nmX
+        law nbuf
+        dac argo
+        lac name
+        jda argp
+        law nbuf
+        dac nmp
+nm1,    lac i nmp
+        sza i                   // skip unless its end
+        jmp nmX
+        jda putc
+        idx nmp
+        jmp nm1
+nmX,    jmp .
+nmp,    0
+
+ap,     0                       // the argument's slot
+cnt,    0                       // the arguments left, negative
+dot,    0056040; 0040040; 0040040; 0040040  // ".", status's directory
+mq,     ascii " ?\n"
+sbuf,   0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0; 0  // status's i-node and i-number
+
+#include "bio.ac"
+        constants
+nbuf,                           // a name, a character a word, and its NUL
+        .+(2*ARGPW+1)/
+rmE,
+assert rmE <= 07570, "below the argument block"
+start 020000
