@@ -37,7 +37,7 @@ echo "ibm1301m1 created, it is device /dev/dsk1."
 
 echo "Up to 8 more disks can be created, ibm1301m2-m9, but the default configuration is only 2."
 
-echo "Use pdp1central to select unix.drum or copy it over /opt/pidp1-mods/p23drum."
+echo "Use pdp1central to select unix.drum or copy it over /opt/pidp1-mods/pdp23drum."
 echo "Load boot.rim via pdp1central, fastload, or the paper tape reader."
 echo "Telnet to port 2030, up to 4 concurrent logins are allowed."
 echo "If you want to use the second disk and it has not been formatted yet:"
